@@ -6,13 +6,13 @@ Contribute reproducible bug reports, documentation corrections, test coverage, o
 
 ## Local verification
 
-Run from the package root with a supported PHP patch and development extensions (the standalone workflow uses `pdo`, `pdo_mysql`, `mbstring`, `xml`, `dom`, `xmlwriter`, `tokenizer`, `phar`, `openssl` and `curl`). Bash, curl, tar, OpenSSL, a SHA-256 utility (`sha256sum` or `shasum`), and Docker with the Compose plugin are needed for the relevant tooling and database gates. PHP runs on the selected local runtime; Compose provisions the disposable database. Unit, Tooling and static checks need no database.
+Run from the package root with an actual Stable interpreter that passes [the pinned/official PHP security basis](docs/verification/PHP_POLICY.md) and development extensions (the standalone workflow uses `pdo`, `pdo_mysql`, `mbstring`, `xml`, `dom`, `xmlwriter`, `tokenizer`, `phar`, `openssl` and `curl`). Bash, curl, tar, OpenSSL, a SHA-256 utility (`sha256sum` or `shasum`), and Docker with the Compose plugin are needed for the relevant tooling and database gates. PHP runs on the selected local runtime; Compose provisions the disposable database. Unit, Tooling and static checks need no database.
 
-The source of the commands and supported combinations is [the standalone workflow](.github/workflows/ci.yml); the README [Development/CI section](README.md#ci) describes its matrix. Use a separate clean package checkout for each dependency strategy, without an existing generated `vendor/` or `composer.lock`. Do not commit `composer.lock`. Repeat with the PHP version and engine of the leg being verified: latest dependencies cover both supported PHP minors and engines; the lowest leg is PHP 8.4 with MariaDB 11.8.
+The source of the commands and supported combinations is [the standalone workflow](.github/workflows/ci.yml); the README [Development/CI section](README.md#ci) describes its matrix. Use a separate clean package checkout for each dependency strategy, without an existing generated `vendor/` or `composer.lock`. Do not commit `composer.lock`. Repeat with the PHP version and engine of the leg being verified: latest dependencies cover Stable PHP 8.4, 8.5 and 8.6 on both engines; the lowest leg is PHP 8.4 with MariaDB 11.8.
 
 ### Runtime and Composer prerequisites
 
-Use the repository's pinned, checksum-verified Composer installer, as the workflow does. The capability check requires Composer 2.10 or newer for the dependency-policy gate; the PHP check records and enforces the installed patch floor.
+Use the repository's pinned, checksum-verified Composer installer, as the workflow does. The capability check requires Composer 2.10 or newer for the dependency-policy gate; the PHP check records and enforces the canonical floor or reviewed absent-minor branch basis, independently of Composer eligibility.
 
 ```bash
 composer_bin="$(mktemp -d)"
@@ -25,22 +25,25 @@ scripts/verify-composer-capability.sh
 
 ### Latest compatible dependencies
 
-In the latest checkout:
+In the disposable latest checkout, remove platform emulation so resolution uses the actual interpreter:
 
 ```bash
 composer validate --strict
+composer config --unset platform.php
 composer update --prefer-dist --no-progress
 composer check-platform-reqs
+composer show maatify/php-persistence
 ```
 
 ### Lowest supported dependencies
 
-In the separate lowest checkout:
+In the separate disposable lowest checkout, retain `config.platform.php: 8.4.0`. The approved PHPUnit constraint `^12.5 || ^13.4` allows an eligible lowest graph while retaining PHPUnit 13 for latest resolution:
 
 ```bash
 composer validate --strict
 composer update --prefer-lowest --prefer-stable --prefer-dist --no-progress
 composer check-platform-reqs
+composer show maatify/php-persistence
 ```
 
 ### Quality gates after either resolution
@@ -64,7 +67,7 @@ LANGUAGE_CORE_INTEGRATION_DB_IMAGE=mysql:8.4 composer test
 
 ### Consumer and example gates
 
-The standalone workflow runs these gates with latest dependencies on two pairs: PHP 8.4 with MariaDB 11.8, and PHP 8.5 with MySQL 8.4. Use the corresponding runtime and latest setup above, then the matching block.
+The standalone workflow runs these gates with latest dependencies on two pairs: PHP 8.4 with MariaDB 11.8, and PHP 8.6 with MySQL 8.4. Use the corresponding runtime and latest setup above, then the matching block.
 
 PHP 8.4:
 
@@ -73,7 +76,7 @@ LANGUAGE_CORE_INTEGRATION_DB_IMAGE=mariadb:11.8 composer verify:consumer
 LANGUAGE_CORE_INTEGRATION_DB_IMAGE=mariadb:11.8 composer verify:examples
 ```
 
-PHP 8.5:
+PHP 8.6:
 
 ```bash
 LANGUAGE_CORE_INTEGRATION_DB_IMAGE=mysql:8.4 composer verify:consumer
@@ -82,9 +85,9 @@ LANGUAGE_CORE_INTEGRATION_DB_IMAGE=mysql:8.4 composer verify:examples
 
 `composer test` runs Unit, Integration and Tooling through their focused entry points. Tooling also runs in `check:static`; the deliberate overlap keeps the complete-suite contract independent of the static gate. For focused development, `composer test:unit`, `composer test:tooling` and `composer test:integration` remain available; the aggregate uses the same `test:integration` orchestration, not another database lifecycle.
 
-Integration runs twice and checks for residue. The Consumer Verification Harness runs twice from clean consumer states, and the examples run on a freshly installed schema. All database-dependent commands share `compose.integration.yaml` and `scripts/with-integration-db.sh`: temporary credentials and a guarded disposable database, service health checks, and teardown including volumes on success and failure. No manual database setup is needed.
+Integration runs twice and checks for residue. Each production consumer install is followed by `composer check-platform-reqs --no-dev` in that independent root before the workflow; a failed check stops execution. The Consumer Verification Harness runs twice from clean consumer states, and the examples run on a freshly installed schema. All database-dependent commands share `compose.integration.yaml` and `scripts/with-integration-db.sh`: temporary credentials and a guarded disposable database, service health checks, and teardown including volumes on success and failure. No manual database setup is needed.
 
-These local sequences provide evidence for the state and combination actually run. The Host package gate does not execute the whole standalone matrix; real extracted-repository CI and release qualification remain subject to the [conformance register](docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md), including row 18's W7 boundary.
+These local sequences provide evidence for the state and combination actually run. The Host package gate does not execute the whole standalone matrix; real extracted-repository CI and release qualification remain subject to the [conformance register](docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md), including row 18 and the remaining first-RC boundary.
 
 Cover behavior changes through the relevant public entry point. Use the real database for changes to SQL, constraints, collation or transactions. Capture a failing test before correcting a reproducible defect and a passing result after it.
 

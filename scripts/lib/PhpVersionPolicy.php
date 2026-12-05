@@ -3,30 +3,27 @@
 declare(strict_types=1);
 
 /**
- * The PHP security patch floors of the package and the two checks that use them (CI Workflow Standard §7.1).
- *
- * The floors are owned by the Composer Package Standard §15.1.1 (minor => first accepted patch, as a PHP_VERSION_ID);
- * this class only verifies them: `verify-php-floor.php` checks the interpreter that is actually installed (its patch
- * against the floor, and that it is a Stable build) and
- * `verify-php-constraint.php` checks the `require.php` constraint with Composer's own constraint semantics, by
- * simulating versions (no interpreter below a floor is ever run or installed).
- *
- * Plain PHP with no dependency: the floor check runs right after the interpreter is set up, before Composer.
+ * Qualifies the actual interpreter against the locally pinned PHP Runtime Security Standard.
+ * Composer installation eligibility is checked separately by PhpCompatibilityPolicy.
+ * This dependency-free guard runs before Composer or any package check.
  */
 final class PhpVersionPolicy
 {
     /** @var array<int, int> minor base (80400 = 8.4) => the first accepted patch of that minor */
-    public const FLOORS = [80400 => 80427, 80500 => 80512];
+    public const FLOORS = [80400 => 80428, 80500 => 80513];
+
+    /** Exact reviewed PHP 8.6.0 source/basis snapshot; not a numeric runtime floor. */
+    private const PHP86_EVIDENCE_SHA256 = 'bda74b4c90cef82e4ce3c794e77e237de5858bea5aadcda23c5b375b5d0ac1e5';
 
     private function __construct() {}
 
     /**
-     * Why the installed interpreter is not acceptable, or null when it is a Stable release at or above the patch floor
-     * of its minor. Refused (fail closed): a version string that cannot be read or does not agree with the numeric
+     * Why the installed interpreter is not acceptable, or null when its Stable build has a qualified security basis. Refused (fail closed): a version string that cannot be read or does not agree with the numeric
      * version id; an Alpha, Beta, RC or development build (a job that qualifies a Stable minor must run a Stable patch,
-     * and the id of `8.5.12RC1` equals the floor of 8.5); a minor without a declared floor (outside the supported
-     * constraint); a patch below the floor. A distribution suffix of a stable build (`8.4.27-1+deb13u1`,
-     * `8.4.27-1ubuntu1`) is not a prerelease marker.
+     * and the id of `8.5.13RC1` equals the floor of 8.5); a minor or patch without a canonical
+     * floor or reviewed official branch basis; a patch below the floor.
+     * A distribution suffix of a stable build (`8.4.28-1+deb13u1`,
+     * `8.4.28-1ubuntu1`) is not a prerelease marker.
      *
      * @param string $versionString the full `PHP_VERSION` (numeric version plus any extra part)
      */
@@ -46,8 +43,13 @@ final class PhpVersionPolicy
 
         $minorBase = intdiv($versionId, 100) * 100;
 
+        // Exact reviewed patch, not a new canonical numeric floor for this branch.
+        if ($versionId === 80600) {
+            return null;
+        }
+
         if (!isset(self::FLOORS[$minorBase])) {
-            return sprintf('PHP minor %d.%d has no declared floor and is outside the supported constraint.', intdiv($minorBase, 10000), intdiv($minorBase % 10000, 100));
+            return sprintf('PHP minor %d.%d has no declared floor; qualification requires official branch security evidence.', intdiv($minorBase, 10000), intdiv($minorBase % 10000, 100));
         }
 
         if ($versionId < self::FLOORS[$minorBase]) {
@@ -58,40 +60,70 @@ final class PhpVersionPolicy
     }
 
     /**
-     * The versions a correct `require.php` must accept or reject: each floor is accepted, the patch below it is
-     * rejected, and the first patch of the next minor without a floor is rejected.
-     *
-     * @return list<array{string, bool, string}> version, expected acceptance, label
+     * Binds the implementation floors to the canonical pinned source and identifies that snapshot.
+     * Missing or inconsistent inputs fail before the interpreter can qualify.
      */
-    public static function boundaryCases(): array
+    public static function securityEvidence(string $manifest, string $standard, ?string $branchSource = null): string
     {
-        $cases = [];
-        foreach (self::FLOORS as $minorBase => $floor) {
-            $minor = intdiv($minorBase, 10000) . '.' . intdiv($minorBase % 10000, 100);
-            $patch = $floor % 100;
-            $cases[] = [$minor . '.' . $patch, true, 'floor of ' . $minor];
-            $cases[] = [$minor . '.' . ($patch - 1), false, 'patch below the floor of ' . $minor];
-        }
-        $lastMinor = array_key_last(self::FLOORS);
-        $cases[] = [intdiv($lastMinor, 10000) . '.' . (intdiv($lastMinor % 10000, 100) + 1) . '.0', false, 'first patch of the next minor without a floor'];
-
-        return $cases;
-    }
-
-    /**
-     * Evaluates every boundary case against a `require.php` constraint with Composer's own semantics.
-     *
-     * @param callable(string, string): bool $satisfies (version, constraint) => whether the constraint accepts it
-     * @return list<array{string, bool, bool, string}> version, expected, actual, label
-     */
-    public static function evaluate(string $constraint, callable $satisfies): array
-    {
-        $results = [];
-        foreach (self::boundaryCases() as [$version, $expected, $label]) {
-            $results[] = [$version, $expected, $satisfies($version, $constraint), $label];
+        if (
+            preg_match('/^\- \*\*Adoption Commit:\*\* `([a-f0-9]{40})`$/m', $manifest, $commit) !== 1
+            || !str_contains($standard, '**Standard ID:** `std-php-runtime-security`')
+            || preg_match('/\*\*Standard Version:\*\* `([0-9]+\.[0-9]+\.[0-9]+)`/', $standard, $version) !== 1
+        ) {
+            throw new RuntimeException('Cannot identify the pinned PHP runtime security policy.');
         }
 
-        return $results;
+        preg_match_all('/^\| (8\.[0-9]+) \| (8\.[0-9]+\.[0-9]+) \|/m', $standard, $rows, PREG_SET_ORDER);
+        $floors = [];
+        foreach ($rows as $row) {
+            $parts = array_map(intval(...), explode('.', $row[2]));
+            $minor = $parts[0] * 10000 + $parts[1] * 100;
+            if ($row[1] !== $parts[0] . '.' . $parts[1] || isset($floors[$minor])) {
+                throw new RuntimeException('Invalid canonical PHP runtime security floor table.');
+            }
+            $floors[$minor] = $minor + $parts[2];
+        }
+        if ($floors !== self::FLOORS) {
+            throw new RuntimeException('PHP runtime guard floors differ from the pinned security policy.');
+        }
+
+        $branchSource ??= (string) file_get_contents(__DIR__ . '/../../docs/verification/php-8.6-security.json');
+        if (!hash_equals(self::PHP86_EVIDENCE_SHA256, hash('sha256', $branchSource))) {
+            throw new RuntimeException('Unreviewed or incomplete official PHP 8.6.0 security evidence.');
+        }
+        $branch = json_decode($branchSource, true, 512, JSON_THROW_ON_ERROR);
+        if (
+            !is_array($branch) || ($branch['php_version'] ?? null) !== '8.6.0'
+            || ($branch['release_source'] ?? null) !== 'https://www.php.net/releases/index.php?json&version=8.6'
+            || ($branch['advisories_source'] ?? null) !== 'https://api.github.com/repos/php/php-src/security-advisories?per_page=100'
+            || !is_array($branch['advisories'] ?? null) || $branch['advisories'] === []
+            || count($branch['advisories']) !== ($branch['advisory_count'] ?? null)
+        ) {
+            throw new RuntimeException('Missing or inconsistent official PHP 8.6 branch evidence.');
+        }
+
+        $rangeCount = 0;
+        foreach ($branch['advisories'] as $advisory) {
+            if (
+                !is_array($advisory) || !is_string($advisory['ghsa_id'] ?? null)
+                || !is_array($advisory['ranges'] ?? null) || $advisory['ranges'] === []
+            ) {
+                throw new RuntimeException('Incomplete official PHP branch advisory evidence.');
+            }
+            foreach ($advisory['ranges'] as $range) {
+                if (!is_string($range) || $range === '') {
+                    throw new RuntimeException('Unreadable official PHP branch advisory range.');
+                }
+                ++$rangeCount;
+            }
+        }
+        if ($rangeCount !== ($branch['range_count'] ?? null)) {
+            throw new RuntimeException('Official PHP branch evidence range count mismatch.');
+        }
+
+        return 'Official branch evidence PHP 8.6.0; SHA-256 ' . hash('sha256', $branchSource) . PHP_EOL
+            . 'Security policy std-php-runtime-security ' . $version[1]
+            . '; adoption ' . $commit[1] . '; SHA-256 ' . hash('sha256', $standard);
     }
 
     public static function format(int $versionId): string

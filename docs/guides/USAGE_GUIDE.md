@@ -8,7 +8,7 @@ Use it when your application needs an authoritative registry of languages (for e
 
 ## Requirements
 
-- PHP `>=8.4.27 <8.5.0 || >=8.5.12 <8.6.0` with `ext-mbstring`, `ext-pdo` and `ext-pdo_mysql`
+- PHP `^8.4` with `ext-mbstring`, `ext-pdo` and `ext-pdo_mysql`
 - A MySQL-protocol database through PDO (verified on MariaDB 11.8 and MySQL 8.4) and, recommended, a connection that uses `PDO::ERRMODE_EXCEPTION` (the other PDO error modes are supported: a failed statement is then a `LanguageStorageException`, except that in `ERRMODE_WARNING` a Host error handler that turns warnings into exceptions supplies the exception itself)
 - `maatify/exceptions` `^1.0` and `maatify/php-persistence` `^1.1` (Stable 1.1.0 or later within 1.x)
 
