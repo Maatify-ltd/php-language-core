@@ -12,14 +12,16 @@ final class PhpVersionPolicy
     /** @var array<int, int> minor base (80400 = 8.4) => the first accepted patch of that minor */
     public const FLOORS = [80400 => 80428, 80500 => 80513];
 
+    /** Exact reviewed PHP 8.6.0 source/basis snapshot; not a numeric runtime floor. */
+    private const PHP86_EVIDENCE_SHA256 = 'bda74b4c90cef82e4ce3c794e77e237de5858bea5aadcda23c5b375b5d0ac1e5';
+
     private function __construct() {}
 
     /**
-     * Why the installed interpreter is not acceptable, or null when it is a Stable release at or above the patch floor
-     * of its minor. Refused (fail closed): a version string that cannot be read or does not agree with the numeric
+     * Why the installed interpreter is not acceptable, or null when its Stable build has a qualified security basis. Refused (fail closed): a version string that cannot be read or does not agree with the numeric
      * version id; an Alpha, Beta, RC or development build (a job that qualifies a Stable minor must run a Stable patch,
-     * and the id of `8.5.13RC1` equals the floor of 8.5); a minor without a declared floor
-     * (not qualified by this pinned policy); a patch below the floor.
+     * and the id of `8.5.13RC1` equals the floor of 8.5); a minor or patch without a canonical
+     * floor or reviewed official branch basis; a patch below the floor.
      * A distribution suffix of a stable build (`8.4.28-1+deb13u1`,
      * `8.4.28-1ubuntu1`) is not a prerelease marker.
      *
@@ -86,6 +88,9 @@ final class PhpVersionPolicy
         }
 
         $branchSource ??= (string) file_get_contents(__DIR__ . '/../../docs/verification/php-8.6-security.json');
+        if (!hash_equals(self::PHP86_EVIDENCE_SHA256, hash('sha256', $branchSource))) {
+            throw new RuntimeException('Unreviewed or incomplete official PHP 8.6.0 security evidence.');
+        }
         $branch = json_decode($branchSource, true, 512, JSON_THROW_ON_ERROR);
         if (
             !is_array($branch) || ($branch['php_version'] ?? null) !== '8.6.0'

@@ -136,6 +136,7 @@ JSON
         "${scrubbed[@]}" "$composer_bin" validate --check-lock --no-check-publish
     fi
     "${scrubbed[@]}" "$composer_bin" install --no-dev --no-interaction --no-progress --prefer-dist
+    "${scrubbed[@]}" "$composer_bin" check-platform-reqs --no-dev
     "${scrubbed[@]}" "$php_bin" consumer.php
 }
 

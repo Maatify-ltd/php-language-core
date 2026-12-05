@@ -243,6 +243,23 @@ final class DocumentationConsistencyTest extends TestCase
         self::assertStringNotContainsString('PHP 8.4 and 8.5 with latest and lowest dependencies', $row, 'That wording implies lowest legs on both PHP minors and both engines.');
     }
 
+    public function testLocalVerificationAndArchitectureDescribeTheActualPhpPolicy(): void
+    {
+        $contributing = self::read('CONTRIBUTING.md');
+        $architecture = self::read('ARCHITECTURE.md');
+        self::assertStringContainsString("composer config --unset platform.php\ncomposer update --prefer-dist", $contributing);
+        self::assertStringContainsString('retain `config.platform.php: 8.4.0`', $contributing);
+        self::assertStringContainsString('Stable PHP 8.4, 8.5 and 8.6', $contributing);
+        self::assertStringContainsString('PHP 8.6 with MySQL 8.4', $contributing);
+        self::assertStringNotContainsString('both supported PHP minors', $contributing);
+        foreach ([$contributing, $architecture] as $document) {
+            self::assertStringContainsString('^12.5 || ^13.4', $document);
+            self::assertStringContainsString('branch', $document);
+            self::assertStringContainsString('composer check-platform-reqs --no-dev', $document);
+        }
+        self::assertStringContainsString('Composer eligibility', $architecture);
+    }
+
     public function testReadmeDoesNotClaimEveryJobVerifiesThePhpFloor(): void
     {
         $readme = self::read('README.md');

@@ -258,6 +258,8 @@ final class PhpVersionPolicyTest extends TestCase
             'untrusted advisory source' => ['source'],
             'empty advisory snapshot' => ['empty'],
             'incomplete range snapshot' => ['ranges'],
+            'counter-consistent truncated snapshot' => ['truncated'],
+            'changed matching range' => ['matching'],
         ];
     }
 
@@ -274,6 +276,26 @@ final class PhpVersionPolicyTest extends TestCase
         } elseif ($fault === 'empty') {
             $branch['advisories'] = [];
             $branch['advisory_count'] = 0;
+        } elseif ($fault === 'truncated') {
+            self::assertIsArray($branch['advisories']);
+            $remaining = [];
+            $ranges = 0;
+            foreach ($branch['advisories'] as $advisory) {
+                self::assertIsArray($advisory);
+                if ($advisory['ghsa_id'] !== 'GHSA-54hq-v5wp-fqgv') {
+                    self::assertIsArray($advisory['ranges']);
+                    $remaining[] = $advisory;
+                    $ranges += count($advisory['ranges']);
+                }
+            }
+            $branch['advisories'] = $remaining;
+            $branch['advisory_count'] = count($remaining);
+            $branch['range_count'] = $ranges;
+        } elseif ($fault === 'matching') {
+            self::assertIsArray($branch['advisories']);
+            self::assertIsArray($branch['advisories'][0]);
+            self::assertIsArray($branch['advisories'][0]['ranges']);
+            $branch['advisories'][0]['ranges'][0] = '>=8.6.0 <8.6.1';
         } else {
             $branch['range_count'] = -1;
         }
