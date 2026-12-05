@@ -116,7 +116,7 @@ Upstream authority evidence: [PR #210 finalization](https://github.com/Maatify-l
 
 ## Adoption Validity and Implementation Conformance
 
-`VALID` records completed composition, canonical applicability, pin integrity and reference closure. It is not an assertion that all implementation obligations have passed or that a release is qualified. The [conformance register](../conformance/STANDARDS_CONFORMANCE_REGISTER.md#standards-upgrade-reconciliation) records the required PHP policy/CI, persistence and release-tooling work. Local ACTIVE decisions, including DEC-004, remain binding until explicitly superseded; this upgrade changes no runtime code, Composer constraint, schema, consumer code or release state.
+`VALID` records completed composition, canonical applicability, pin integrity and reference closure. It is not an assertion that all implementation obligations have passed or that a release is qualified. The [conformance register](../conformance/STANDARDS_CONFORMANCE_REGISTER.md#standards-upgrade-reconciliation) records the required PHP policy/CI, persistence and release-tooling work. Local decisions bind according to their current indexed status; subsequent supersessions are discovered through the Decision Index; this upgrade changes no runtime code, Composer constraint, schema, consumer code or release state.
 
 ## Related Records
 

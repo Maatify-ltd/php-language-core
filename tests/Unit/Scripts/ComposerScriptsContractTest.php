@@ -93,15 +93,19 @@ final class ComposerScriptsContractTest extends TestCase
         foreach (['composer/semver', 'friendsofphp/php-cs-fixer', 'phpstan/phpstan', 'phpunit/phpunit'] as $tool) {
             self::assertArrayHasKey($tool, $require, $tool);
             self::assertIsString($require[$tool]);
-            self::assertMatchesRegularExpression('/^\^\d+\.\d+$/', $require[$tool], $tool . ' uses a minor caret, never a patch pin');
+            if ($tool === 'phpunit/phpunit') {
+                self::assertSame('^12.5 || ^13.4', $require[$tool], 'DEC-013 retains a framework eligible on the technical minimum');
+            } else {
+                self::assertMatchesRegularExpression('/^\^\d+\.\d+$/', $require[$tool], $tool . ' uses a minor caret, never a patch pin');
+            }
         }
     }
 
-    public function testThePhpContractIsThePatchFloorFormAndTheDependencyPolicyIsFailClosed(): void
+    public function testTheOwnerSelectedPhpCompatibilityScopeAndDependencyPolicyRemainIntact(): void
     {
         $require = $this->composer['require'] ?? null;
         self::assertIsArray($require);
-        self::assertSame('>=8.4.27 <8.5.0 || >=8.5.12 <8.6.0', $require['php']);
+        self::assertSame('^8.4', $require['php']);
 
         $config = $this->composer['config'] ?? null;
         self::assertIsArray($config);

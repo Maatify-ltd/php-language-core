@@ -91,6 +91,8 @@ final class CiWorkflowContractTest extends TestCase
             '8.4 latest mysql:8.4',
             '8.5 latest mariadb:11.8',
             '8.5 latest mysql:8.4',
+            '8.6 latest mariadb:11.8',
+            '8.6 latest mysql:8.4',
         ], $combinations);
         foreach ($legs as $leg) {
             self::assertStringNotContainsString('latest', $leg[3], 'a database image tag is explicit, never `latest`');
@@ -126,7 +128,7 @@ final class CiWorkflowContractTest extends TestCase
         self::assertStringContainsString('fail-fast: false', $consumer);
         preg_match_all('/- \{ php: "([0-9.]+)", database: "([^"]+)" \}/', $consumer, $legs, PREG_SET_ORDER);
         self::assertSame(
-            ['8.4 mariadb:11.8', '8.5 mysql:8.4'],
+            ['8.4 mariadb:11.8', '8.6 mysql:8.4'],
             array_map(static fn(array $leg): string => $leg[1] . ' ' . $leg[2], $legs),
         );
         self::assertStringContainsString('run: composer verify:consumer', $consumer);
@@ -142,7 +144,7 @@ final class CiWorkflowContractTest extends TestCase
         self::assertStringContainsString('fail-fast: false', $examples);
         preg_match_all('/- \{ php: "([0-9.]+)", database: "([^"]+)" \}/', $examples, $legs, PREG_SET_ORDER);
         self::assertSame(
-            ['8.4 mariadb:11.8', '8.5 mysql:8.4'],
+            ['8.4 mariadb:11.8', '8.6 mysql:8.4'],
             array_map(static fn(array $leg): string => $leg[1] . ' ' . $leg[2], $legs),
         );
         self::assertStringContainsString('run: composer verify:examples', $examples);
@@ -165,6 +167,24 @@ final class CiWorkflowContractTest extends TestCase
             'the static checks run after resolution and before the suites',
         );
         self::assertGreaterThan((int) strpos($tests, '--prefer-lowest'), (int) strpos($tests, 'composer check:static'));
+    }
+
+    public function testLatestResolutionUsesTheActualPlatformAndLowestRetainsTheDeclaredMinimum(): void
+    {
+        $jobs = $this->jobs();
+        foreach (['quality', 'examples'] as $name) {
+            self::assertStringContainsString("composer config --unset platform.php\n          composer update", $jobs[$name]);
+            self::assertStringContainsString('composer show maatify/php-persistence', $jobs[$name]);
+        }
+        self::assertStringContainsString(
+            'if [ "$DEPENDENCIES" = "lowest" ]; then' . "\n"
+                . '            composer update --prefer-lowest --prefer-stable --prefer-dist --no-progress' . "\n"
+                . '          else' . "\n"
+                . '            composer config --unset platform.php' . "\n"
+                . '            composer update --prefer-dist --no-progress',
+            $jobs['tests'],
+        );
+        self::assertStringContainsString('composer show maatify/php-persistence', $jobs['tests']);
     }
 
     public function testEveryScriptTheWorkflowCallsExistsAndIsExecutable(): void

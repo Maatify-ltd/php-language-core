@@ -2,13 +2,13 @@
 
 - **Decision ID:** `DEC-004`
 - **Title:** The PHP Constraint Follows the Composer Package Standard Literally, Without Forward Eligibility
-- **Status:** `ACTIVE`
+- **Status:** `SUPERSEDED`
 - **Date:** `2026-11-18`
 - **Decision Authority / Deciders:** Owner
 - **Scope / Concern:** PHP platform contract
 - **Canonical Contract / Current Owner:** `composer.json` `require.php`; [COMPOSER_PACKAGE_STANDARD.md](../php-engineering-standards/standards/packages/COMPOSER_PACKAGE_STANDARD.md) §15.1 and §15.1.1
 - **Supersedes:** None
-- **Superseded By:** None
+- **Superseded By:** `DEC-013`
 
 ---
 

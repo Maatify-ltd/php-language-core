@@ -225,21 +225,21 @@ final class DocumentationConsistencyTest extends TestCase
         return array_map(static fn(array $m): string => $m[1] . '|' . $m[2] . '|' . $m[3], $matches);
     }
 
-    public function testTheDocumentedTestMatrixIsExactlyTheFiveLegsOfTheWorkflow(): void
+    public function testTheDocumentedTestMatrixIsExactlyTheSevenLegsOfTheWorkflow(): void
     {
         self::assertSame(
-            ['8.4|latest|mariadb:11.8', '8.4|lowest|mariadb:11.8', '8.4|latest|mysql:8.4', '8.5|latest|mariadb:11.8', '8.5|latest|mysql:8.4'],
+            ['8.4|latest|mariadb:11.8', '8.4|lowest|mariadb:11.8', '8.4|latest|mysql:8.4', '8.5|latest|mariadb:11.8', '8.5|latest|mysql:8.4', '8.6|latest|mariadb:11.8', '8.6|latest|mysql:8.4'],
             self::workflowTestLegs(),
             'The workflow matrix changed: update the README, register row 18 and the sentences asserted below together with this list.',
         );
 
         $readme = (string) preg_replace('/\s+/', ' ', self::read('README.md'));
-        self::assertStringContainsString('`Tests` on five legs: PHP 8.4 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4, PHP 8.4 with the lowest dependencies on MariaDB 11.8, and PHP 8.5 with the latest dependencies on both', $readme);
+        self::assertStringContainsString('`Tests` on seven legs: PHP 8.4 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4, PHP 8.4 with the lowest dependencies on MariaDB 11.8, and PHP 8.5 and 8.6 with the latest dependencies on both', $readme);
         self::assertStringNotContainsString('`Tests` on PHP 8.4 (latest and lowest dependencies) and PHP 8.5 against', $readme);
         self::assertStringNotContainsString('(PHP 8.4 and 8.5, latest and lowest dependencies)', $readme);
 
         $row = self::registerRows()[18]['line'];
-        self::assertStringContainsString('five legs (PHP 8.4 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4, PHP 8.4 with the lowest dependencies on MariaDB 11.8 only, PHP 8.5 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4;', $row);
+        self::assertStringContainsString('seven legs (PHP 8.4 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4, PHP 8.4 with the lowest dependencies on MariaDB 11.8 only, PHP 8.5 and 8.6 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4;', $row);
         self::assertStringNotContainsString('PHP 8.4 and 8.5 with latest and lowest dependencies', $row, 'That wording implies lowest legs on both PHP minors and both engines.');
     }
 
