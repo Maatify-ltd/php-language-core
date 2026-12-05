@@ -1,0 +1,17 @@
+<?php
+
+declare(strict_types=1);
+
+final class WhileHeader
+{
+    public function run(int $a, bool $b): int
+    {
+        while ($a < 3
+            && $b
+        ) {
+            ++$a;
+        }
+
+        return $a;
+    }
+}

@@ -1,0 +1,17 @@
+<?php
+
+declare(strict_types=1);
+
+final class AltForeach
+{
+    /** @param list<int> $items */
+    public function run(array $items): int
+    {
+        $t = 0;
+        foreach ($items as $item):
+            $t += $item;
+        endforeach;
+
+        return $t;
+    }
+}

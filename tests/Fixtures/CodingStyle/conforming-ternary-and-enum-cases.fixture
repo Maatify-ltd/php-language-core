@@ -1,0 +1,41 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Fixture\TernaryAndEnums;
+
+enum Suit: string
+{
+    case Hearts = 'H';
+    case HighCard = 'HC';
+    case Level2 = 'L2';
+    case Ltr = 'ltr';
+}
+
+final class Choices
+{
+    public ?int $nullable = null;
+
+    public function pick(?int $value, bool $flag): string
+    {
+        $one = $flag ? 'a' : 'b';
+        $three = $flag
+            ? 'a'
+            : 'b';
+        $elvis = $one ?: 'c';
+        $elvisSplit = $three
+            ?: 'c';
+        $nested = $flag
+            ? ($value === null ? 'x' : 'y')
+            : 'z';
+
+        return $one . $three . $elvis . $elvisSplit . $nested;
+    }
+
+    public function argument(bool $flag): string
+    {
+        return strtoupper($flag
+            ? 'yes'
+            : 'no');
+    }
+}

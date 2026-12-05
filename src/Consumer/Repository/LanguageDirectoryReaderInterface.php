@@ -1,0 +1,60 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Maatify\LanguageCore\Consumer\Repository;
+
+use Maatify\LanguageCore\DTO\LanguageCollectionDTO;
+use Maatify\LanguageCore\DTO\LanguageDirectoryEntryDTO;
+use Maatify\LanguageCore\Exception\LanguageStorageException;
+
+/**
+ * Consumer API of the language registry: the languages available to consumers (the ACTIVE ones) and the default
+ * language chosen among them, without the Host querying `maa_language_core_languages` or
+ * `maa_language_core_language_settings` itself. Read-only. `findActiveByCode`, `listActive` and `findDefaultActive`
+ * return `LanguageDirectoryEntryDTO` (every entry carries the settings row when there is one); `listActiveForSelect`
+ * returns a `LanguageCollectionDTO` of `LanguageDTO` (with `direction` and `icon`, without `sortOrder`).
+ * Reading a language of any state by id belongs to the Management side (`LanguageSearchReaderInterface::getById`).
+ *
+ * A lookup that finds nothing returns `null`; an empty code cannot exist, so it finds nothing without a query. Failures are raised, never returned: with the connection in `ERRMODE_EXCEPTION` a database error is
+ * the connection's own `PDOException`, unchanged; otherwise, and for a stored row that cannot be read as a language, it
+ * is a `LanguageStorageException` (in `ERRMODE_WARNING` an exception that a Host error handler throws for the `E_WARNING` replaces it). Exact table: the Package Reference, Failure Handling.
+ */
+interface LanguageDirectoryReaderInterface
+{
+    /**
+     * The ACTIVE language whose code equals the supplied code under the column collation
+     * (`utf8mb4_unicode_ci` in the shipped schema, case-insensitive). Returns the stored code
+     * with its stored casing; input is not normalized and equality is not substring or wildcard matching.
+     * Returns `null` for no match, an inactive match or an empty input code.
+     *
+     * @throws LanguageStorageException
+     */
+    public function findActiveByCode(string $code): ?LanguageDirectoryEntryDTO;
+
+    /**
+     * Every active language, ordered by id ascending. The registry has no declared maximum, so the whole set is returned, never cut off or refused.
+     *
+     * @return list<LanguageDirectoryEntryDTO>
+     * @throws LanguageStorageException
+     */
+    public function listActive(): array;
+
+    /**
+     * The default language: the active language that has no fallback; when several do, the one with the smallest id
+     * (`ORDER BY id ASC`; the Host queries this replaces used `LIMIT 1` without an order). `null` when there is none.
+     *
+     * @throws LanguageStorageException
+     */
+    public function findDefaultActive(): ?LanguageDirectoryEntryDTO;
+
+    /**
+     * The languages a consumer can choose from: the ACTIVE languages that have a settings row, ordered by `sort_order`
+     * then `id`, with the direction and icon of the settings row. An icon stored as an empty string is returned as
+     * `null` (as in every `LanguageDTO`). A language without a settings row is left out (unlike
+     * `listActive`, which ignores settings and orders by id). An empty collection means there are none. This is a selector over the whole set: it is complete, never paginated and never cut off.
+     *
+     * @throws LanguageStorageException
+     */
+    public function listActiveForSelect(): LanguageCollectionDTO;
+}

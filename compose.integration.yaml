@@ -1,0 +1,43 @@
+# Package-owned Integration infrastructure for maatify/php-language-core.
+#
+# Single canonical definition used by `composer test:integration` (via
+# scripts/with-integration-db.sh). It provisions only the real database the
+# package persists to. The PHP runner stays on the
+# host/CI PHP runtime; nothing here is a consumer runtime dependency.
+#
+# - No fixed container_name: the orchestrator passes a unique Compose project.
+# - The port binds to loopback only, on a dynamic host port.
+# - Credentials are temporary and supplied per run by the orchestrator.
+# - The image is a parameter with a pinned default (never `latest`): ONE definition serves the
+#   supported engines (`mariadb:11.8`, `mysql:8.4`); the CI matrix only varies
+#   LANGUAGE_CORE_INTEGRATION_DB_IMAGE. Both images understand the MYSQL_* variables, the MariaDB
+#   image also reads MARIADB_*; the health check picks the engine's own probe.
+services:
+  database:
+    image: ${LANGUAGE_CORE_INTEGRATION_DB_IMAGE:-mariadb:11.8}
+    environment:
+      MARIADB_ROOT_PASSWORD: ${LANGUAGE_CORE_INTEGRATION_DB_PASSWORD:?set by scripts/with-integration-db.sh}
+      MARIADB_DATABASE: language_core_integration
+      MARIADB_USER: language_core_it
+      MARIADB_PASSWORD: ${LANGUAGE_CORE_INTEGRATION_DB_PASSWORD:?set by scripts/with-integration-db.sh}
+      MYSQL_ROOT_PASSWORD: ${LANGUAGE_CORE_INTEGRATION_DB_PASSWORD:?set by scripts/with-integration-db.sh}
+      MYSQL_DATABASE: language_core_integration
+      MYSQL_USER: language_core_it
+      MYSQL_PASSWORD: ${LANGUAGE_CORE_INTEGRATION_DB_PASSWORD:?set by scripts/with-integration-db.sh}
+    ports:
+      - "127.0.0.1::3306"
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      # Service-level readiness over TCP (the initial temporary server of either image listens on a socket only).
+      test:
+        - CMD-SHELL
+        - >-
+          if command -v healthcheck.sh >/dev/null 2>&1; then
+          healthcheck.sh --connect --innodb_initialized;
+          else
+          mysqladmin ping --host=127.0.0.1 --user=root --password="$$MYSQL_ROOT_PASSWORD" --silent;
+          fi
+      interval: 2s
+      timeout: 5s
+      retries: 60

@@ -1,0 +1,17 @@
+<?php
+
+declare(strict_types=1);
+
+final class AltIf
+{
+    public function run(bool $a): int
+    {
+        if ($a):
+            return 0;
+        elseif (!$a):
+            return 1;
+        else:
+            return 2;
+        endif;
+    }
+}

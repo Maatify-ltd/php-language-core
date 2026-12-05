@@ -1,0 +1,16 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Fixture\Conditions;
+
+const FOO = true;
+
+final class Pick
+{
+    public function pick(int $counter): string
+    {
+        return $counter++ ? 'a'
+            : 'b';
+    }
+}

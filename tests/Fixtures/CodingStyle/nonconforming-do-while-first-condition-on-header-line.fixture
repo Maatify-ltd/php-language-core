@@ -1,0 +1,17 @@
+<?php
+
+declare(strict_types=1);
+
+final class DoWhile
+{
+    public function run(int $a, bool $b): int
+    {
+        do {
+            ++$a;
+        } while ($a < 3
+            && $b
+        );
+
+        return $a;
+    }
+}

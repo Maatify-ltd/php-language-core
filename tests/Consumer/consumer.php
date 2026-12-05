@@ -1,0 +1,391 @@
+<?php
+
+declare(strict_types=1);
+
+// Consumer Verification Harness workflow (Testing Standard 3.4). It runs in a clean consumer project: only the Composer
+// autoloader of the INSTALLED package and the documented public API are used, never src/, autoload-dev or a test class.
+
+use Composer\Autoload\ClassLoader;
+use Maatify\LanguageCore\Tests\Consumer\Lib\ConsumerChecks;
+use Maatify\LanguageCore\Tests\Consumer\Lib\RacingLanguageRepository;
+use Maatify\LanguageCore\DTO\LanguageDirectoryEntryDTO;
+use Maatify\LanguageCore\DTO\LanguageDTO;
+use Maatify\LanguageCore\Management\Criteria\LanguageSearchCriteria;
+use Maatify\LanguageCore\Enum\LanguageSearchOrderEnum;
+use Maatify\LanguageCore\Enum\TextDirectionEnum;
+use Maatify\LanguageCore\Exception\LanguageAlreadyExistsException;
+use Maatify\LanguageCore\Exception\LanguageCoreInvalidArgumentException;
+use Maatify\LanguageCore\Exception\LanguageInvalidFallbackException;
+use Maatify\LanguageCore\Exception\LanguageNotFoundException;
+use Maatify\LanguageCore\Exception\LanguageStorageException;
+use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
+use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
+use Maatify\LanguageCore\Management\Command\UpdateLanguageSettingsCommand;
+use Maatify\LanguageCore\Management\Service\LanguageManagementService;
+use Maatify\LanguageCore\Repository\Pdo\PdoLanguageContextQuery;
+use Maatify\LanguageCore\Consumer\Repository\Pdo\PdoLanguageDirectoryReader;
+use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
+use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSearchReader;
+use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
+
+// Destructive-run guard. Deliberately self-contained (no autoload-dev, no test classes): the harness drops the package
+// tables, so it must first prove the connection is the disposable instance of this run created by
+// scripts/with-integration-db.sh: loopback host, fixed database and user, and the per-run marker database
+// `maatify_it_<token>`.
+function refuse(string $reason): never
+{
+    fwrite(STDERR, 'Refusing to run the consumer harness: ' . $reason . '.' . PHP_EOL);
+    exit(2);
+}
+
+$dsn = (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_DSN');
+$user = (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_USER');
+$token = (string) getenv('LANGUAGE_CORE_INTEGRATION_RUN_TOKEN');
+
+if (preg_match('/[:;]host=([^;]+)/', $dsn, $host) !== 1 || !in_array($host[1], ['127.0.0.1', '::1', 'localhost'], true)) {
+    refuse('the DSN host is not loopback');
+}
+if (preg_match('/[:;]dbname=([^;]+)/', $dsn, $name) !== 1 || $name[1] !== 'language_core_integration') {
+    refuse('the DSN database is not language_core_integration');
+}
+if ($user !== 'language_core_it') {
+    refuse('the user is not language_core_it');
+}
+if (preg_match('/^[0-9a-f]{16}$/', $token) !== 1) {
+    refuse('LANGUAGE_CORE_INTEGRATION_RUN_TOKEN is missing or malformed');
+}
+
+$pdo = new PDO(
+    $dsn,
+    $user,
+    (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'),
+    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
+);
+
+$marker = $pdo->query('SHOW DATABASES');
+$databases = $marker === false ? [] : $marker->fetchAll(PDO::FETCH_COLUMN);
+if (!in_array('maatify_it_' . $token, $databases, true)) {
+    refuse('the run marker database is absent, so this is not the disposable instance of this run');
+}
+
+// The harness runs from the consumer project root (see scripts/verify-consumer.sh).
+require getcwd() . '/vendor/autoload.php';
+require __DIR__ . '/Lib/ConsumerChecks.php';
+require __DIR__ . '/Lib/RacingLanguageRepository.php';
+
+function fail(string $message): never
+{
+    fwrite(STDERR, 'Consumer harness failed: ' . $message . PHP_EOL);
+    exit(1);
+}
+
+function check(bool $condition, string $message): void
+{
+    if (!$condition) {
+        fail($message);
+    }
+}
+
+/** The number a single-value query returns (a count); a failed query fails the harness. */
+function count_of(PDO $pdo, string $sql): int
+{
+    $statement = $pdo->query($sql);
+    if ($statement === false) {
+        fail('the query failed: ' . $sql);
+    }
+
+    return (int) $statement->fetchColumn();
+}
+
+/**
+ * The codes of languages, in the order given.
+ *
+ * @param list<LanguageDirectoryEntryDTO|LanguageDTO> $languages
+ * @return list<string>
+ */
+function codes_of(array $languages): array
+{
+    return array_map(static fn(LanguageDirectoryEntryDTO|LanguageDTO $language): string => $language->code, $languages);
+}
+
+/** A language that must exist, as the Management search reader returns it by id. */
+function entry(PdoLanguageSearchReader $search, int $id): LanguageDirectoryEntryDTO
+{
+    return $search->getById($id) ?? fail('the language ' . $id . ' is missing');
+}
+
+/** @param class-string<Throwable> $expected */
+function throws(string $expected, callable $action, string $message): Throwable
+{
+    try {
+        $action();
+    } catch (Throwable $caught) {
+        check($caught instanceof $expected, $message . ' (expected ' . $expected . ', got ' . $caught::class . ')');
+
+        return $caught;
+    }
+    fail($message . ' (nothing was thrown)');
+}
+
+// ---- No hidden Host dependency -------------------------------------------------------------------------------------
+
+// The installed set equals the declared closure (php-persistence in the Stable ^1.1 range, DEC-011).
+$installed = ConsumerChecks::installedFromJson((string) file_get_contents(getcwd() . '/vendor/composer/installed.json'));
+$problems = ConsumerChecks::closureProblems($installed);
+check($problems === [], 'the installed closure is not the declared one: ' . implode(' | ', $problems));
+
+// Production autoload only: no test or Host namespace is known to the autoloader, and none of their classes loads.
+$loader = require getcwd() . '/vendor/autoload.php';
+if (!$loader instanceof ClassLoader) {
+    fail('the autoloader is not the Composer class loader');
+}
+$known = array_map('strval', array_keys($loader->getPrefixesPsr4()));
+foreach (array_keys($loader->getClassMap()) as $class) {
+    $known[] = (string) $class;
+}
+$forbidden = ConsumerChecks::forbiddenAutoloadEntries($known);
+check($forbidden === [], 'the autoloader knows Host or test names: ' . implode(', ', $forbidden));
+foreach ([
+    'ExampleHost\\ExampleHostAdminClient',
+    'Maatify\\ExampleKernel\\Bootstrap\\Container',
+    'Maatify\\ExampleAdapter\\Bootstrap\\ExampleAdapterBindings',
+    'Maatify\\LanguageCore\\Tests\\Integration\\Support\\MariaDbTestCase',
+    'Maatify\\LanguageCore\\Tests\\Support\\DisposableDatabaseGuard',
+    'Tests\\TestCase',
+] as $class) {
+    check(!class_exists($class), 'the class ' . $class . ' is reachable in the consumer');
+}
+check($loader->isClassMapAuthoritative(), 'the consumer autoloader is not an authoritative classmap');
+
+// The run sees none of the Host environment.
+$leaked = ConsumerChecks::leakedEnvironment(array_map('strval', array_keys(getenv())));
+check($leaked === [], 'Host environment variables are visible: ' . implode(', ', $leaked));
+
+// ---- Schema from the installed package -----------------------------------------------------------------------------
+
+$schema = getcwd() . '/vendor/maatify/php-language-core/schema/schema.language_core.sql';
+check(is_file($schema), 'schema/schema.language_core.sql is not shipped in the installed artifact');
+
+const TABLES = ['maa_language_core_language_settings', 'maa_language_core_languages'];
+
+function dropTables(PDO $pdo): void
+{
+    foreach (TABLES as $table) {
+        $pdo->exec('DROP TABLE IF EXISTS `' . $table . '`');
+    }
+}
+
+dropTables($pdo);
+try {
+    $pdo->exec((string) file_get_contents($schema));
+    foreach (TABLES as $table) {
+        check(count_of($pdo, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '" . $table . "'") === 1, 'the installed schema did not create ' . $table);
+    }
+
+    $service = new LanguageManagementService(new PdoLanguageRepository($pdo), new PdoLanguageSettingsRepository($pdo));
+    $directory = new PdoLanguageDirectoryReader($pdo);
+    $search = new PdoLanguageSearchReader($pdo);
+    $context = new PdoLanguageContextQuery($pdo);
+
+    // Create: identity, settings, next sort position; the code is the identity.
+    $en = $service->createLanguage(new CreateLanguageCommand('English', 'en', TextDirectionEnum::Ltr, 'flags/en.svg'));
+    $ar = $service->createLanguage(new CreateLanguageCommand('Arabic', 'ar', TextDirectionEnum::Rtl, null));
+    $fr = $service->createLanguage(new CreateLanguageCommand('French', 'fr', TextDirectionEnum::Ltr, null, isActive: false, fallbackLanguageId: $en));
+    check($en > 0 && $ar > $en && $fr > $ar, 'ids are assigned in creation order');
+
+    $entry = entry($search, $ar);
+    check($entry->code === 'ar' && $entry->direction === 'rtl' && $entry->hasSettings() && $entry->isActive, 'getById returns the created language with its settings');
+    check($entry->sortOrder === 2, 'a new language gets the next sort position');
+    check(entry($search, $fr)->fallbackLanguageId === $en, 'the fallback given at creation is stored');
+    check($search->getById(999999) === null, 'an unknown id reads as null');
+
+    // Documented failures.
+    throws(LanguageAlreadyExistsException::class, static fn() => $service->createLanguage(new CreateLanguageCommand('Again', 'en', TextDirectionEnum::Ltr, null)), 'a taken code');
+    throws(LanguageNotFoundException::class, static fn() => $service->createLanguage(new CreateLanguageCommand('Ghost', 'xx', TextDirectionEnum::Ltr, null, fallbackLanguageId: 999999)), 'a missing fallback at creation');
+    check($directory->findActiveByCode('xx') === null && count_of($pdo, 'SELECT COUNT(*) FROM maa_language_core_languages') === 3, 'a refused creation leaves no row behind');
+    throws(LanguageInvalidFallbackException::class, static fn() => $service->setFallbackLanguage($en, $en), 'a language as its own fallback');
+    throws(LanguageNotFoundException::class, static fn() => $service->setLanguageActive(999999, true), 'activating an unknown language');
+    throws(LanguageCoreInvalidArgumentException::class, static fn() => $service->updateLanguageName($en, '   '), 'a blank name');
+    throws(LanguageCoreInvalidArgumentException::class, static fn() => $service->updateLanguageCode($en, ' en'), 'a code with surrounding whitespace');
+    throws(LanguageAlreadyExistsException::class, static fn() => $service->updateLanguageCode($en, 'ar'), 'a code owned by another language');
+
+    // Fallback, activation, settings, name, code.
+    $service->setFallbackLanguage($ar, $en);
+    check(entry($search, $ar)->fallbackLanguageId === $en, 'setFallbackLanguage');
+    $service->clearFallbackLanguage($ar);
+    check(entry($search, $ar)->fallbackLanguageId === null, 'clearFallbackLanguage');
+
+    $service->setLanguageActive($fr, true);
+    check($directory->findActiveByCode('fr')?->id === $fr, 'an activated language is found by code');
+    $service->setLanguageActive($fr, false);
+    check($directory->findActiveByCode('fr') === null, 'a deactivated language is not found by code');
+
+    $service->updateLanguageSettings(new UpdateLanguageSettingsCommand($ar, TextDirectionEnum::Ltr, 'flags/ar.svg'));
+    check(entry($search, $ar)->direction === 'ltr' && entry($search, $ar)->icon === 'flags/ar.svg', 'updateLanguageSettings');
+    $service->updateLanguageSettings(new UpdateLanguageSettingsCommand($ar, TextDirectionEnum::Rtl, null));
+    check(entry($search, $ar)->direction === 'rtl' && entry($search, $ar)->icon === null, 'settings are replaced, an icon can be cleared');
+
+    $service->updateLanguageName($fr, 'Français');
+    check(entry($search, $fr)->name === 'Français', 'a name with non-ASCII characters round-trips');
+    $service->updateLanguageCode($fr, 'fr-FR');
+    check(entry($search, $fr)->code === 'fr-FR', 'updateLanguageCode');
+
+    // Sort order through maatify/php-persistence: move the last language to the first position.
+    $service->updateLanguageSortOrder($fr, 1);
+    $ordered = array_map(static fn($language) => $language->code, $context->listAllWithContext()->items);
+    check($ordered === ['fr-FR', 'en', 'ar'], 'updateLanguageSortOrder moves the language and shifts the others: ' . implode(',', $ordered));
+    throws(LanguageNotFoundException::class, static fn() => $service->updateLanguageSortOrder(999999, 1), 'moving an unknown language');
+
+    // Data on which the documented orders and defaults differ from plausible wrong ones: among the ACTIVE languages
+    // the id order is [en, ar, de] but the sort order is [de, ar, en]; `en` has the smallest id and a fallback, `ar`
+    // and `de` have none, and `de` sorts first, so the default (the active language without a fallback and the
+    // smallest id) must be `ar`, not `en` (has a fallback) and not `de` (first by sort position).
+    $de = $service->createLanguage(new CreateLanguageCommand('German', 'de', TextDirectionEnum::Ltr, null));
+    $service->updateLanguageSortOrder($de, 1);
+    $service->setFallbackLanguage($en, $ar);
+
+    // Readers: directory.
+    check(codes_of($directory->listActive()) === ['en', 'ar', 'de'], 'listActive is ordered by id, not by sort position: ' . implode(',', codes_of($directory->listActive())));
+    check($directory->findDefaultActive()?->code === 'ar', 'findDefaultActive is the active language without a fallback and the smallest id (en has a fallback, de has the first sort position)');
+    $select = [];
+    foreach ($directory->listActiveForSelect()->items as $selectable) {
+        $select[$selectable->code] = $selectable;
+    }
+    check(isset($select['en'], $select['ar']) && $select['en']->direction === 'ltr' && $select['en']->icon === 'flags/en.svg' && $select['ar']->direction === 'rtl' && $select['ar']->icon === null, 'listActiveForSelect items carry the settings direction and icon');
+    $selectJson = json_encode($select['en']);
+    check(is_string($selectJson) && !str_contains($selectJson, 'sortOrder') && str_contains($selectJson, 'direction'), 'listActiveForSelect items are LanguageDTO: their public shape has the direction and no sortOrder');
+    check(codes_of($directory->listActiveForSelect()->items) === ['de', 'en', 'ar'], 'listActiveForSelect is the active languages with settings by sort position (not by id) and leaves out the inactive fr-FR: ' . implode(',', codes_of($directory->listActiveForSelect()->items)));
+    $service->clearFallbackLanguage($en);
+    check($directory->findDefaultActive()?->code === 'en', 'once en has no fallback it is the default again (smallest id)');
+    // Every active language has a fallback, and the chain ends at the inactive fr-FR (a cycle is refused, so the only way
+    // to leave no active root is a root that is inactive).
+    $service->clearFallbackLanguage($fr);
+    $service->setFallbackLanguage($en, $ar);
+    $service->setFallbackLanguage($ar, $fr);
+    $service->setFallbackLanguage($de, $en);
+    check($directory->findDefaultActive() === null, 'no active language without a fallback means no default');
+    throws(LanguageInvalidFallbackException::class, static fn() => $service->setFallbackLanguage($fr, $de), 'a link that would close the chain de, en, ar, fr-FR into a cycle');
+    check(entry($search, $fr)->fallbackLanguageId === null, 'the refused link changed nothing');
+    $service->clearFallbackLanguage($ar);
+    $service->clearFallbackLanguage($de);
+    check($directory->findDefaultActive()?->code === 'ar', 'the default is the smallest-id active language without a fallback again');
+
+    // Readers: search (filters and orders) on the same data.
+    check($search->count(new LanguageSearchCriteria(isActive: true)) === 3, 'search count of active languages');
+    check(codes_of($search->search(new LanguageSearchCriteria(isActive: false))) === ['fr-FR'], 'search of inactive languages');
+    check(codes_of($search->search(new LanguageSearchCriteria())) === ['en', 'ar', 'fr-FR', 'de'], 'search by default is ordered by id');
+    check(codes_of($search->search(new LanguageSearchCriteria(order: LanguageSearchOrderEnum::BySortOrderThenId))) === ['de', 'fr-FR', 'en', 'ar'], 'search ordered by sort position');
+    check(codes_of($search->search(new LanguageSearchCriteria(order: LanguageSearchOrderEnum::ByCode))) === ['ar', 'de', 'en', 'fr-FR'], 'search ordered by code');
+    check(codes_of($search->search(new LanguageSearchCriteria(ids: [$de, $en]))) === ['en', 'de'], 'search by ids, ordered by id');
+    check(codes_of($search->search(new LanguageSearchCriteria(nameContains: 'ngli'))) === ['en'], 'a name fragment matches inside the name');
+    check($search->search(new LanguageSearchCriteria(nameContains: '%')) === [] && $search->search(new LanguageSearchCriteria(nameContains: '_')) === [] && $search->search(new LanguageSearchCriteria(codeContains: '%')) === [], '% and _ in a fragment are literal characters, not wildcards');
+    check(codes_of($search->search(new LanguageSearchCriteria(direction: TextDirectionEnum::Rtl))) === ['ar'], 'search by direction');
+    check(codes_of($search->search(new LanguageSearchCriteria(direction: TextDirectionEnum::Ltr))) === ['en', 'fr-FR', 'de'], 'search by the other direction');
+
+    // A language without a settings row (written directly: the service always creates the settings row): it never
+    // matches a direction, is dropped by requireSettings, has no settings in the entry and sorts last.
+    $pdo->exec("INSERT INTO maa_language_core_languages (name, code, is_active) VALUES ('Bare', 'bare', 1)");
+    try {
+        $bare = ($directory->findActiveByCode('bare') ?? fail('the settings-less language is missing'));
+        check(!$bare->hasSettings() && $bare->direction === null && $bare->sortOrder === null, 'a language without settings has no direction and no sort position');
+        check(!in_array('bare', codes_of($directory->listActiveForSelect()->items), true) && codes_of($directory->listActiveForSelect()->items) === ['de', 'en', 'ar'], 'listActiveForSelect leaves out an active language without a settings row');
+        check(!in_array('bare', codes_of($search->search(new LanguageSearchCriteria(direction: TextDirectionEnum::Ltr))), true), 'a language without settings never matches a direction');
+        check(!in_array('bare', codes_of($search->search(new LanguageSearchCriteria(requireSettings: true))), true) && in_array('bare', codes_of($search->search(new LanguageSearchCriteria())), true), 'requireSettings keeps only languages with a settings row');
+        $sorted = array_map(static fn($language) => $language->code, $context->listAllWithContext()->items);
+        check(end($sorted) === 'bare' && array_slice($sorted, 0, 4) === ['de', 'fr-FR', 'en', 'ar'], 'listAllWithContext is ordered by sort position with settings-less languages last: ' . implode(',', $sorted));
+        $activeSorted = array_map(static fn($language) => $language->code, $context->listActiveWithContext()->items);
+        check($activeSorted === ['de', 'en', 'ar', 'bare'], 'listActiveWithContext is the active languages by sort position, settings-less last: ' . implode(',', $activeSorted));
+        check(codes_of($search->search(new LanguageSearchCriteria(isActive: true, order: LanguageSearchOrderEnum::BySortOrderThenId))) === ['de', 'en', 'ar', 'bare'], 'BySortOrderThenId puts languages without settings last');
+    } finally {
+        $pdo->exec("DELETE FROM maa_language_core_languages WHERE code = 'bare'");
+    }
+
+    check($context->getByCodeWithContext('en')?->icon === 'flags/en.svg', 'context query returns the settings icon');
+    check($context->getByCodeWithContext('en')?->fallbackLanguageId === $ar, 'context query returns the stored fallback');
+
+    // Transaction ownership: the service never opens or ends a transaction; the caller owns it.
+    $pdo->beginTransaction();
+    $inside = $service->createLanguage(new CreateLanguageCommand('Spanish', 'es', TextDirectionEnum::Ltr, null));
+    check($pdo->inTransaction(), 'the service must not end the caller transaction');
+    check($search->getById($inside) !== null, 'the creation is visible inside the caller transaction');
+    $pdo->rollBack();
+    check($search->getById($inside) === null && $directory->findActiveByCode('es') === null, 'the caller rollback removes the creation');
+    $pdo->beginTransaction();
+    $service->createLanguage(new CreateLanguageCommand('Spanish', 'es', TextDirectionEnum::Ltr, null));
+    $pdo->commit();
+    check($directory->findActiveByCode('es') !== null, 'the caller commit keeps the creation');
+    check(!$pdo->inTransaction(), 'no transaction is left open');
+
+    // Concurrency, with two real connections and the installed public API only (no sleeps, no timing).
+    $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION];
+    $other = new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), $options);
+    $otherService = new LanguageManagementService(new PdoLanguageRepository($other), new PdoLanguageSettingsRepository($other));
+
+    // (a) Same-code race: both writers pass the existence check; the other writer commits first; the late insert is
+    // refused by the unique code as the documented LanguageAlreadyExistsException, and exactly one row is stored.
+    $racing = new RacingLanguageRepository($pdo, static function () use ($otherService): void {
+        $otherService->createLanguage(new CreateLanguageCommand('Race Winner', 'race', TextDirectionEnum::Ltr, null));
+    });
+    $lateService = new LanguageManagementService($racing, new PdoLanguageSettingsRepository($pdo));
+    throws(LanguageAlreadyExistsException::class, static fn() => $lateService->createLanguage(new CreateLanguageCommand('Race Loser', 'race', TextDirectionEnum::Ltr, null)), 'the late writer of a same-code race');
+    check($racing->hookRan, 'the other writer did not run inside the race window');
+    check(count_of($pdo, "SELECT COUNT(*) FROM maa_language_core_languages WHERE code = 'race'") === 1, 'a same-code race stored more than one row');
+    check($directory->findActiveByCode('race')?->name === 'Race Winner', 'the committed writer owns the code');
+    check(count_of($pdo, 'SELECT COUNT(*) FROM maa_language_core_language_settings s LEFT JOIN maa_language_core_languages l ON l.id = s.language_id WHERE l.id IS NULL') === 0, 'the refused writer left a settings row behind');
+
+    // (b) Sort-order moves are serialized: while one writer holds an open move, another writer's move waits for the
+    // lock and, with a one second lock wait, is refused instead of interleaving; once the first commits, the second
+    // succeeds and the positions are still exactly 1..n without duplicates or gaps.
+    $mover = ($directory->findActiveByCode('es') ?? fail('the committed language es is missing'))->id;
+    $total = count_of($pdo, 'SELECT COUNT(*) FROM maa_language_core_language_settings');
+    $other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+    $pdo->beginTransaction();
+    $service->updateLanguageSortOrder($mover, 1);
+    $refused = null;
+    try {
+        $otherService->updateLanguageSortOrder($en, $total);
+    } catch (Throwable $caught) {
+        $refused = $caught;
+    }
+    if ($refused === null) {
+        fail('a sort-order move was not serialized behind an open move (it was not refused)');
+    }
+    check(ConsumerChecks::isLockWaitTimeout($refused), 'the second move failed, but not with a lock wait timeout (error 1205): ' . ConsumerChecks::describe($refused));
+    $pdo->commit();
+    $otherService->updateLanguageSortOrder($en, $total);
+    check(count_of($pdo, 'SELECT COUNT(DISTINCT sort_order) FROM maa_language_core_language_settings') === $total, 'sort positions are duplicated after concurrent moves');
+    check(count_of($pdo, 'SELECT MIN(sort_order) FROM maa_language_core_language_settings') === 1 && count_of($pdo, 'SELECT MAX(sort_order) FROM maa_language_core_language_settings') === $total, 'sort positions have a gap after concurrent moves');
+    check(entry($search, $mover)->sortOrder === 1 && entry($search, $en)->sortOrder === $total, 'the two moves did not both take effect');
+    $other = null;
+
+    // A connection that does not throw runs the sort-order operations (H11): a move succeeds and leaves the error mode alone.
+    $silent = new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT]);
+    $silentService = new LanguageManagementService(new PdoLanguageRepository($silent), new PdoLanguageSettingsRepository($silent));
+    $silentService->updateLanguageSortOrder($en, 1);
+    check(entry($search, $en)->sortOrder === 1 && entry($search, $mover)->sortOrder === 2, 'a sort-order move on a silent connection did not take effect');
+    $silentService->updateLanguageSortOrder($en, $total);
+    check(entry($search, $en)->sortOrder === $total && entry($search, $mover)->sortOrder === 1, 'the move back on a silent connection did not restore the positions');
+    check($silent->getAttribute(PDO::ATTR_ERRMODE) === PDO::ERRMODE_SILENT && !$silent->inTransaction(), 'the silent connection was changed or left in a transaction');
+
+    // No registry maximum (DEC-009). Creation never refuses a language because the registry is "full", and every read
+    // returns the whole set: a registry of thousands of languages (far past the old maximum of 100) is created through the service and read back whole.
+    $active = static fn(): int => count_of($pdo, 'SELECT COUNT(*) FROM maa_language_core_languages WHERE is_active = 1');
+    $everyLanguage = static fn(): int => count_of($pdo, 'SELECT COUNT(*) FROM maa_language_core_languages');
+    for ($i = 1; $everyLanguage() < 2000; $i++) {
+        $service->createLanguage(new CreateLanguageCommand('Filler ' . $i, 'f' . $i, TextDirectionEnum::Ltr, null));
+    }
+    check($everyLanguage() === 2000, 'the service created a registry of 2000 languages');
+    check(count($search->search(new LanguageSearchCriteria())) === 2000, 'an unfiltered search returns every language');
+    check(count($search->search(new LanguageSearchCriteria(isActive: true))) === $active(), 'a search of active languages returns every one');
+    check(count($directory->listActive()) === $active(), 'listActive returns every active language');
+    check(count($context->listAllWithContext()->items) === 2000, 'listAllWithContext returns every language');
+    check(count($context->listActiveWithContext()->items) === $active(), 'listActiveWithContext returns every active language');
+    check($search->count(new LanguageSearchCriteria(isActive: true)) === $active(), 'count agrees with the search');
+} finally {
+    dropTables($pdo);
+}
+
+// Residue: the package tables are gone and nothing else of the package is left in the database.
+check(count_of($pdo, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 'maa\\_language\\_core\\_%'") === 0, 'the harness left package tables behind');
+
+echo 'Consumer harness passed.' . PHP_EOL;

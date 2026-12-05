@@ -1,0 +1,22 @@
+<?php
+
+declare(strict_types=1);
+
+final class CaseWithoutTerminator
+{
+    public function classify(int $value): string
+    {
+        $label = 'many';
+        switch ($value) {
+            case 1:
+                $label = 'one';
+            case 2:
+                $label = 'two';
+                break;
+            default:
+                break;
+        }
+
+        return $label;
+    }
+}

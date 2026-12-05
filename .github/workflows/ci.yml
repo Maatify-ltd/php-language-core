@@ -1,0 +1,232 @@
+# Standalone verification for maatify/php-language-core (CI Workflow Standard).
+#
+# This workflow lives inside the package so it travels with it: at the root of the extracted repository it is
+# picked up as-is (GitHub only reads the repository root, so it does not run inside the Host monorepo). Every job
+# calls the package's own Composer scripts (`composer.json` `scripts`), so a developer can run the same verification
+# locally; the README "Development" section lists them.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: php-language-core-ci-${{ github.event.pull_request.number || github.ref }}
+  # Superseded pull-request runs are cancelled; default-branch runs never are.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  COMPOSER_NO_INTERACTION: "1"
+  PHP_EXTENSIONS: pdo, pdo_mysql, mbstring, xml, dom, xmlwriter, tokenizer, phar, openssl, curl
+
+jobs:
+  quality:
+    name: Quality (static, composer, audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: none
+          coverage: none
+
+      - name: Install the pinned, checksum-verified Composer
+        run: |
+          scripts/install-composer.sh "${RUNNER_TEMP}/composer-bin"
+          echo "${RUNNER_TEMP}/composer-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify PHP patch floor and Composer capability
+        run: |
+          php scripts/verify-php-floor.php
+          scripts/verify-composer-capability.sh
+
+      - name: Validate and resolve dependencies (latest compatible)
+        run: |
+          composer validate --strict
+          composer update --prefer-dist --no-progress
+          composer check-platform-reqs
+
+      - name: Dependency-policy audit
+        run: composer audit --abandoned=fail
+
+      - name: Static checks (constraint boundary, syntax, whitespace, package boundary, PHPStan max, code style)
+        run: composer check:static
+
+  workflow-lint:
+    name: Workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint every workflow file (pinned, checksum-verified actionlint)
+        run: scripts/lint-workflows.sh .github/workflows
+
+  tests:
+    name: Tests (PHP ${{ matrix.php }}, ${{ matrix.dependencies }}, ${{ matrix.database }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Minimum PHP minor, latest and lowest dependencies; the lowest run resolves the supported Stable
+          # maatify/php-persistence floor (1.1.0), while latest can resolve compatible Stable updates.
+          - { php: "8.4", dependencies: latest, database: "mariadb:11.8" }
+          - { php: "8.4", dependencies: lowest, database: "mariadb:11.8" }
+          - { php: "8.4", dependencies: latest, database: "mysql:8.4" }
+          # Latest supported PHP minor.
+          - { php: "8.5", dependencies: latest, database: "mariadb:11.8" }
+          - { php: "8.5", dependencies: latest, database: "mysql:8.4" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: none
+          coverage: none
+
+      - name: Install the pinned, checksum-verified Composer
+        run: |
+          scripts/install-composer.sh "${RUNNER_TEMP}/composer-bin"
+          echo "${RUNNER_TEMP}/composer-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify the installed PHP patch floor
+        run: php scripts/verify-php-floor.php
+
+      - name: Resolve dependencies
+        env:
+          DEPENDENCIES: ${{ matrix.dependencies }}
+        run: |
+          if [ "$DEPENDENCIES" = "lowest" ]; then
+            composer update --prefer-lowest --prefer-stable --prefer-dist --no-progress
+          else
+            composer update --prefer-dist --no-progress
+          fi
+          composer check-platform-reqs
+
+      - name: Static checks on the lowest supported dependencies (CI Workflow Standard §6)
+        if: matrix.dependencies == 'lowest'
+        run: composer check:static
+
+      - name: Unit suite (no infrastructure)
+        run: composer test:unit
+
+      - name: Integration suite (real ${{ matrix.database }} through the canonical Compose orchestration)
+        env:
+          LANGUAGE_CORE_INTEGRATION_DB_IMAGE: ${{ matrix.database }}
+        run: composer test:integration
+
+  consumer:
+    name: Consumer harness (PHP ${{ matrix.php }}, ${{ matrix.database }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Both supported PHP minors and both database engines, each from a clean consumer project.
+          - { php: "8.4", database: "mariadb:11.8" }
+          - { php: "8.5", database: "mysql:8.4" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: none
+          coverage: none
+
+      - name: Install the pinned, checksum-verified Composer
+        run: |
+          scripts/install-composer.sh "${RUNNER_TEMP}/composer-bin"
+          echo "${RUNNER_TEMP}/composer-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify the installed PHP patch floor
+        run: php scripts/verify-php-floor.php
+
+      - name: Consumer Verification Harness (installed artifact, production dependencies, real ${{ matrix.database }}; twice from clean states)
+        env:
+          LANGUAGE_CORE_INTEGRATION_DB_IMAGE: ${{ matrix.database }}
+        run: composer verify:consumer
+
+  examples:
+    name: Examples (PHP ${{ matrix.php }}, ${{ matrix.database }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Both supported PHP minors and both database engines, as for the Consumer harness.
+          - { php: "8.4", database: "mariadb:11.8" }
+          - { php: "8.5", database: "mysql:8.4" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: none
+          coverage: none
+
+      - name: Install the pinned, checksum-verified Composer
+        run: |
+          scripts/install-composer.sh "${RUNNER_TEMP}/composer-bin"
+          echo "${RUNNER_TEMP}/composer-bin" >> "${GITHUB_PATH}"
+
+      - name: Verify the installed PHP patch floor
+        run: php scripts/verify-php-floor.php
+
+      - name: Resolve dependencies
+        run: |
+          composer update --prefer-dist --no-progress
+          composer check-platform-reqs
+
+      - name: Example smoke run (every root example on a freshly installed schema, real ${{ matrix.database }})
+        env:
+          LANGUAGE_CORE_INTEGRATION_DB_IMAGE: ${{ matrix.database }}
+        run: composer verify:examples
+
+  gate:
+    name: Package CI gate
+    if: always()
+    needs: [quality, workflow-lint, tests, consumer, examples]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every upstream job to have succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Upstream results: ${RESULTS}"
+          for result in ${RESULTS}; do
+            if [ "$result" != "success" ]; then
+              echo "A required job did not succeed (${result})" >&2
+              exit 1
+            fi
+          done

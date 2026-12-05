@@ -1,0 +1,12 @@
+<?php
+
+declare(strict_types=1);
+
+final class EmptyClosure
+{
+    public function noop(): \Closure
+    {
+        return static function (): void {
+        };
+    }
+}

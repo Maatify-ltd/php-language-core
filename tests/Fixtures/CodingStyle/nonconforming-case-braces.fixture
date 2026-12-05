@@ -1,0 +1,17 @@
+<?php
+
+declare(strict_types=1);
+
+final class CaseBraces
+{
+    public function classify(int $value): string
+    {
+        switch ($value) {
+            case 1: {
+                return 'one';
+            }
+            default:
+                return 'many';
+        }
+    }
+}

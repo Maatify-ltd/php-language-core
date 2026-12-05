@@ -1,0 +1,25 @@
+<?php
+
+declare(strict_types=1);
+
+final class AltThenBraced
+{
+    public function run(int $a, int $b): int
+    {
+        switch ($a):
+            case 0:
+                return 0;
+            default:
+                break;
+        endswitch;
+
+        switch ($b) {
+            case 1:
+                return 1;
+            default:
+                break;
+        }
+
+        return 2;
+    }
+}

@@ -1,0 +1,93 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Fixture\ControlStructures;
+
+final class Flow
+{
+    /**
+     * @param list<int> $items
+     */
+    public function run(array $items, bool $a, bool $b): int
+    {
+        $total = 0;
+
+        if ($a) {
+            ++$total;
+        } elseif ($b) {
+            $total += 2;
+        } else {
+            $total += 3;
+        }
+
+        if (
+            $a
+            && $b
+        ) {
+            ++$total;
+        } elseif (
+            $a
+            || $b
+        ) {
+            ++$total;
+        }
+
+        foreach ($items as $key => $item) {
+            $total += $key + $item;
+        }
+
+        while ($total < 0) {
+            ++$total;
+        }
+
+        while (
+            $total < 10
+            && $a
+        ) {
+            ++$total;
+        }
+
+        do {
+            ++$total;
+        } while ($total < 5);
+
+        do {
+            ++$total;
+        } while (
+            $total < 20
+            && $b
+        );
+
+        for ($i = 0; $i < 3; ++$i) {
+            ++$total;
+        }
+
+        for (
+            $i = 0;
+            $i < 3;
+            ++$i
+        ) {
+            ++$total;
+        }
+
+        switch ($total) {
+            case 0:
+                return 0;
+            default:
+                break;
+        }
+
+        switch (
+            $a
+            && $b
+        ) {
+            case true:
+                return 1;
+            default:
+                break;
+        }
+
+        return $total;
+    }
+}

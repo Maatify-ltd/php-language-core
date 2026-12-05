@@ -1,0 +1,8 @@
+<?php
+
+declare(strict_types=1);
+
+enum Direction: string
+{
+    case LTR = 'ltr';
+}

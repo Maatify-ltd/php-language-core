@@ -1,0 +1,18 @@
+<?php
+
+declare(strict_types=1);
+
+final class AltSwitch
+{
+    public function run(int $a): int
+    {
+        switch ($a):
+            case 0:
+                return 0;
+            default:
+                break;
+        endswitch;
+
+        return 1;
+    }
+}

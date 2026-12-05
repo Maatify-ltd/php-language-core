@@ -1,0 +1,12 @@
+<?php
+
+declare(strict_types=1);
+
+final class TwoLinesQuestionFirst
+{
+    public function pick(bool $flag): string
+    {
+        return $flag ? 'a'
+            : 'b';
+    }
+}

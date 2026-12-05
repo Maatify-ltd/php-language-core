@@ -1,0 +1,31 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Fixture\CommentsAndStrings;
+
+/**
+ * Text that looks like the constructs the delta rules interpret, but is only a comment or a string:
+ * case 1: { return 1; }
+ * $value |>strlen(...)
+ * static function (): void {
+ * }
+ */
+final class Looks
+{
+    // case 2: {
+    // $values = [
+    // enum Broken { protected case X; }
+
+    public function text(): string
+    {
+        $braces = 'case 3: { return 3; }';
+        $pipe = 'a |>b';
+        $closure = "static function (): void {\n}";
+        $array = '$x =
+[';
+        $unicode = 'مرحبا — ünïcödé — 日本語 — case 4: {';
+
+        return $braces . $pipe . $closure . $array . $unicode;
+    }
+}

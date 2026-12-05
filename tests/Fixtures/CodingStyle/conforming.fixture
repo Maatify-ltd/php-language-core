@@ -1,0 +1,65 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Fixture\Conforming;
+
+enum Level: string
+{
+    case Low = 'low';
+    case High = 'high';
+
+    private const DEFAULT = 'low';
+
+    public static function fallback(): self
+    {
+        return self::from(self::DEFAULT);
+    }
+}
+
+#[\Attribute]
+final class Marker {}
+
+final class Example
+{
+    /** @var array<string, int> */
+    private array $values = [
+        'one' => 1,
+        'two' => 2,
+    ];
+
+    public function classify(int $value): string
+    {
+        switch ($value) {
+            case 1:
+                return 'one';
+            case 2:
+            case 3:
+                return 'few';
+            default:
+                return 'many';
+        }
+    }
+
+    public function noop(): \Closure
+    {
+        return static function (): void {};
+    }
+
+    public function anonymous(): object
+    {
+        return new
+            #[Marker]
+            class {};
+    }
+
+    public function copy(self $other): self
+    {
+        return clone($other);
+    }
+
+    public function total(): int
+    {
+        return array_sum($this->values);
+    }
+}

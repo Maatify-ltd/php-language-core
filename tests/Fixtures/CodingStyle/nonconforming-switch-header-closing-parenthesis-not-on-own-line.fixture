@@ -1,0 +1,18 @@
+<?php
+
+declare(strict_types=1);
+
+final class SwitchHeader
+{
+    public function run(bool $a, bool $b): int
+    {
+        switch (
+            $a
+            && $b) {
+            default:
+                break;
+        }
+
+        return 0;
+    }
+}

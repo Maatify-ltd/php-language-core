@@ -1,0 +1,95 @@
+# Contributing to maatify/php-language-core
+
+`maatify/php-language-core` owns the language registry: which languages exist, their presentation settings (direction, icon, sort position) and their fallback links, stored in MySQL/MariaDB through PDO. Translations, locale negotiation, authorization, request handling and the Host's own data belong elsewhere. See the [Package Reference](LANGUAGE_CORE_PACKAGE_REFERENCE.md) and the [active decisions](docs/decisions/DECISIONS_INDEX.md).
+
+Contribute reproducible bug reports, documentation corrections, test coverage, or changes within the package's approved scope. Discuss changes to architecture, public contracts, schema guarantees, or package boundaries before implementation and follow the decision process in [AGENTS.md](AGENTS.md). Where the package does not yet conform to the standards, the [Standards Conformance Register](docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md) lists the gap; do not use the current layout as a pattern for new code.
+
+## Local verification
+
+Run from the package root with a supported PHP patch and development extensions (the standalone workflow uses `pdo`, `pdo_mysql`, `mbstring`, `xml`, `dom`, `xmlwriter`, `tokenizer`, `phar`, `openssl` and `curl`). Bash, curl, tar, OpenSSL, a SHA-256 utility (`sha256sum` or `shasum`), and Docker with the Compose plugin are needed for the relevant tooling and database gates. PHP runs on the selected local runtime; Compose provisions the disposable database. Unit, Tooling and static checks need no database.
+
+The source of the commands and supported combinations is [the standalone workflow](.github/workflows/ci.yml); the README [Development/CI section](README.md#ci) describes its matrix. Use a separate clean package checkout for each dependency strategy, without an existing generated `vendor/` or `composer.lock`. Do not commit `composer.lock`. Repeat with the PHP version and engine of the leg being verified: latest dependencies cover both supported PHP minors and engines; the lowest leg is PHP 8.4 with MariaDB 11.8.
+
+### Runtime and Composer prerequisites
+
+Use the repository's pinned, checksum-verified Composer installer, as the workflow does. The capability check requires Composer 2.10 or newer for the dependency-policy gate; the PHP check records and enforces the installed patch floor.
+
+```bash
+composer_bin="$(mktemp -d)"
+scripts/install-composer.sh "$composer_bin"
+export PATH="$composer_bin:$PATH"
+export COMPOSER_NO_INTERACTION=1
+php scripts/verify-php-floor.php
+scripts/verify-composer-capability.sh
+```
+
+### Latest compatible dependencies
+
+In the latest checkout:
+
+```bash
+composer validate --strict
+composer update --prefer-dist --no-progress
+composer check-platform-reqs
+```
+
+### Lowest supported dependencies
+
+In the separate lowest checkout:
+
+```bash
+composer validate --strict
+composer update --prefer-lowest --prefer-stable --prefer-dist --no-progress
+composer check-platform-reqs
+```
+
+### Quality gates after either resolution
+
+```bash
+composer audit --abandoned=fail
+composer check:static
+composer lint:workflows
+```
+
+`check:static` includes strict validation, the simulated PHP constraint boundary, syntax, whitespace, package boundary, PHPStan max, PER Coding Style checks and Tooling tests. Workflow lint uses the repository's pinned, checksum-verified actionlint installer. These are the same verification contracts as Quality and Workflow lint in the standalone workflow.
+
+### Complete suite (Tests legs)
+
+For latest dependencies, run both engine commands on each supported PHP minor. The lowest Tests leg runs only the MariaDB command on PHP 8.4.
+
+```bash
+LANGUAGE_CORE_INTEGRATION_DB_IMAGE=mariadb:11.8 composer test
+LANGUAGE_CORE_INTEGRATION_DB_IMAGE=mysql:8.4 composer test
+```
+
+### Consumer and example gates
+
+The standalone workflow runs these gates with latest dependencies on two pairs: PHP 8.4 with MariaDB 11.8, and PHP 8.5 with MySQL 8.4. Use the corresponding runtime and latest setup above, then the matching block.
+
+PHP 8.4:
+
+```bash
+LANGUAGE_CORE_INTEGRATION_DB_IMAGE=mariadb:11.8 composer verify:consumer
+LANGUAGE_CORE_INTEGRATION_DB_IMAGE=mariadb:11.8 composer verify:examples
+```
+
+PHP 8.5:
+
+```bash
+LANGUAGE_CORE_INTEGRATION_DB_IMAGE=mysql:8.4 composer verify:consumer
+LANGUAGE_CORE_INTEGRATION_DB_IMAGE=mysql:8.4 composer verify:examples
+```
+
+`composer test` runs Unit, Integration and Tooling through their focused entry points. Tooling also runs in `check:static`; the deliberate overlap keeps the complete-suite contract independent of the static gate. For focused development, `composer test:unit`, `composer test:tooling` and `composer test:integration` remain available; the aggregate uses the same `test:integration` orchestration, not another database lifecycle.
+
+Integration runs twice and checks for residue. The Consumer Verification Harness runs twice from clean consumer states, and the examples run on a freshly installed schema. All database-dependent commands share `compose.integration.yaml` and `scripts/with-integration-db.sh`: temporary credentials and a guarded disposable database, service health checks, and teardown including volumes on success and failure. No manual database setup is needed.
+
+These local sequences provide evidence for the state and combination actually run. The Host package gate does not execute the whole standalone matrix; real extracted-repository CI and release qualification remain subject to the [conformance register](docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md), including row 18's W7 boundary.
+
+Cover behavior changes through the relevant public entry point. Use the real database for changes to SQL, constraints, collation or transactions. Capture a failing test before correcting a reproducible defect and a passing result after it.
+
+## Pull requests
+
+Explain the change, its scope, and the verification you ran. Include relevant tests and update any public contract, guide or example affected by the change. Follow the repository workflow and wait for applicable checks and review before requesting integration.
+
+Send vulnerabilities through the private route in [SECURITY.md](SECURITY.md). Follow the [Code of Conduct](CODE_OF_CONDUCT.md) in project discussions.

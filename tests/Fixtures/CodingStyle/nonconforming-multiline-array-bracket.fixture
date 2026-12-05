@@ -1,0 +1,13 @@
+<?php
+
+declare(strict_types=1);
+
+final class ArrayBracket
+{
+    /** @var list<int> */
+    public array $values =
+    [
+        1,
+        2,
+    ];
+}

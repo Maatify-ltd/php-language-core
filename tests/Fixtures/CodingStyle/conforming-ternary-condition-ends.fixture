@@ -1,0 +1,42 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Fixture\Conditions;
+
+const FOO = true;
+
+final class Pick
+{
+    public ?int $nullable = null;
+
+    private static ?string $shared = null;
+
+    public function __construct(private ?int $promoted = null) {}
+
+    public function conditions(int $counter, ?string $name): string
+    {
+        $increment = $counter++
+            ? 'a'
+            : 'b';
+        $decrement = $counter--
+            ? 'a'
+            : 'b';
+        $line = __LINE__
+            ? 'a'
+            : 'b';
+        $file = __FILE__
+            ? 'a'
+            : 'b';
+        $relative = namespace\FOO
+            ? 'a'
+            : 'b';
+
+        return $increment . $decrement . $line . $file . $relative . ($name ?? '') . (self::$shared ?? '') . ($this->promoted ?? 0);
+    }
+
+    public function attributed(#[\SensitiveParameter] ?string $secret): ?string
+    {
+        return $secret;
+    }
+}

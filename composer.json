@@ -1,0 +1,110 @@
+{
+    "name": "maatify/php-language-core",
+    "description": "PHP library for the language registry: language identity, presentation settings and fallback links, with a MySQL-backed schema.",
+    "keywords": [
+        "language",
+        "language-registry",
+        "fallback",
+        "pdo",
+        "php",
+        "maatify"
+    ],
+    "homepage": "https://github.com/Maatify-ltd/php-language-core",
+    "type": "library",
+    "license": "proprietary",
+    "authors": [
+        {
+            "name": "Maatify",
+            "email": "support@maatify.dev",
+            "homepage": "https://maatify.dev"
+        }
+    ],
+    "support": {
+        "issues": "https://github.com/Maatify-ltd/php-language-core/issues",
+        "source": "https://github.com/Maatify-ltd/php-language-core"
+    },
+    "autoload": {
+        "psr-4": {
+            "Maatify\\LanguageCore\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Maatify\\LanguageCore\\Tests\\": "tests/"
+        }
+    },
+    "require": {
+        "ext-mbstring": "*",
+        "ext-pdo": "*",
+        "ext-pdo_mysql": "*",
+        "maatify/exceptions": "^1.0",
+        "maatify/php-persistence": "^1.1",
+        "php": ">=8.4.27 <8.5.0 || >=8.5.12 <8.6.0"
+    },
+    "require-dev": {
+        "composer/semver": "^3.6",
+        "friendsofphp/php-cs-fixer": "^3.95",
+        "phpstan/phpstan": "^2.3",
+        "phpunit/phpunit": "^13.4"
+    },
+    "scripts": {
+        "analyse": "phpstan analyse --level=max --memory-limit=512M",
+        "check:static": [
+            "@composer validate --strict",
+            "@verify:php-constraint",
+            "@lint:php",
+            "@check:whitespace",
+            "@verify:package-boundary",
+            "@analyse",
+            "@format:check",
+            "@test:tooling"
+        ],
+        "check:whitespace": "scripts/check-whitespace.sh",
+        "format": "php-cs-fixer fix",
+        "format:check": [
+            "@php scripts/verify-per-cs-3-1.php",
+            "php-cs-fixer fix --dry-run --diff"
+        ],
+        "lint:php": "scripts/lint-php.sh",
+        "lint:workflows": "scripts/lint-workflows.sh .github/workflows",
+        "test": [
+            "@test:unit",
+            "@test:integration",
+            "@test:tooling"
+        ],
+        "test:integration": "scripts/with-integration-db.sh scripts/integration-suite.sh",
+        "test:tooling": "phpunit --testsuite Tooling",
+        "test:unit": "phpunit --testsuite Unit",
+        "verify:composer-capability": "scripts/verify-composer-capability.sh",
+        "verify:consumer": "scripts/with-integration-db.sh scripts/verify-consumer.sh",
+        "verify:examples": "scripts/with-integration-db.sh php scripts/run-examples.php",
+        "verify:package-boundary": "@php scripts/verify-package-boundary.php",
+        "verify:php-constraint": "@php scripts/verify-php-constraint.php",
+        "verify:php-floor": "@php scripts/verify-php-floor.php"
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true,
+        "platform": {
+            "php": "8.4.27"
+        },
+        "policy": {
+            "advisories": {
+                "block": true,
+                "audit": "fail"
+            },
+            "malware": {
+                "block": true,
+                "block-scope": "all",
+                "audit": "fail"
+            },
+            "abandoned": {
+                "block": false,
+                "audit": "fail"
+            }
+        },
+        "allow-plugins": false
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

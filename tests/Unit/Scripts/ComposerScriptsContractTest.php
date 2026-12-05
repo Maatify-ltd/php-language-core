@@ -1,0 +1,144 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Maatify\LanguageCore\Tests\Unit\Scripts;
+
+use PHPUnit\Framework\TestCase;
+
+/**
+ * The Composer entry points of the package (CI Workflow Standard §2.1 local parity): each gate of the workflow has a
+ * named Composer script (the README Development table lists them), the scripts point at files that exist, and the dev tools are declared directly.
+ */
+final class ComposerScriptsContractTest extends TestCase
+{
+    /** @var array<string, mixed> */
+    private array $composer;
+
+    protected function setUp(): void
+    {
+        $decoded = json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/composer.json'), true, 512, JSON_THROW_ON_ERROR);
+        self::assertIsArray($decoded);
+        $composer = [];
+        foreach ($decoded as $key => $value) {
+            $composer[(string) $key] = $value;
+        }
+        $this->composer = $composer;
+    }
+
+    public function testCheckStaticRunsEveryStaticGateInOrder(): void
+    {
+        self::assertSame([
+            '@composer validate --strict',
+            '@verify:php-constraint',
+            '@lint:php',
+            '@check:whitespace',
+            '@verify:package-boundary',
+            '@analyse',
+            '@format:check',
+            '@test:tooling',
+        ], $this->scripts()['check:static']);
+    }
+
+    public function testEveryGateOfTheWorkflowHasANamedEntryPoint(): void
+    {
+        $scripts = $this->scripts();
+
+        foreach (['analyse', 'check:static', 'check:whitespace', 'format', 'format:check', 'lint:php', 'lint:workflows', 'test', 'test:integration', 'test:tooling', 'test:unit', 'verify:composer-capability', 'verify:consumer', 'verify:examples', 'verify:package-boundary', 'verify:php-constraint', 'verify:php-floor'] as $name) {
+            self::assertArrayHasKey($name, $scripts, $name);
+        }
+        self::assertSame('scripts/with-integration-db.sh scripts/integration-suite.sh', $scripts['test:integration']);
+        self::assertSame('scripts/with-integration-db.sh scripts/verify-consumer.sh', $scripts['verify:consumer']);
+        self::assertSame('scripts/with-integration-db.sh php scripts/run-examples.php', $scripts['verify:examples']);
+        self::assertSame('phpunit --testsuite Unit', $scripts['test:unit']);
+        self::assertSame('phpunit --testsuite Tooling', $scripts['test:tooling']);
+        self::assertSame(['@php scripts/verify-per-cs-3-1.php', 'php-cs-fixer fix --dry-run --diff'], $scripts['format:check'], 'the composed non-mutating style verification: the 3.1 delta verifier and the php-cs-fixer dry run');
+    }
+
+    public function testCompleteSuiteIncludesEveryDeclaredPhpunitSuite(): void
+    {
+        $xml = new \DOMDocument();
+        self::assertTrue($xml->load(dirname(__DIR__, 3) . '/phpunit.xml.dist'));
+        $expected = [];
+        $scripts = $this->scripts();
+        foreach ($xml->getElementsByTagName('testsuite') as $suite) {
+            $entry = 'test:' . strtolower($suite->getAttribute('name'));
+            self::assertArrayHasKey($entry, $scripts, 'Every declared suite needs its focused entry point.');
+            $expected[] = '@' . $entry;
+        }
+        self::assertNotEmpty($expected);
+        self::assertEqualsCanonicalizing($expected, $scripts['test'], 'composer test must include every declared suite through its focused entry point.');
+    }
+
+    public function testEveryScriptFileAnEntryPointNamesExists(): void
+    {
+        $root = dirname(__DIR__, 3);
+
+        foreach ($this->scripts() as $name => $commands) {
+            foreach ((array) $commands as $command) {
+                if (preg_match_all('#\bscripts/[A-Za-z0-9._/-]+\.(?:sh|php)\b#', $command, $files) > 0) {
+                    foreach ($files[0] as $file) {
+                        self::assertFileExists($root . '/' . $file, $name . ' -> ' . $file);
+                    }
+                }
+            }
+        }
+    }
+
+    public function testTheDevToolsAreDeclaredDirectlyAndNoPatchIsPinned(): void
+    {
+        $require = $this->composer['require-dev'] ?? null;
+        self::assertIsArray($require);
+
+        foreach (['composer/semver', 'friendsofphp/php-cs-fixer', 'phpstan/phpstan', 'phpunit/phpunit'] as $tool) {
+            self::assertArrayHasKey($tool, $require, $tool);
+            self::assertIsString($require[$tool]);
+            self::assertMatchesRegularExpression('/^\^\d+\.\d+$/', $require[$tool], $tool . ' uses a minor caret, never a patch pin');
+        }
+    }
+
+    public function testThePhpContractIsThePatchFloorFormAndTheDependencyPolicyIsFailClosed(): void
+    {
+        $require = $this->composer['require'] ?? null;
+        self::assertIsArray($require);
+        self::assertSame('>=8.4.27 <8.5.0 || >=8.5.12 <8.6.0', $require['php']);
+
+        $config = $this->composer['config'] ?? null;
+        self::assertIsArray($config);
+        $policy = $config['policy'] ?? null;
+        self::assertIsArray($policy);
+        foreach (['advisories', 'abandoned', 'malware'] as $name) {
+            $entry = $policy[$name] ?? null;
+            self::assertIsArray($entry, $name);
+            self::assertSame('fail', $entry['audit'] ?? null, $name . ' audit');
+        }
+        $advisories = $policy['advisories'] ?? null;
+        self::assertIsArray($advisories);
+        self::assertSame(true, $advisories['block'] ?? null);
+    }
+
+    /**
+     * @return array<string, string|list<string>>
+     */
+    private function scripts(): array
+    {
+        $scripts = $this->composer['scripts'] ?? null;
+        self::assertIsArray($scripts);
+        $typed = [];
+        foreach ($scripts as $name => $commands) {
+            if (is_string($commands)) {
+                $typed[(string) $name] = $commands;
+            } else {
+                self::assertIsArray($commands);
+                $list = [];
+                foreach ($commands as $command) {
+                    self::assertIsString($command);
+                    $list[] = $command;
+                }
+                $typed[(string) $name] = $list;
+            }
+        }
+
+        return $typed;
+    }
+}

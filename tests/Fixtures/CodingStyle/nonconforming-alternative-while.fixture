@@ -1,0 +1,15 @@
+<?php
+
+declare(strict_types=1);
+
+final class AltWhile
+{
+    public function run(int $a): int
+    {
+        while ($a < 3):
+            ++$a;
+        endwhile;
+
+        return $a;
+    }
+}

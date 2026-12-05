@@ -1,0 +1,160 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Maatify\LanguageCore\Repository\Pdo;
+
+use Maatify\LanguageCore\Management\Criteria\LanguageSearchCriteria;
+use Maatify\LanguageCore\Enum\LanguageSearchOrderEnum;
+use Maatify\PhpPersistence\Pagination\Config\PaginationConfig;
+use Maatify\PhpPersistence\Pagination\Enum\SortDirectionEnum;
+use Maatify\PhpPersistence\Pagination\ValueObject\SortWhitelist;
+
+/**
+ * The SQL shared by the two operational read implementations: one select list, one FROM, the WHERE built from
+ * `LanguageSearchCriteria` (every value bound, nothing concatenated except fixed fragments and integers) and the fixed
+ * ORDER BY of each `LanguageSearchOrderEnum` case.
+ *
+ * @internal
+ */
+final class LanguageDirectorySql
+{
+    /** MySQL/MariaDB native prepared statements allow at most 65535 parameters, including the paginator's two. */
+    private const int NATIVE_PARAMETER_LIMIT = 65535;
+    private const int PAGE_PARAMETERS = 2;
+
+    public const string SELECT = '
+        SELECT
+            l.id,
+            l.name,
+            l.code,
+            l.is_active,
+            l.fallback_language_id,
+            l.created_at,
+            l.updated_at,
+            s.icon,
+            s.direction,
+            s.sort_order
+        FROM maa_language_core_languages l
+        LEFT JOIN maa_language_core_language_settings s
+            ON s.language_id = l.id';
+
+    public const string COUNT = '
+        SELECT COUNT(*) AS n
+        FROM maa_language_core_languages l
+        LEFT JOIN maa_language_core_language_settings s
+            ON s.language_id = l.id';
+
+    /** Every language of the registry, whatever the filters: the `total` of a page. */
+    public const string COUNT_ALL = 'SELECT COUNT(*) AS n FROM maa_language_core_languages';
+
+    private function __construct() {}
+
+    /**
+     * The pagination shape of `searchPage`: the sort keys a request may choose (a request can select a key, never
+     * supply an identifier), the default `sort_order` ascending and `id` ascending as the tie-breaker that makes
+     * every sort by another key total (a sort by `id` is total by itself and takes the chosen direction alone). Page size bounds and default are the paginator's own (20, 1..200).
+     */
+    public static function paginationConfig(): PaginationConfig
+    {
+        return new PaginationConfig(
+            sortWhitelist: new SortWhitelist([
+                'id' => 'l.id',
+                'code' => 'l.code',
+                'name' => 'l.name',
+                'sort_order' => 's.sort_order',
+                'is_active' => 'l.is_active',
+            ]),
+            defaultSortBy: 'sort_order',
+            defaultSortDirection: SortDirectionEnum::Asc,
+            tieBreakerSortBy: 'id',
+            tieBreakerDirection: SortDirectionEnum::Asc,
+        );
+    }
+
+    /**
+     * Keeps ordinary id lists as named placeholders. Beyond the native parameter budget (all filters plus the two
+     * page bindings), the same ids are bound as one integer JSON array and tested by IN over JSON_TABLE. This is a
+     * representation switch, not an input cap; duplicates never multiply rows. Count and data share this predicate,
+     * whatever the caller's prepare mode. Packet, memory and server resource limits still apply.
+     *
+     * @return array{0: string, 1: array<string, string|int|null>} the WHERE clause (empty or starting with `WHERE`) and its parameters
+     */
+    public static function where(LanguageSearchCriteria $criteria): array
+    {
+        $conditions = [];
+        $parameters = [];
+
+        if ($criteria->code !== null) {
+            $conditions[] = 'l.code = :code';
+            $parameters['code'] = $criteria->code;
+        }
+
+        if ($criteria->codeContains !== null) {
+            $conditions[] = "l.code LIKE :code_fragment ESCAPE '!'";
+            $parameters['code_fragment'] = self::contains($criteria->codeContains);
+        }
+
+        if ($criteria->nameContains !== null) {
+            $conditions[] = "l.name LIKE :name_fragment ESCAPE '!'";
+            $parameters['name_fragment'] = self::contains($criteria->nameContains);
+        }
+
+        if ($criteria->text !== null) {
+            $conditions[] = "(l.name LIKE :text_name ESCAPE '!' OR l.code LIKE :text_code ESCAPE '!')";
+            $parameters['text_name'] = self::contains($criteria->text);
+            $parameters['text_code'] = self::contains($criteria->text);
+        }
+
+        if ($criteria->isActive !== null) {
+            $conditions[] = 'l.is_active = :is_active';
+            $parameters['is_active'] = $criteria->isActive ? 1 : 0;
+        }
+
+        if ($criteria->direction !== null) {
+            $conditions[] = 's.direction = :direction';
+            $parameters['direction'] = $criteria->direction->value;
+        }
+
+        if ($criteria->requireSettings) {
+            $conditions[] = 's.language_id IS NOT NULL';
+        }
+
+        if ($criteria->ids !== []) {
+            if (count($criteria->ids) > self::NATIVE_PARAMETER_LIMIT - self::PAGE_PARAMETERS - count($parameters)) {
+                array_unshift($conditions, 'l.id IN (SELECT id FROM JSON_TABLE(:ids_json, \'$[*]\' COLUMNS (id BIGINT PATH \'$\')) AS ids_filter)');
+                $parameters = ['ids_json' => json_encode($criteria->ids, JSON_THROW_ON_ERROR)] + $parameters;
+            } else {
+                $placeholders = [];
+                $ids = [];
+                foreach ($criteria->ids as $position => $id) {
+                    $placeholders[] = ':id' . $position;
+                    $ids['id' . $position] = $id;
+                }
+                array_unshift($conditions, 'l.id IN (' . implode(', ', $placeholders) . ')');
+                $parameters = $ids + $parameters;
+            }
+        }
+
+        return [$conditions === [] ? '' : 'WHERE ' . implode(' AND ', $conditions), $parameters];
+    }
+
+    public static function orderBy(LanguageSearchOrderEnum $order): string
+    {
+        return match ($order) {
+            LanguageSearchOrderEnum::ById => 'ORDER BY l.id ASC',
+            LanguageSearchOrderEnum::ByCode => 'ORDER BY l.code ASC, l.id ASC',
+            LanguageSearchOrderEnum::BySortOrderThenId => 'ORDER BY CASE WHEN s.sort_order IS NULL THEN 1 ELSE 0 END ASC, s.sort_order ASC, l.id ASC',
+            LanguageSearchOrderEnum::BySortOrderThenName => 'ORDER BY CASE WHEN s.sort_order IS NULL THEN 1 ELSE 0 END ASC, s.sort_order ASC, l.name ASC, l.id ASC',
+        };
+    }
+
+    /**
+     * A literal-substring LIKE pattern: the escape character `!` and the wildcards `%` and `_` of the fragment lose
+     * their special meaning.
+     */
+    private static function contains(string $fragment): string
+    {
+        return '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $fragment) . '%';
+    }
+}

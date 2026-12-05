@@ -1,0 +1,168 @@
+<div align="center">
+
+# LanguageCore
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://www.maatify.dev/company-profile/maatify_logo_white.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://www.maatify.dev/company-profile/maatify_logo_dark.svg">
+  <img alt="Maatify.dev" src="https://www.maatify.dev/company-profile/maatify_logo_dark.svg">
+</picture>
+
+[![Status](https://img.shields.io/badge/Status-Development-blue)](README.md) [![PHP](https://img.shields.io/badge/PHP-%3E%3D8.4.27%20%3C8.5.0%20%7C%7C%20%3E%3D8.5.12%20%3C8.6.0-8892BF)](composer.json) [![License](https://img.shields.io/badge/License-Proprietary-green)](LICENSE) [![PHPStan Level Max](https://img.shields.io/badge/PHPStan-Level%20Max-brightgreen)](phpstan.neon)
+
+[![Maatify Ecosystem](https://img.shields.io/badge/Maatify-Ecosystem-blueviolet)](https://github.com/Maatify-ltd)
+
+[![Usage Guide](https://img.shields.io/badge/Docs-Usage%20Guide-informational)](docs/guides/USAGE_GUIDE.md) [![Examples](https://img.shields.io/badge/Docs-Examples-informational)](examples/) [![Package Reference](https://img.shields.io/badge/Docs-Package%20Reference-informational)](LANGUAGE_CORE_PACKAGE_REFERENCE.md) [![Changelog](https://img.shields.io/badge/Docs-Changelog-informational)](CHANGELOG.md) [![Security Policy](https://img.shields.io/badge/Docs-Security%20Policy-informational)](SECURITY.md) [![Contributing Guide](https://img.shields.io/badge/Docs-Contributing%20Guide-informational)](CONTRIBUTING.md)
+
+Framework-agnostic PHP library for the language registry: language identity, presentation settings and fallback links on MySQL/MariaDB.
+
+</div>
+
+---
+
+## Key Features
+
+- Keep the set of languages your application supports in one place: a unique code per language (at most 16 characters), a display name, a global active flag and an optional fallback link to another language.
+- Store each language's presentation settings next to it: text direction (`ltr` or `rtl`), an optional icon and a sort position.
+- Change the registry through one Management service with self-validating commands; look languages up and filter them for a list through Operational Read contracts, with explicit, typed failures.
+- The registry has no declared maximum (DEC-009): no language is refused because the registry is "full", and no read is refused or cut off because it is "too large"; every whole-set read returns the whole set.
+- Plain PDO persistence over two tables, no container or framework required. The Host owns authorization, transactions, caching and everything about translations: the package stores no translations.
+
+## Requirements
+
+- PHP `>=8.4.27 <8.5.0 || >=8.5.12 <8.6.0` with `ext-mbstring`, `ext-pdo` and `ext-pdo_mysql`
+- A MySQL-protocol database through PDO, verified by this repository's gates on MariaDB 11.8 and MySQL 8.4; other versions are not verified. Use a connection in `PDO::ERRMODE_EXCEPTION`: it is the mode the failure contract is written for (the connection's own `PDOException` reaches you unchanged); the other PDO error modes are supported and raise `LanguageStorageException` (in `ERRMODE_WARNING`, a Host error handler that turns the `E_WARNING` of `ERRMODE_WARNING` into an exception replaces it, see the Package Reference).
+- `maatify/exceptions` `^1.0` and `maatify/php-persistence` `^1.1` (Stable 1.1.0 or later within 1.x; see [DEC-011](docs/decisions/DEC-011-php-persistence-stable-floor.md))
+
+## Installation
+
+`maatify/php-language-core` is not published to a Composer registry yet; the first release is prepared as the release candidate `1.0.0-rc.1`. Until it is published there is no registry install command to run, and development uses this repository directly until a release candidate is qualified and published.
+
+**Destructive installation — fresh database only.** The schema contains `DROP TABLE IF EXISTS` and removes existing language and settings data. It is not a migration or upgrade. An existing Host must use its own migration; see [Database](DATABASE.md). The package ships no rows: your application creates the languages it needs.
+
+```bash
+mysql your_database < schema/schema.language_core.sql
+```
+
+## Quick Usage
+
+Construct the service with your own `PDO` connection (use `PDO::ERRMODE_EXCEPTION`):
+
+```php
+use Maatify\LanguageCore\Enum\TextDirectionEnum;
+use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
+use Maatify\LanguageCore\Management\Service\LanguageManagementService;
+use Maatify\LanguageCore\Consumer\Repository\Pdo\PdoLanguageDirectoryReader;
+use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
+use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
+
+$service = new LanguageManagementService(new PdoLanguageRepository($pdo), new PdoLanguageSettingsRepository($pdo));
+$directory = new PdoLanguageDirectoryReader($pdo);
+
+$id = $service->createLanguage(new CreateLanguageCommand('Arabic', 'ar', TextDirectionEnum::Rtl, null)); // returns the new id
+$arabic = $directory->findActiveByCode('ar');                                                           // null when no active language has that code
+
+$service->setLanguageActive($id, false);                                                                // a later findActiveByCode('ar') returns null
+```
+
+See the [Usage Guide](docs/guides/USAGE_GUIDE.md) for the walkthroughs and the [examples](examples/) for runnable code.
+
+## Public Runtime API
+
+| Contract | Purpose |
+|---|---|
+| `Management\Service\LanguageManagementService` | Mutations: create, activate, update settings, set or clear a fallback, rename, change the code, move the sort position |
+| `Management\Command\CreateLanguageCommand`, `Management\Command\UpdateLanguageSettingsCommand` | Self-validating mutation intents |
+| `Consumer\Repository\LanguageDirectoryReaderInterface` | Consumer API: `findActiveByCode`, `listActive`, `findDefaultActive`, `listActiveForSelect` (active languages only) |
+| `Repository\LanguageSearchPageReaderInterface` | `searchPage`: one page of the same filters, through `maatify/php-persistence`'s `PdoPaginator`, as its `PageResultDTO` |
+| `Repository\LanguageSearchReaderInterface`, `Management\Criteria\LanguageSearchCriteria`, `Enum\LanguageSearchOrderEnum` | Management reads of any state: `search` and `count` over the language-side filters (four orders), and `getById` |
+| `Repository\LanguageContextQueryInterface` | Languages joined with their settings |
+| `Repository\LanguageRepositoryInterface`, `Repository\LanguageSettingsRepositoryInterface` and the `Repository\Pdo\*` implementations | Storage contracts and the PDO implementation |
+| `DTO\LanguageDTO`, `LanguageSettingsDTO`, `LanguageCollectionDTO`, `LanguageDirectoryEntryDTO` | Result snapshots, all `JsonSerializable` |
+| `Enum\TextDirectionEnum`, `Enum\LanguageCoreErrorCodeEnum` | Direction values and the package error codes |
+| `Exception\LanguageCoreExceptionInterface` and the `Exception\*` failure types | The package's domain failures |
+
+The complete inventory and the stable behavioral contract are in the [Package Reference](LANGUAGE_CORE_PACKAGE_REFERENCE.md).
+
+## Critical Runtime Behavior
+
+- A language `code` is its identity, stored exactly as supplied and unique under a case-insensitive collation; the Commands and the service accept letters and digits in groups separated by single hyphens (`en`, `ar-EG`) and nothing else. A `fallback_language_id` is only a stored link: the service rejects a language that is its own fallback and a link that would close a cycle of any length, and the package never applies the link.
+- The service opens no transaction of its own. A Host that needs several mutations to succeed together owns the transaction on the shared connection; a sort-order move joins an open transaction and opens its own only when none is open.
+- Every operation raises on failure; none hides a failure as `null`, `false`, `0` or an empty result. `null` from a lookup means no row matches that lookup: a Consumer lookup can exclude an inactive language, and the default lookup requires an active root. An empty list means no rows match its filters, not necessarily that the registry is empty.
+- The package deletes nothing: there is no delete operation. Deactivating a language is `setLanguageActive`.
+
+## Exception and Error Propagation
+
+Package failures implement `LanguageCoreExceptionInterface` and sit on the `maatify/exceptions` hierarchy (not found, conflict, invalid argument, business rule, system). On a connection in `ERRMODE_EXCEPTION` a database error propagates as the connection's own `PDOException`, except a duplicate code on create or code change, which becomes `LanguageAlreadyExistsException`. The full table, including the other PDO error modes and the Host error handler that can replace a `ERRMODE_WARNING` failure, is under Failure Handling in the [Package Reference](LANGUAGE_CORE_PACKAGE_REFERENCE.md).
+
+## Security and Trust Boundaries
+
+The package performs no authorization, no auditing and no rate limiting: whoever can reach `LanguageManagementService` can change the registry. Gate those calls in your application. Values are bound as PDO parameters, search fragments are matched literally (`%` and `_` are ordinary characters), and an icon is stored as supplied, checked for valid UTF-8 and length (at most 255 characters), and never fetched. Its content and URL scheme are not validated or sanitised; the consumer validates the scheme and escapes it for the rendering context.
+
+Error presentation and diagnostic handling are covered by the [Package Reference](LANGUAGE_CORE_PACKAGE_REFERENCE.md#error-display-and-diagnostic-boundaries).
+
+## Examples
+
+Five runnable examples in [`examples/`](examples/) use the production autoload and the public API only: [create and read](examples/01-create-and-read.php), [manage languages](examples/02-manage-languages.php), [search and context](examples/03-search-and-context.php), [handle failures](examples/04-handle-failures.php) and [a caller-owned transaction](examples/05-caller-owned-transaction.php). Each refuses to run unless the language registry is empty.
+
+## Documentation
+
+- [Usage Guide](docs/guides/USAGE_GUIDE.md): integration workflows, capability map and boundaries.
+- [Package Reference](LANGUAGE_CORE_PACKAGE_REFERENCE.md): the stable public and behavioral contract.
+- [Architecture](ARCHITECTURE.md) and [Database](DATABASE.md): supporting documents; [the schema](schema/schema.language_core.sql) is the table definition.
+- [Changelog](CHANGELOG.md), [Security Policy](SECURITY.md) and [Contributing Guide](CONTRIBUTING.md).
+
+## Quality Status
+
+PHPStan level `max` (no baseline) over `src`, `tests`, `scripts` and `examples`; PHP-FIG PER Coding Style 3.1 verification; unit tests; integration tests on real MariaDB 11.8 and MySQL 8.4 with a residue check; a Consumer Verification Harness that installs the package into a clean project; and a smoke run of every example. These gates run in the standalone [CI workflow](.github/workflows/ci.yml) (PHP 8.4 and 8.5; the lowest dependencies are exercised on PHP 8.4). The package is in development and unpublished.
+
+## Development
+
+Run these commands from the package root. The [local verification guide](CONTRIBUTING.md#local-verification) gives the prerequisites, separate latest/lowest dependency resolutions and the CI-equivalent command sequences. The Integration suite, the Consumer Verification Harness and the example smoke run need Docker with the Compose plugin; Unit, Tooling and the static checks do not.
+
+| Command | What it verifies |
+|---|---|
+| `composer validate --strict` | Composer contract |
+| `composer check:static` | Strict validate, PHP constraint boundary, syntax, whitespace, package boundary, PHPStan max, code style, tooling tests |
+| `composer verify:php-constraint` | `require.php` accepts each supported minor's patch floor, rejects the patch below it and the next minor (simulated; no old interpreter is run) |
+| `composer verify:php-floor` | The installed PHP patch is at or above its minor's floor (recorded in the output) |
+| `composer verify:composer-capability` | Composer 2.10 or newer, needed for the dependency-policy gate |
+| `composer verify:package-boundary` | `src/` uses canonical top-level directories and excludes DI, PSR Container, PSR HTTP and Slim symbols; explicit Host symbols are rejected in `src/`, `tests/` and `examples/`, including namespace declarations and scoped aliases |
+| `composer lint:php`, `composer check:whitespace` | PHP syntax of the PHP files under `src`, `scripts`, `tests`, `examples` and `.php-cs-fixer.php`; trailing whitespace in the tracked text files of the package, except `LICENSE` |
+| `composer lint:workflows` | Pinned, checksum-verified actionlint over every workflow file |
+| `composer analyse` | PHPStan level `max` over `src`, `tests`, `scripts` and `examples`, no baseline |
+| `composer format:check` | PER Coding Style 3.1 delta verifier plus php-cs-fixer dry run; `composer format` applies the fixer part |
+| `composer test:unit`, `composer test:tooling` | Unit suite (no infrastructure) and the style-verifier tooling suite |
+| `composer test:integration` | Integration suite on a real database (runs twice, then a residue check) |
+| `composer test` | Complete suite: Unit + Integration + Tooling; uses the same Integration orchestration as `test:integration` |
+| `composer verify:consumer` | Consumer Verification Harness: installs the package into a clean project and runs a workflow on the real database, twice |
+| `composer verify:examples` | Runs every root example on a freshly installed schema |
+
+`composer test:integration`, `composer verify:consumer` and `composer verify:examples` share one orchestration (`scripts/with-integration-db.sh`) over one Compose definition (`compose.integration.yaml`): start the database, wait for its health check, run the command with `LANGUAGE_CORE_INTEGRATION_DB_DSN` / `_USER` / `_PASSWORD` / `_RUN_TOKEN` (temporary, per-run, non-production), then tear everything down including volumes, on success and failure; a failed teardown fails the run. The tests, the harness and the example runner refuse to touch any database that is not provably this run's disposable instance (loopback host, `language_core_integration`, user `language_core_it`, and a per-run marker database). Set `LANGUAGE_CORE_INTEGRATION_DB_IMAGE` to run against another engine image (default `mariadb:11.8`; CI also uses `mysql:8.4`).
+
+### CI
+
+`.github/workflows/ci.yml` (standalone, pinned actions, least privilege) runs the same entry points: `Quality` (validate, resolve, platform check, `composer audit --abandoned=fail` on Composer 2.10+, `composer check:static`), `Workflow lint`, `Tests` on five legs: PHP 8.4 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4, PHP 8.4 with the lowest dependencies on MariaDB 11.8, and PHP 8.5 with the latest dependencies on both, the `Consumer harness` (PHP 8.4 on MariaDB 11.8, PHP 8.5 on MySQL 8.4), the `Examples` smoke run (same two pairs), and the stable `Package CI gate` that branch protection should require. Every job that runs PHP verifies the installed PHP patch floor first. This repository runs that standalone workflow at its root. The Host package gate verifies the embedded package; it does not execute this entire standalone matrix. Local runs prove the selected PHP/dependency/engine combination, not release qualification.
+
+## License
+
+This package is proprietary. Obtain written authorization before use by
+requesting a free license from [support@maatify.dev](mailto:support@maatify.dev).
+Include your organization name, if applicable, and an email address for the person who should
+receive security advisories and critical update notices. Maatify Ltd. uses those
+details to administer licenses and send those notices. See [LICENSE](LICENSE)
+for the terms.
+
+## Author
+
+Engineered by **Mohamed Abdulalim** ([@megyptm](https://github.com/megyptm))<br>
+Backend Lead & Technical Architect<br>
+[https://www.maatify.dev](https://www.maatify.dev)
+
+---
+
+<div align="center">
+
+[Built with ❤️ by Maatify.dev — Unified Ecosystem for Modern PHP Libraries](https://www.maatify.dev)
+
+</div>

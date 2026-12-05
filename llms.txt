@@ -1,0 +1,22 @@
+# LanguageCore (maatify/php-language-core)
+
+> Framework-agnostic PHP library for the language registry: which languages exist, their presentation settings (direction, icon, sort position), an active flag and fallback links, stored in MySQL/MariaDB through PDO, with a Management service and Operational Read lookups. It stores no translations. This artifact targets release candidate `1.0.0-rc.1` and is not published yet.
+
+Use only the documented public contract linked below. Visible in repository != supported consumer contract: do not rely on `src/` internals, undocumented classes or methods, tests, fixtures, or contributor files. If the documentation does not support a claim, do not infer it from implementation details.
+
+## Documentation
+
+- [README](README.md): package overview, requirements, installation, Quick Usage, and Public Runtime API overview.
+- [Package Reference](LANGUAGE_CORE_PACKAGE_REFERENCE.md): the canonical public runtime and behavioral contract, including the complete Public Runtime API inventory and the failure contract.
+- [Usage Guide](docs/guides/USAGE_GUIDE.md): consumer integration workflows, capability map and boundaries.
+- [Examples](examples/): maintained examples that consume the documented Public API.
+- [Schema](schema/schema.language_core.sql): the two tables the package persists to.
+
+## Release and support
+
+- [CHANGELOG](CHANGELOG.md): release history.
+- [SECURITY](SECURITY.md): supported versions and how to report a vulnerability.
+
+## Optional
+
+- [CONTRIBUTING](CONTRIBUTING.md): local verification and contribution expectations, useful only if you intend to change the package.

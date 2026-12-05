@@ -1,0 +1,31 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Fixture\AnonymousClasses;
+
+#[\Attribute]
+final class First {}
+
+#[\Attribute]
+final class Second {}
+
+final class Factory
+{
+    public function assigned(): object
+    {
+        $example = new
+            #[First]
+            class {};
+
+        return $example;
+    }
+
+    public function two(): object
+    {
+        return new
+            #[First]
+            #[Second]
+            class {};
+    }
+}

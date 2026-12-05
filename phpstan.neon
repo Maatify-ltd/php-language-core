@@ -1,0 +1,16 @@
+includes:
+    - vendor/phpstan/phpstan/conf/bleedingEdge.neon
+
+parameters:
+    level: max
+    paths:
+        - src
+        - scripts
+        - tests
+        - examples
+    excludePaths:
+        - vendor
+    reportUnmatchedIgnoredErrors: true
+    phpVersion: 80427
+    bootstrapFiles:
+        - vendor/autoload.php
