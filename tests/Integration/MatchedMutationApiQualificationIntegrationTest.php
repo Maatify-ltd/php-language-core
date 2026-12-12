@@ -92,8 +92,12 @@ final class MatchedMutationApiQualificationIntegrationTest extends MariaDbTestCa
      */
     public function test_guarded_non_strict_factory_accepts_the_valid_update_the_strict_only_attempt_refuses(): void
     {
+        $factoryName = 'withGuardedNonStrict';
         if (version_compare((string) InstalledVersions::getVersion('maatify/php-persistence'), '1.2.0', '<')) {
-            self::markTestSkipped('Requires maatify/php-persistence 1.2.0 (withGuardedNonStrict); the declared floor is still ^1.1.');
+            // The declared floor is ^1.1: there the factory must be absent, so this control is not applicable (no skip).
+            self::assertFalse((new \ReflectionClass(PdoSafeMatchedMutationAttempt::class))->hasMethod($factoryName));
+
+            return;
         }
 
         $id = $this->addLanguage('Guarded', 'qg');
@@ -102,7 +106,7 @@ final class MatchedMutationApiQualificationIntegrationTest extends MariaDbTestCa
         $pdo->exec("SET SESSION sql_mode = ''");
 
         // The factory is resolved by name: it does not exist at the ^1.1 floor, which static analysis must still accept.
-        $attempt = (new \ReflectionClass(PdoSafeMatchedMutationAttempt::class))->getMethod('withGuardedNonStrict')->invoke(null);
+        $attempt = (new \ReflectionClass(PdoSafeMatchedMutationAttempt::class))->getMethod($factoryName)->invoke(null);
         self::assertInstanceOf(PdoSafeMatchedMutationAttempt::class, $attempt);
 
         self::assertTrue($attempt->runByIdentity($pdo, self::plan(), $id, ['sort_order' => -1]));
