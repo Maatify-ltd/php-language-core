@@ -144,52 +144,13 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         (new PdoLanguageRepository($pdo))->listAll();
     }
 
-    public function test_an_update_that_changed_a_row_reports_a_match_without_a_second_read(): void
-    {
-        $update = $this->statement(rowCount: 1);
-        $pdo = $this->createMock(PDO::class);
-        $pdo->expects(self::once())->method('prepare')->willReturn($update);
-
-        self::assertTrue((new PdoLanguageRepository($pdo))->setActive(5, false));
-    }
-
-    public function test_an_update_that_changed_nothing_on_an_existing_language_still_reports_a_match(): void
-    {
-        $update = $this->statement(rowCount: 0);
-        $exists = $this->statement(column: '1');
-        $pdo = $this->createStub(PDO::class);
-        $pdo->method('prepare')->willReturnOnConsecutiveCalls($update, $exists);
-
-        self::assertTrue((new PdoLanguageRepository($pdo))->updateName(5, 'Same Name'));
-    }
-
-    public function test_an_update_of_a_missing_language_reports_no_match(): void
-    {
-        $update = $this->statement(rowCount: 0);
-        $exists = $this->statement(column: false);
-        $pdo = $this->createStub(PDO::class);
-        $pdo->method('prepare')->willReturnOnConsecutiveCalls($update, $exists);
-
-        self::assertFalse((new PdoLanguageRepository($pdo))->clearFallbackLanguage(404));
-    }
-
-    public function test_a_settings_update_reports_whether_the_settings_row_matched(): void
-    {
-        $update = $this->statement(rowCount: 0);
-        $exists = $this->statement(column: false);
-        $pdo = $this->createStub(PDO::class);
-        $pdo->method('prepare')->willReturnOnConsecutiveCalls($update, $exists);
-
-        self::assertFalse((new PdoLanguageSettingsRepository($pdo))->updateIcon(9, null));
-    }
-
-    public function test_a_duplicate_key_on_create_or_code_update_raises_language_already_exists(): void
+    public function test_a_duplicate_key_on_create_raises_language_already_exists(): void
     {
         $pdo = $this->createStub(PDO::class);
         $pdo->method('prepare')->willReturn($this->throwingStatement(1062));
         $repository = new PdoLanguageRepository($pdo);
 
-        foreach ([static fn() => $repository->create('N', 'en', true, null), static fn() => $repository->updateCode(1, 'en')] as $call) {
+        foreach ([static fn() => $repository->create('N', 'en', true, null)] as $call) {
             try {
                 $call();
                 self::fail('Expected LanguageAlreadyExistsException.');
@@ -293,18 +254,6 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         self::assertNull((new PdoLanguageRepository($pdo))->getById(404));
     }
 
-    public function test_a_failed_existence_read_after_a_zero_row_update_raises(): void
-    {
-        $update = $this->statement(rowCount: 0);
-        $exists = $this->statement(column: false, errorCode: 'HY000');
-        $pdo = $this->createStub(PDO::class);
-        $pdo->method('prepare')->willReturnOnConsecutiveCalls($update, $exists);
-
-        $this->expectException(LanguageStorageException::class);
-
-        (new PdoLanguageRepository($pdo))->setActive(5, true);
-    }
-
     /** @return array<string, array{0: array<string, mixed>}> */
     public static function unreadableLanguageRows(): array
     {
@@ -399,7 +348,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         (new PdoLanguageSettingsRepository($this->pdoReturning($row, 'prepare')))->getByLanguageId(1);
     }
 
-    public function test_a_duplicate_key_is_recognised_when_the_statement_fails_without_an_exception(): void
+    public function test_a_duplicate_key_on_create_is_recognised_when_the_statement_fails_without_an_exception(): void
     {
         $statement = $this->createStub(PDOStatement::class);
         $statement->method('execute')->willReturn(false);
@@ -408,7 +357,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         $pdo->method('prepare')->willReturn($statement);
         $repository = new PdoLanguageRepository($pdo);
 
-        foreach ([static fn() => $repository->create('N', 'en', true, null), static fn() => $repository->updateCode(1, 'en')] as $call) {
+        foreach ([static fn() => $repository->create('N', 'en', true, null)] as $call) {
             try {
                 $call();
                 self::fail('Expected LanguageAlreadyExistsException.');

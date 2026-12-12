@@ -32,7 +32,7 @@ Framework-agnostic PHP library for the language registry: language identity, pre
 
 - PHP `^8.4` with `ext-mbstring`, `ext-pdo` and `ext-pdo_mysql`. This is Composer eligibility; current CI covers Stable PHP 8.4, 8.5 and 8.6, while future eligible minors require their own verification
 - A MySQL-protocol database through PDO, verified by this repository's gates on MariaDB 11.8 and MySQL 8.4; other versions are not verified. Use a connection in `PDO::ERRMODE_EXCEPTION`: it is the mode the failure contract is written for (the connection's own `PDOException` reaches you unchanged); the other PDO error modes are supported and raise `LanguageStorageException` (in `ERRMODE_WARNING`, a Host error handler that turns the `E_WARNING` of `ERRMODE_WARNING` into an exception replaces it, see the Package Reference).
-- `maatify/exceptions` `^1.0` and `maatify/php-persistence` `^1.1` (Stable 1.1.0 or later within 1.x; see [DEC-011](docs/decisions/DEC-011-php-persistence-stable-floor.md))
+- `maatify/exceptions` `^1.0` and `maatify/php-persistence` `^1.2` (Stable 1.2.0 or later within 1.x; see [DEC-014](docs/decisions/DEC-014-bound-matched-mutation-owner.md))
 
 ## Installation
 

@@ -10,7 +10,7 @@ Use it when your application needs an authoritative registry of languages (for e
 
 - PHP `^8.4` with `ext-mbstring`, `ext-pdo` and `ext-pdo_mysql`
 - A MySQL-protocol database through PDO (verified on MariaDB 11.8 and MySQL 8.4) and, recommended, a connection that uses `PDO::ERRMODE_EXCEPTION` (the other PDO error modes are supported: a failed statement is then a `LanguageStorageException`, except that in `ERRMODE_WARNING` a Host error handler that turns warnings into exceptions supplies the exception itself)
-- `maatify/exceptions` `^1.0` and `maatify/php-persistence` `^1.1` (Stable 1.1.0 or later within 1.x)
+- `maatify/exceptions` `^1.0` and `maatify/php-persistence` `^1.2` (Stable 1.2.0 or later within 1.x)
 
 **Destructive installation — fresh database only.** The schema contains `DROP TABLE IF EXISTS` and removes existing language and settings data. It is not a migration or upgrade. An existing Host must use its own migration; see [Database](../../DATABASE.md).
 
@@ -35,7 +35,7 @@ mysql your_database < schema/schema.language_core.sql
 | Activate, rename, re-code, change settings, set a fallback, reorder | [Change a language](#change-a-language) | [02-manage-languages.php](../../examples/02-manage-languages.php) |
 | Filter, order, count and page languages; read languages with their settings | [Search and list languages](#search-and-list-languages) | [03-search-and-context.php](../../examples/03-search-and-context.php) |
 | Catch the package's failures | [Handle failures](#handle-failures) | [04-handle-failures.php](../../examples/04-handle-failures.php) |
-| Keep several mutations atomic in your own transaction | [Own the transaction](#own-the-transaction) | [05-caller-owned-transaction.php](../../examples/05-caller-owned-transaction.php) |
+| Keep several mutations atomic in one business unit | [Own the transaction](#own-the-transaction) | [05-caller-owned-transaction.php](../../examples/05-caller-owned-transaction.php) |
 
 Every walkthrough below follows the path `Input → Public Call → Result → Boundary`.
 
@@ -86,9 +86,9 @@ See [example 04](../../examples/04-handle-failures.php).
 
 ## Own the transaction
 
-- **Input:** a connection on which your application has started a transaction.
-- **Public call:** call the management operations inside it; commit or roll back yourself.
-- **Result:** the service never begins, commits or rolls back a transaction. A creation made inside your transaction is visible inside it, is discarded by your rollback and kept by your commit. A sort-order move joins your open transaction (with a savepoint around its writes) and opens its own only when none is open. If a move fails, the library tries to undo only that move (best effort: `ROLLBACK TO SAVEPOINT`) and leaves your transaction open; a deadlock or a lock timeout can still end your whole transaction on the server, so check `inTransaction()` before you continue.
+- **Input:** a qualified connection (an exact native non-persistent `PDO` with multi-statements disabled at construction) and the shared owner, `LanguageCoreMatchedMutations::for($pdo)->owner()`.
+- **Public call:** call the management operations inside `$owner->newTransaction()->run(static function (): void { ... })`; throw to roll back. The root commits once when the callback returns.
+- **Result:** the service never begins, commits or rolls back a transaction itself; the root does. A creation or matched update (name, code, active, fallback, direction, icon, sort position) made inside the root is pending until the root's commit, discarded by a throw (the exact failure escapes) and kept by the commit. A matched update does **not** join a raw `beginTransaction()`: it is refused with `InvalidTransactionConfigurationException` before any write and the raw transaction stays yours. Creations and sort-order moves keep joining a raw caller-owned transaction as before; a sort-order move joins your open transaction (with a savepoint around its writes) and opens its own only when none is open. A sort-order move joins your open transaction (with a savepoint around its writes) and opens its own only when none is open. If a move fails, the library tries to undo only that move (best effort: `ROLLBACK TO SAVEPOINT`) and leaves your transaction open; a deadlock or a lock timeout can still end your whole transaction on the server, so check `inTransaction()` before you continue.
 - **Boundary:** without a surrounding transaction each write is stored as it runs, so a multi-step operation such as `createLanguage` is not atomic on its own. Concurrent creations can read the same next sort position, and sort positions are not guaranteed to be unique or contiguous. Settings initialization writes its position only in INSERT, so a late initializer cannot undo a completed move. There is no later sort-position write: a settings upsert failure in create may leave the preceding identity in autocommit, while rollback of a caller-owned transaction remains the caller's responsibility. Custom settings repository implementers must accept the optional fourth `?int $initialSortOrder = null` parameter and its insert-only semantics; old three-argument calls keep default `0` on insert and preserve position on duplicate (see the Package Reference, Extending).
 
 See [example 05](../../examples/05-caller-owned-transaction.php).

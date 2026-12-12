@@ -92,35 +92,40 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
 
     public function updateDirection(int $languageId, TextDirectionEnum $direction): bool
     {
-        return $this->updateSettings('UPDATE maa_language_core_language_settings SET direction = :direction WHERE language_id = :language_id', $languageId, ['direction' => $direction->value]);
+        return $this->updateSettings($languageId, ['direction' => $direction->value]);
     }
 
     public function updateIcon(int $languageId, ?string $icon): bool
     {
         LanguageColumnLimits::icon($icon);
 
-        return $this->updateSettings('UPDATE maa_language_core_language_settings SET icon = :icon WHERE language_id = :language_id', $languageId, ['icon' => $icon]);
+        return $this->updateSettings($languageId, ['icon' => $icon]);
     }
 
     public function updateSortOrder(int $languageId, int $sortOrder): bool
     {
         LanguageColumnLimits::sortOrder($sortOrder);
 
-        return $this->updateSettings('UPDATE maa_language_core_language_settings SET sort_order = :sort_order WHERE language_id = :language_id', $languageId, ['sort_order' => $sortOrder]);
+        return $this->updateSettings($languageId, ['sort_order' => $sortOrder]);
     }
 
     /**
-     * @param array<string, scalar|null> $parameters values of the SET clause; `:language_id` is added
+     * The matched update through the shared persistence owner (see `LanguageCoreMatchedMutations`): a settled locking
+     * lookup, then one UPDATE only when the settings row exists.
+     *
+     * @param array<string, int|string|null> $assignments
      */
-    private function updateSettings(string $sql, int $languageId, array $parameters): bool
+    private function updateSettings(int $languageId, array $assignments): bool
     {
-        return PdoStatements::update(
-            $this->pdo,
-            $sql,
-            $parameters + ['language_id' => $languageId],
-            'SELECT 1 FROM maa_language_core_language_settings WHERE language_id = :language_id',
-            ['language_id' => $languageId],
-        );
+        $owner = LanguageCoreMatchedMutations::for($this->pdo)->owner();
+        $plan = PdoMatchedUpdate::plan($this->pdo, 'maa_language_core_language_settings', 'language_id', ['direction', 'icon', 'sort_order']);
+        $operation = PdoMatchedUpdate::operation();
+
+        try {
+            return $operation->run($this->pdo, $owner, $plan, $languageId, $assignments);
+        } catch (\Throwable $failure) {
+            throw PdoMatchedUpdate::translate($failure);
+        }
     }
 
     public function moveSortOrder(int $languageId, int $newSortOrder): bool

@@ -29,8 +29,10 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
  * this does not prove rollback succeeded or the connection is reusable.
  * A server that ended the caller's transaction (deadlock, lock timeout) cannot be undone. The update
  * operations report whether a target settings row matched (`true` also when nothing changed, `false` when the language
- * has no settings row). The two-statement matched-target race F07 can still report false success after a concurrent
- * settings insert in autocommit/READ COMMITTED; it is tracked in issue #1, not fixed here.
+ * has no settings row). They run through the shared `maatify/php-persistence`
+ * matched-mutation owner (a settled locking lookup, then one UPDATE only when the row exists), which closes the former
+ * F07 false success; a raw caller-owned transaction is refused, the Host's root is used instead (Package Reference,
+ * Matched updates and connection qualification).
  */
 interface LanguageSettingsRepositoryInterface
 {

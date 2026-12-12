@@ -1,0 +1,173 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Maatify\LanguageCore\Tests\Integration;
+
+use Maatify\LanguageCore\Enum\TextDirectionEnum;
+use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
+use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
+use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
+use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
+use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
+use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
+use PDO;
+use Pdo\Mysql;
+use PHPUnit\Framework\Attributes\DataProvider;
+
+/**
+ * Runtime GREEN for #1 on the real database: the eight matched updates through the shared persistence owner, on
+ * qualified connections, in every applicable PDO error mode, with and without FOUND_ROWS, in strict and guarded
+ * non-strict sessions, in autocommit and inside the Host's root under READ COMMITTED and REPEATABLE READ. The former
+ * RED (a competing insert between a zero-row UPDATE and its existence read) is kept as a historical diagnostic.
+ */
+final class MatchedMutationRuntimeIntegrationTest extends MariaDbTestCase
+{
+    private const OUTSIDE = [4294967296, -1, 9999999];
+
+    /** @return iterable<string, array{bool, int, string, string}> */
+    public static function connections(): iterable
+    {
+        foreach ([false, true] as $foundRows) {
+            foreach ([PDO::ERRMODE_EXCEPTION, PDO::ERRMODE_SILENT, PDO::ERRMODE_WARNING] as $mode) {
+                foreach (['STRICT_ALL_TABLES', ''] as $sqlMode) {
+                    foreach (['autocommit', 'READ COMMITTED', 'REPEATABLE READ'] as $context) {
+                        yield ((int) $foundRows) . '-' . $mode . '-' . ($sqlMode === '' ? 'non-strict' : 'strict') . '-' . $context => [$foundRows, $mode, $sqlMode, $context];
+                    }
+                }
+            }
+        }
+    }
+
+    #[DataProvider('connections')]
+    public function test_all_eight_matched_updates_report_the_target_and_store_the_values(bool $foundRows, int $mode, string $sqlMode, string $context): void
+    {
+        $id = $this->addLanguage('Target', 'tg');
+        $other = $this->addLanguage('Other', 'ot');
+        $this->addSettings($id);
+        $pdo = $this->connection($foundRows, $mode, $sqlMode);
+        $languages = new PdoLanguageRepository($pdo);
+        $settings = new PdoLanguageSettingsRepository($pdo);
+
+        $work = function () use ($languages, $settings, $id, $other): void {
+            // changed
+            self::assertTrue($settings->updateSortOrder($id, 7));
+            self::assertTrue($settings->updateDirection($id, TextDirectionEnum::Rtl));
+            self::assertTrue($settings->updateIcon($id, 'flag'));
+            self::assertTrue($languages->setActive($id, false));
+            self::assertTrue($languages->updateName($id, 'Renamed'));
+            self::assertTrue($languages->updateCode($id, 'rn'));
+            self::assertTrue($languages->linkFallbackUnlessCycle($id, $other));
+            // no-op: the same values again are still a match
+            self::assertTrue($settings->updateSortOrder($id, 7));
+            self::assertTrue($settings->updateIcon($id, 'flag'));
+            self::assertTrue($languages->setActive($id, false));
+            self::assertTrue($languages->updateName($id, 'Renamed'));
+            self::assertTrue($languages->linkFallbackUnlessCycle($id, $other));
+            self::assertTrue($languages->clearFallbackLanguage($id));
+            self::assertTrue($languages->clearFallbackLanguage($id), 'clearing a cleared link is a no-op match');
+            // missing, zero and outside the unsigned INT column: false, nothing written, no UPDATE sent
+            foreach ([0, ...self::OUTSIDE] as $absent) {
+                self::assertFalse($settings->updateSortOrder($absent, 1));
+                self::assertFalse($settings->updateDirection($absent, TextDirectionEnum::Ltr));
+                self::assertFalse($settings->updateIcon($absent, null));
+                self::assertFalse($languages->setActive($absent, true));
+                self::assertFalse($languages->updateName($absent, 'Nobody'));
+                self::assertFalse($languages->updateCode($absent, 'nb'));
+                self::assertFalse($languages->clearFallbackLanguage($absent));
+            }
+            self::assertFalse($languages->linkFallbackUnlessCycle(9999999, $other));
+            // a cycle is refused (null) and nothing is written
+            self::assertTrue($languages->linkFallbackUnlessCycle($id, $other));
+            self::assertNull($languages->linkFallbackUnlessCycle($other, $id));
+            self::assertTrue($languages->clearFallbackLanguage($id));
+        };
+
+        $observer = $this->pdo;
+        if ($context === 'autocommit') {
+            $work();
+        } else {
+            $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL ' . $context);
+            LanguageCoreMatchedMutations::for($pdo)->owner()->newTransaction()->run(function () use ($work, $observer, $id): void {
+                $work();
+                // pending inside the root: another connection does not see it before the root's commit
+                self::assertSame(0, IntegrationDatabase::integer($observer, 'SELECT sort_order FROM maa_language_core_language_settings WHERE language_id = ' . $id));
+            });
+        }
+
+        self::assertSame(7, IntegrationDatabase::integer($observer, 'SELECT sort_order FROM maa_language_core_language_settings WHERE language_id = ' . $id));
+        self::assertSame('rtl', IntegrationDatabase::scalar($observer, 'SELECT direction FROM maa_language_core_language_settings WHERE language_id = ' . $id));
+        self::assertSame('flag', IntegrationDatabase::scalar($observer, 'SELECT icon FROM maa_language_core_language_settings WHERE language_id = ' . $id));
+        self::assertSame('Renamed', IntegrationDatabase::scalar($observer, 'SELECT name FROM maa_language_core_languages WHERE id = ' . $id));
+        self::assertSame('rn', IntegrationDatabase::scalar($observer, 'SELECT code FROM maa_language_core_languages WHERE id = ' . $id));
+        self::assertSame(0, IntegrationDatabase::integer($observer, 'SELECT is_active FROM maa_language_core_languages WHERE id = ' . $id));
+        self::assertNull(IntegrationDatabase::scalar($observer, 'SELECT fallback_language_id FROM maa_language_core_languages WHERE id = ' . $id));
+        self::assertSame(0, IntegrationDatabase::integer($observer, 'SELECT COUNT(*) FROM maa_language_core_languages WHERE name = \'Nobody\''));
+        self::assertFalse($pdo->inTransaction());
+    }
+
+    #[DataProvider('modes')]
+    public function test_a_root_rollback_discards_pending_matched_updates_and_keeps_the_exact_first_failure(int $mode): void
+    {
+        $id = $this->addLanguage('Target', 'tg');
+        $this->addSettings($id, sortOrder: 3);
+        $pdo = $this->connection(false, $mode, 'STRICT_ALL_TABLES');
+        $settings = new PdoLanguageSettingsRepository($pdo);
+        $failure = new \RuntimeException('business rule');
+
+        try {
+            LanguageCoreMatchedMutations::for($pdo)->owner()->newTransaction()->run(static function () use ($settings, $id, $failure): void {
+                if ($settings->updateSortOrder($id, 9)) {
+                    throw $failure;
+                }
+            });
+            self::fail('The root must rethrow the callback failure.');
+        } catch (\RuntimeException $caught) {
+            self::assertSame($failure, $caught, 'the exact first failure escapes');
+        }
+
+        self::assertSame(3, IntegrationDatabase::integer($this->pdo, 'SELECT sort_order FROM maa_language_core_language_settings WHERE language_id = ' . $id));
+        self::assertFalse($pdo->inTransaction());
+        self::assertTrue($settings->updateSortOrder($id, 4), 'the connection is usable after a confirmed rollback');
+    }
+
+    /** @return iterable<string, array{int}> */
+    public static function modes(): iterable
+    {
+        yield 'exception' => [PDO::ERRMODE_EXCEPTION];
+        yield 'silent' => [PDO::ERRMODE_SILENT];
+        yield 'warning' => [PDO::ERRMODE_WARNING];
+    }
+
+    public function test_a_raw_transaction_of_the_caller_is_refused_before_any_write_and_stays_the_callers(): void
+    {
+        $id = $this->addLanguage('Target', 'tg');
+        $this->addSettings($id, sortOrder: 3);
+        $pdo = $this->connection(false, PDO::ERRMODE_EXCEPTION, 'STRICT_ALL_TABLES');
+        $settings = new PdoLanguageSettingsRepository($pdo);
+
+        $pdo->beginTransaction();
+        try {
+            $settings->updateSortOrder($id, 9);
+            self::fail('A matched update must not join or take over a raw caller transaction.');
+        } catch (InvalidTransactionConfigurationException) {
+            self::assertTrue($pdo->inTransaction(), 'the transaction is untouched and still the caller\'s');
+        }
+        $pdo->rollBack();
+
+        self::assertSame(3, IntegrationDatabase::integer($this->pdo, 'SELECT sort_order FROM maa_language_core_language_settings WHERE language_id = ' . $id));
+    }
+
+    private function connection(bool $foundRows, int $mode, string $sqlMode): PDO
+    {
+        $pdo = new PDO(
+            (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_DSN'),
+            (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_USER'),
+            (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'),
+            [PDO::ATTR_ERRMODE => $mode, Mysql::ATTR_FOUND_ROWS => $foundRows, Mysql::ATTR_MULTI_STATEMENTS => false],
+        );
+        $pdo->exec('SET SESSION sql_mode = ' . $pdo->quote($sqlMode));
+
+        return $pdo;
+    }
+}

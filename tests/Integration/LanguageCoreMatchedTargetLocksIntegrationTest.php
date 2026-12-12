@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Tests\Integration;
 
+use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use PDO;
 use PDOException;
@@ -11,10 +12,10 @@ use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
 
 /**
- * What the matched-target proof locks, with two real connections. For an id that does not exist, an update inside a
- * `REPEATABLE READ` transaction locks the gap around that id (with or without the locking read that follows it), which
- * blocks a concurrent insert into the gap until the transaction ends; for an existing row the update locks only that
- * row. The Package Reference documents this, so the behaviour is asserted here rather than assumed.
+ * What the matched-target proof locks, with two real connections, inside the Host's root. An existing target keeps only
+ * its row locked until the root ends; a missing target is settled by the persistence lookup and its savepoint undo, so
+ * (unlike the former update-then-read order) it holds no gap lock and sends no UPDATE. The Package Reference documents
+ * this, so the behaviour is asserted here rather than assumed.
  */
 final class LanguageCoreMatchedTargetLocksIntegrationTest extends MariaDbTestCase
 {
@@ -55,26 +56,23 @@ final class LanguageCoreMatchedTargetLocksIntegrationTest extends MariaDbTestCas
         parent::tearDown();
     }
 
-    public function test_a_missing_target_locks_the_gap_and_blocks_a_concurrent_insert_until_the_transaction_ends(): void
+    public function test_a_missing_target_is_settled_without_holding_the_gap_inside_the_root(): void
     {
-        $this->transactional->beginTransaction();
-
-        self::assertFalse((new PdoLanguageRepository($this->transactional))->updateName(self::MISSING_ID, 'Nobody'));
-        self::assertSame(1205, $this->insertOnCompetitor(), 'the concurrent insert into the gap must wait (lock wait timeout)');
-
-        $this->transactional->rollBack();
-
-        self::assertNull($this->insertOnCompetitor(), 'once the transaction has ended the insert goes through');
+        LanguageCoreMatchedMutations::for($this->transactional)->owner()->newTransaction()->run(function (): void {
+            self::assertFalse((new PdoLanguageRepository($this->transactional))->updateName(self::MISSING_ID, 'Nobody'));
+            // The persistence lookup undoes its own savepoint on a missing target and sends no UPDATE: no gap stays locked, a later insert is a legitimate new row.
+            self::assertNull($this->insertOnCompetitor(), 'a missing target no longer holds the gap until the root ends');
+        });
     }
 
     public function test_an_existing_unchanged_target_locks_only_its_row_not_the_gap(): void
     {
-        $this->transactional->beginTransaction();
-
-        self::assertTrue((new PdoLanguageRepository($this->transactional))->updateName(self::EXISTING_ID, 'ZX Lock A'));
-        self::assertNull($this->insertOnCompetitor(), 'a new row far from the locked one is not blocked');
-        self::assertSame(1205, $this->updateOnCompetitor(self::EXISTING_ID), 'the matched row itself stays locked');
-        self::assertNull($this->updateOnCompetitor(self::OTHER_EXISTING_ID), 'a different existing row is not locked');
+        LanguageCoreMatchedMutations::for($this->transactional)->owner()->newTransaction()->run(function (): void {
+            self::assertTrue((new PdoLanguageRepository($this->transactional))->updateName(self::EXISTING_ID, 'ZX Lock A'));
+            self::assertNull($this->insertOnCompetitor(), 'a new row far from the locked one is not blocked');
+            self::assertSame(1205, $this->updateOnCompetitor(self::EXISTING_ID), 'the matched row itself stays locked');
+            self::assertNull($this->updateOnCompetitor(self::OTHER_EXISTING_ID), 'a different existing row is not locked');
+        });
     }
 
     /** @return int|null the driver error code, or null when the statement succeeded */

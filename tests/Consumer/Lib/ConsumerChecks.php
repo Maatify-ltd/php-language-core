@@ -19,8 +19,8 @@ final class ConsumerChecks
     /** The production dependencies the package declares (php and ext-* are platform requirements, not packages). */
     public const DIRECT = ['maatify/exceptions', 'maatify/php-persistence'];
 
-    /** DEC-011: Stable compatibility range matching both Composer manifests. */
-    public const PERSISTENCE_FLOOR = '1.1.0';
+    /** DEC-014: Stable compatibility range matching both Composer manifests (DEC-011 floor 1.1.0 superseded). */
+    public const PERSISTENCE_FLOOR = '1.2.0';
 
     /** Namespaces that belong to the Host or to the package's tests and must not be loadable by a consumer. */
     public const FORBIDDEN_PREFIXES = [
@@ -145,7 +145,7 @@ final class ConsumerChecks
             || version_compare($version, self::PERSISTENCE_FLOOR, '<')
             || version_compare($version, '2.0.0', '>=')
         ) {
-            $problems[] = 'maatify/php-persistence is ' . ($persistence ?? 'not installed') . ', outside the supported Stable ^1.1 range (DEC-011).';
+            $problems[] = 'maatify/php-persistence is ' . ($persistence ?? 'not installed') . ', outside the supported Stable ^1.2 range (DEC-014).';
         }
 
         return $problems;

@@ -192,9 +192,9 @@ final class ConsumerDocumentationTest extends TestCase
         $require = $composer['require'] ?? null;
         self::assertIsArray($require);
 
-        self::assertSame('^1.1', $require['maatify/php-persistence'] ?? null);
-        self::assertStringContainsString('Stable 1.1.0 or later within 1.x', self::read('README.md'));
-        self::assertStringContainsString('Stable 1.1.0 or later within 1.x', self::read('docs/guides/USAGE_GUIDE.md'));
+        self::assertSame('^1.2', $require['maatify/php-persistence'] ?? null);
+        self::assertStringContainsString('Stable 1.2.0 or later within 1.x', self::read('README.md'));
+        self::assertStringContainsString('Stable 1.2.0 or later within 1.x', self::read('docs/guides/USAGE_GUIDE.md'));
     }
 
     public function testReadmeLicenseSectionStatesEveryElementTheStandardRequires(): void

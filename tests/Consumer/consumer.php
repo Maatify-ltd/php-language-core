@@ -18,6 +18,8 @@ use Maatify\LanguageCore\Exception\LanguageCoreInvalidArgumentException;
 use Maatify\LanguageCore\Exception\LanguageInvalidFallbackException;
 use Maatify\LanguageCore\Exception\LanguageNotFoundException;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
+use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
+use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
 use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
 use Maatify\LanguageCore\Management\Command\UpdateLanguageSettingsCommand;
@@ -315,6 +317,42 @@ try {
     $pdo->commit();
     check($directory->findActiveByCode('es') !== null, 'the caller commit keeps the creation');
     check(!$pdo->inTransaction(), 'no transaction is left open');
+
+    // Professional composition (DEC-014): the Host's root opened from the shared owner, with dependent work on the
+    // same connection between operations; matched updates join the root, never a raw transaction.
+    $owner = LanguageCoreMatchedMutations::for($pdo)->owner();
+    $owner->newTransaction()->run(static function () use ($service, $pdo, $search): void {
+        $italian = $service->createLanguage(new CreateLanguageCommand('Italian', 'it', TextDirectionEnum::Ltr, null));
+        check(count_of($pdo, "SELECT COUNT(*) FROM maa_language_core_languages WHERE code = 'it'") === 1, 'dependent work sees the pending creation inside the root');
+        $service->updateLanguageName($italian, 'Italiano');
+        $service->setLanguageActive($italian, false);
+        check(entry($search, $italian)->name === 'Italiano', 'the pending update is visible inside the root');
+    });
+    check($directory->findActiveByCode('it') === null && count_of($pdo, "SELECT COUNT(*) FROM maa_language_core_languages WHERE code = 'it' AND name = 'Italiano' AND is_active = 0") === 1, 'the root commit keeps the whole unit');
+    $rootFailure = null;
+    try {
+        $owner->newTransaction()->run(static function () use ($service): void {
+            try {
+                $service->updateLanguageName(999999, 'Nobody');
+                fail('a missing language was updated');
+            } catch (LanguageNotFoundException) {
+                // The settled lookup found nothing and sent no UPDATE.
+            }
+
+            throw new RuntimeException('the unit is rejected');
+        });
+    } catch (RuntimeException $caught) {
+        $rootFailure = $caught;
+    }
+    check($rootFailure->getMessage() === 'the unit is rejected' && !$pdo->inTransaction(), 'the root rethrows the exact failure and ends its transaction');
+    $pdo->beginTransaction();
+    try {
+        $service->updateLanguageName(($directory->findActiveByCode('es') ?? fail('es is missing'))->id, 'Raw');
+        fail('a matched update joined a raw caller transaction');
+    } catch (InvalidTransactionConfigurationException) {
+        check($pdo->inTransaction(), 'the refused matched update left the raw transaction to its owner');
+    }
+    $pdo->rollBack();
 
     // Concurrency, with two real connections and the installed public API only (no sleeps, no timing).
     $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION];

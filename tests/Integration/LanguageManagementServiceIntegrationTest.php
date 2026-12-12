@@ -15,6 +15,7 @@ use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
 use Maatify\LanguageCore\Management\Command\UpdateLanguageSettingsCommand;
 use Maatify\LanguageCore\Management\Service\LanguageManagementService;
+use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
@@ -458,9 +459,16 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         $otherService = new LanguageManagementService(new PdoLanguageRepository($other), new PdoLanguageSettingsRepository($other));
         $failedConnection = $other;
         $failedService = $otherService;
+        $failedSession = IntegrationDatabase::integer($other, 'SELECT CONNECTION_ID()');
+        // The closure of the root must not keep the failed connection alive.
+        $held = new \ArrayObject([$otherService, $failedConnection]);
 
-        $this->pdo->beginTransaction();
-        try {
+        // The first link is uncommitted inside the Host's root (the approved Professional composition).
+        $root = LanguageCoreMatchedMutations::for($this->pdo)->owner()->newTransaction();
+        $root->run(function () use ($a, $c, $b, $d, $held): void {
+            [$otherService, $failedConnection] = $held->getArrayCopy();
+            self::assertInstanceOf(LanguageManagementService::class, $otherService);
+            self::assertInstanceOf(PDO::class, $failedConnection);
             $this->service->setFallbackLanguage($c, $a);
 
             $failure = null;
@@ -471,18 +479,25 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
             }
             self::assertInstanceOf(\PDOException::class, $failure, 'The second link must wait for the first one, not close the ring.');
             self::assertSame(1205, IntegrationDatabase::driverCode($failure), 'lock wait timeout on a row of the chain');
-            $this->assertFallbackLockFreeFromIndependentConnection($failedConnection, 'the timed-out connection released the named lock while still open');
-            $this->pdo->commit();
-        } finally {
-            if ($this->pdo->inTransaction()) {
-                $this->pdo->rollBack();
-            }
-            $this->pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-        }
+            // The trusted work that failed stopped the resource: nothing is released on it, so the named lock stays held
+            // by the stopped connection until the Host disposes of it.
+            self::assertTrue(LanguageCoreMatchedMutations::for($failedConnection)->isRetired());
+            self::assertSame(0, $this->isFreeFallbackLock(), 'the stopped connection still holds the named lock; nothing blind released it');
+            unset($otherService, $failedConnection, $failure, $caught);
+        });
+        $held->exchangeArray([]);
+        $this->pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
 
-        // The 1205 failure makes the second connection uncertain even though its cleanup succeeded: discard it and
-        // perform a new call on a fresh connection, not a retry of the same operation on the failed one.
-        unset($failedService, $failedConnection, $otherService, $other);
+        // The 1205 failure stopped the second connection. The Host disposes of it through its real owner (here the server
+        // session is ended, which releases its named lock) and performs a new call on a fresh connection, not a retry.
+        unset($failedService, $failedConnection, $otherService, $other, $root);
+        $terminator = IntegrationDatabase::another();
+        $terminator->exec('KILL ' . $failedSession);
+        unset($terminator);
+        for ($i = 0; $i < 50 && $this->isFreeFallbackLock() !== 1; ++$i) {
+            usleep(100_000);
+        }
+        self::assertSame(1, $this->isFreeFallbackLock(), 'disposing of the stopped connection released the named lock');
         $recovered = IntegrationDatabase::another();
         $recovered->exec('SET SESSION TRANSACTION ISOLATION LEVEL ' . $isolation);
         $recoveredService = new LanguageManagementService(new PdoLanguageRepository($recovered), new PdoLanguageSettingsRepository($recovered));
@@ -727,6 +742,14 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
      * Observe the named lock from a second connection while the connection used by the failed operation is still
      * alive, so the proof cannot be an artefact of disconnecting it. The observer is then discarded.
      */
+    private function isFreeFallbackLock(): int
+    {
+        $name = "CONCAT('maatify_language_core_fallback:', MD5(COALESCE(DATABASE(), '')))";
+        $observer = IntegrationDatabase::another();
+
+        return IntegrationDatabase::integer($observer, 'SELECT IS_FREE_LOCK(' . $name . ')');
+    }
+
     private function assertFallbackLockFreeFromIndependentConnection(PDO $work, string $message): void
     {
         self::assertSame(1, IntegrationDatabase::integer($work, 'SELECT 1'), 'the operation connection is still open during the observation');
