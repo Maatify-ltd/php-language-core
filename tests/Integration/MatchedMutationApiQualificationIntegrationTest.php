@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Tests\Integration;
 
+use Composer\InstalledVersions;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
@@ -81,6 +82,32 @@ final class MatchedMutationApiQualificationIntegrationTest extends MariaDbTestCa
             self::assertSame(MatchedMutationDispositionEnum::NoAccess, $attempt->settlement()?->disposition);
         }
         self::assertSame(-1, IntegrationDatabase::integer($pdo, 'SELECT sort_order FROM maa_language_core_language_settings WHERE language_id = ' . $id));
+        self::assertFalse($pdo->inTransaction());
+    }
+
+    /**
+     * Positive control on the published 1.2.0 guarded factory: the same valid raw update the historical control shows
+     * refused by the strict-only attempt is accepted in a non-strict session. This proves valid updates with zero counted
+     * diagnostics only; it is not strict equivalence and says nothing about other diagnostics.
+     */
+    public function test_guarded_non_strict_factory_accepts_the_valid_update_the_strict_only_attempt_refuses(): void
+    {
+        if (version_compare((string) InstalledVersions::getVersion('maatify/php-persistence'), '1.2.0', '<')) {
+            self::markTestSkipped('Requires maatify/php-persistence 1.2.0 (withGuardedNonStrict); the declared floor is still ^1.1.');
+        }
+
+        $id = $this->addLanguage('Guarded', 'qg');
+        $this->addSettings($id);
+        $pdo = $this->connection(false, PDO::ERRMODE_EXCEPTION);
+        $pdo->exec("SET SESSION sql_mode = ''");
+
+        // The factory is resolved by name: it does not exist at the ^1.1 floor, which static analysis must still accept.
+        $attempt = call_user_func([PdoSafeMatchedMutationAttempt::class, 'withGuardedNonStrict']);
+        self::assertInstanceOf(PdoSafeMatchedMutationAttempt::class, $attempt);
+
+        self::assertTrue($attempt->runByIdentity($pdo, self::plan(), $id, ['sort_order' => -1]));
+        self::assertSame(MatchedMutationDispositionEnum::IdleConfirmed, $attempt->settlement()?->disposition);
+        self::assertSame(-1, IntegrationDatabase::integer($this->pdo, 'SELECT sort_order FROM maa_language_core_language_settings WHERE language_id = ' . $id));
         self::assertFalse($pdo->inTransaction());
     }
 

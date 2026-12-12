@@ -1,6 +1,10 @@
 # Matched-mutation API qualification — issue #1
 
-## Boundary and status
+## Historical record (php-persistence 1.1.0)
+
+Sections up to "Required decision before runtime implementation" record the 1.1.0 qualification and the RED evidence as they were; they are not the current state. The current state is [Current state on 1.2.0](#current-state-on-120) below.
+
+### Boundary and status (historical)
 
 The baseline is `main@2b3d7adf8eb0a0da1f75ea13445a137e7edb610a`. This record qualifies the published dependency and diagnoses the repository race. It does **not** claim that the race is fixed, authorize a public contract change, or qualify a release. Runtime implementation is on hold for an Owner decision on the compatibility boundary below. The ongoing work is [issue #1](https://github.com/Maatify-ltd/php-language-core/issues/1).
 
@@ -57,33 +61,34 @@ Package Building Standard §11 requires the eligible shared capability and its M
 
 After the decision, implement on the same work branch/PR, prove the chosen runtime path on native eligible connections with real concurrency, preserve no-op and caller ownership, reconcile fallback cleanup, and complete affected/full verification and direct review. The passing qualification tests alone do not close issue #1.
 
-## Resumption on php-persistence 1.2.0
+## Current state on 1.2.0
 
-The work resumes on the same branch and PR from `b30a3c4eaade2df79e9c8f889aec211cfc698b76` (BASE `2b3d7adf8eb0a0da1f75ea13445a137e7edb610a`). Stable [v1.2.0](https://github.com/Maatify-ltd/php-persistence/releases/tag/v1.2.0) (`2b8c10cd4d969d104c424d87b6f5a9cb4425285c`) was installed from the published artifact; its [Package Reference](https://github.com/Maatify-ltd/php-persistence/blob/v1.2.0/PHP_PERSISTENCE_PACKAGE_REFERENCE.md) and [Usage Guide](https://github.com/Maatify-ltd/php-persistence/blob/v1.2.0/docs/guides/USAGE_GUIDE.md) are the contract. Nothing unpublished is used.
+**Status: no runtime fix, F07 open, qualification only.** Work resumes on the same branch and PR from `b30a3c4eaade2df79e9c8f889aec211cfc698b76` (BASE `2b3d7adf8eb0a0da1f75ea13445a137e7edb610a`) under the governing Persistence decisions ([D2/D3](https://github.com/Maatify-ltd/php-persistence/issues/132#issuecomment-7453426558), [Direction A](https://github.com/Maatify-ltd/php-persistence/issues/132#issuecomment-7453589261), [STOP-1/2](https://github.com/Maatify-ltd/php-persistence/issues/132#issuecomment-7453999554), [final integration contract](https://github.com/Maatify-ltd/php-persistence/issues/132#issuecomment-7572349666)). The eligibility conditions of the shared API are known and kept by D2; they are integration prerequisites, not a reason for new upstream work. The artifact used is Stable `maatify/php-persistence v1.2.0`, `2b8c10cd4d969d104c424d87b6f5a9cb4425285c`, from its [Package Reference](https://github.com/Maatify-ltd/php-persistence/blob/v1.2.0/PHP_PERSISTENCE_PACKAGE_REFERENCE.md) and [Usage Guide](https://github.com/Maatify-ltd/php-persistence/blob/v1.2.0/docs/guides/USAGE_GUIDE.md). The declared floor stays `^1.1` until code adopts a 1.2.0 API; the 1.2.0 positive control skips explicitly on 1.1.x and is resolved by name so static analysis accepts the floor.
 
-### Inventory
+### Positive control (non-strict)
 
-`PdoStatements::update()` has two callers: `PdoLanguageRepository::updateLanguage()` (`updateName`, `updateCode`, `clearFallbackLanguage`, and `writeFallbackLanguage` inside the `GET_LOCK` section of `linkFallbackUnlessCycle`) and `PdoLanguageSettingsRepository::updateSettings()` (`updateDirection`, `updateIcon`, `updateSortOrder`). Both run on whatever `PDO` the Host supplies, and the documented contract places no requirement on it beyond an error mode.
+`MatchedMutationApiQualificationIntegrationTest::test_guarded_non_strict_factory_accepts_the_valid_update_the_strict_only_attempt_refuses` runs the same valid raw update that the historical control shows refused by the strict-only attempt, in `sql_mode=''`, through `PdoSafeMatchedMutationAttempt::withGuardedNonStrict()->runByIdentity()`: it returns `true`, the stored value is read back from a second connection, the receipt is `IdleConfirmed` and no transaction is left open. It proves valid updates with zero counted diagnostics only, not strict equivalence or equivalence for every diagnostic.
 
-### What 1.2.0 closes
+### Inventory: the eight shared UPDATE paths
 
-`PdoSafeMatchedMutationAttempt::withGuardedNonStrict()->runByIdentity()` removes the strict-mode blocker recorded above: the non-strict control now has an eligible API for valid updates (zero-warning counts only; it does not prove strict equivalence), with automatic ownership (autocommit Owned, an active caller transaction JoinHost) and unsigned INT identity including zero. `PdoMatchedMutationOwner` / `runByIntegerLookup()` / `newTransaction()` / `scope()` are not needed for #1: the bound path refuses a caller-owned transaction outside a root, which this package must keep supporting, and the integer lookup does not add what the identity entry point already gives.
+`PdoStatements::update()` is called by `PdoLanguageRepository::updateLanguage()` (`setActive`, `updateName`, `updateCode`, `clearFallbackLanguage`, and `writeFallbackLanguage` inside the `GET_LOCK` section of `linkFallbackUnlessCycle`) and by `PdoLanguageSettingsRepository::updateSettings()` (`updateDirection`, `updateIcon`, `updateSortOrder`): eight paths, all returning "target matched", every one inside whatever transaction boundary the Host supplies.
 
-### Remaining incompatibility (evidence)
+### Composition by transaction boundary (Direction A, no new study)
 
-`MatchedMutationConnectionEligibilityIntegrationTest` (MariaDB 11.8.9 and MySQL 8.4.13, with the qualification suite: 25 tests, 296 assertions each) runs the same valid update through the repository and through the guarded API on connection shapes the repository serves today:
+| Boundary | Exact API | Ownership / lookup | Failure evidence | Cleanup |
+|---|---|---|---|---|
+| Autocommit, no Host transaction | Guarded `runByIdentity()` (unbound, `null` ownership) or `PdoMatchedMutationOwner::guardedNonStrictIdentity()` + `newAttempt()` | Owned: the API commits. Identity inside the plan domain `0..4294967295` | Unbound: coarse receipt (`settlement()`). Bound: `failureOf()` incl. `verifiedTargetExecuteDuplicate` | Receipt read before any further SQL |
+| Raw caller-owned RC/RR transaction | Only the unbound guarded `runByIdentity()` (`null` ownership selects JoinHost). The bound family refuses a raw Host transaction outside its own root, so it is **not** used here and nothing is moved into a root | JoinHost: savepoint inside the caller's transaction, caller keeps ownership | Coarse receipt only; no `failureOf()` on this path | `DiscardRequired` stops every alias |
+| `writeFallbackLanguage` (named lock + locking reads) | Same as the two rows above for the UPDATE itself; a bound `scope()` plus `hostWork()` composition needs an idle autocommit session and cannot hold a raw caller transaction | as above | as above | see contract decisions 3 and 4 |
 
-| Connection shape | Repository today | Guarded API |
-|---|---|---|
-| Native, multi-statements disabled | Works | Works |
-| Driver defaults (shape of every package example and the Consumer harness) | Works | Admitted, but "multi-statements disabled at construction" is a Host prerequisite that the library cannot detect |
-| Persistent connection | Works | Refused before any write (`InvalidTransactionConfigurationException`, `NoAccess`) |
-| User `PDOStatement` subclass | Works | Refused before any write |
-| Idle session with autocommit disabled | Works | Refused before any write |
+Out-of-domain identity: `runByIdentity()` refuses a value outside `0..4294967295` before any I/O (`NoAccess`), while the repository returns `false` today (`UnsignedStoredIdentityIntegrationTest`). `runByIntegerLookup()` (DEC-055) gives `false` for a BIGINT-envelope value outside the column range, but it exists only on the bound attempt, which refuses a raw caller-owned transaction.
 
-Adopting the API directly would therefore narrow the accepted connection contract and impose a Host prerequisite (multi-statements off) on consumers, and the receipt's `DiscardRequired` stops every alias, so the `GET_LOCK` section of `linkFallbackUnlessCycle` could no longer run its `RELEASE_LOCK`. The lead's rules forbid narrowing the connection contract, changing public semantics, forcing a consumer migration, a hidden legacy fallback (which would keep F07 for the refused shapes), and a local copy of the engine. Runtime implementation is therefore **not** done in this revision, the Composer floor stays `^1.1` (no code adopts a 1.2.0 API; the new test skips explicitly on 1.1.x), and F07 stays open.
+### Contract decisions that belong to this library (not decided here)
 
-### Alternatives for the Lead
+1. **Qualified Host construction.** The shared API requires an exact native non-persistent `PDO`/`Pdo\Mysql`, the default statement class and multi-statements disabled at construction, with an idle session in autocommit (or an active Host transaction). The package's own examples and Consumer harness use driver defaults. Which of these become documented prerequisites of LanguageCore, and the exception raised for a refused connection (`InvalidTransactionConfigurationException` today, nothing written), is an Owner contract decision. No consumer connection configuration was inspected for this record (none is available read-only here); absence of evidence does not show a shape is unused.
+2. **Out-of-domain identity.** Either keep `false` by a pre-check before any SQL (this changes the SQL order and the gap-lock behavior of the missing path recorded in `LanguageCoreMatchedTargetLocksIntegrationTest`) or accept the API's refusal.
+3. **Previous cause and duplicate classification.** In exception mode the first genuine `PDOException` escapes unchanged. In silent/warning mode and for a counted diagnostic the API raises `MatchedMutationExecutionException`, whose `sqlState`/`driverCode` are not an original driver error: it can be carried as the previous cause but no `PDOException` may be fabricated. A code duplicate (`updateCode`, 1062) is provable only through the bound `failureOf()` (`verifiedTargetExecuteDuplicate`), which is unavailable for a raw caller-owned transaction; `driverCode` 1062 or stage `Update` alone is not proof that the intended UPDATE failed, and a genuine Host `Throwable` is not a library-detected failure.
+4. **Retirement and outer ownership.** After `DiscardRequired` the repository must send no `RELEASE_LOCK`, no rollback and no further SQL, and the Host must learn that the connection and its aliases are retired. Today the repository exposes no channel for the receipt, so skipping the release alone would leave the outer rollback/reuse undecided; the channel (documented exception or accessor) is a public-semantics change.
+5. **External transaction ownership.** JoinHost keeps the caller's transaction and savepoint ownership; the repository must not move it into a root.
 
-1. **Owner approval to narrow** (smallest change): approve refusing persistent, subclassed-statement and autocommit-off connections and requiring multi-statements disabled, with a documented `LanguageStorageException`/domain mapping for `InvalidTransactionConfigurationException`, `MatchedMutationExecutionException` (the first driver `Throwable` still propagates unchanged; a duplicate code is classified from its `driverCode` 1062) and a retirement path that skips `RELEASE_LOCK` after `DiscardRequired`. Then raise the floor to `^1.2` and implement the thin adapter plus the RED/GREEN matrix.
-2. **Missing capability in php-persistence**: request a matched-mutation admission that covers these shapes (or a documented per-shape decision), then adopt it unchanged.
+Until the Owner decides 1–5, the runtime adapter is not written: no legacy fallback, no local copy of the engine, no session change.
