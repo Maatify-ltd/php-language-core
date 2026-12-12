@@ -492,7 +492,13 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         // session is ended, which releases its named lock) and performs a new call on a fresh connection, not a retry.
         unset($failedService, $failedConnection, $otherService, $other, $root);
         $terminator = IntegrationDatabase::another();
-        $terminator->exec('KILL ' . $failedSession);
+        try {
+            $terminator->exec('KILL ' . $failedSession);
+        } catch (\PDOException $gone) {
+            // Some runtimes free the stopped session as soon as the Host lets go of it (1094: unknown thread id); the
+            // session is then already disposed of and the named lock is released with it.
+            self::assertSame(1094, IntegrationDatabase::driverCode($gone));
+        }
         unset($terminator);
         for ($i = 0; $i < 50 && $this->isFreeFallbackLock() !== 1; ++$i) {
             usleep(100_000);
