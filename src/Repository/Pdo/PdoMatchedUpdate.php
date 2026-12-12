@@ -6,31 +6,31 @@ namespace Maatify\LanguageCore\Repository\Pdo;
 
 use Maatify\LanguageCore\Exception\LanguageStorageException;
 use Maatify\PhpPersistence\Transaction\Criteria\SafeMatchedIdentityMutationPlan;
+use Maatify\PhpPersistence\Transaction\DTO\MatchedMutationFailureEvidenceDTO;
+use Maatify\PhpPersistence\Transaction\Enum\MatchedMutationFailureSourceEnum;
 use Maatify\PhpPersistence\Transaction\Exception\MatchedMutationExecutionException;
-use Maatify\PhpPersistence\Transaction\Repository\PdoBoundMatchedMutationAttempt;
 use Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner;
-use Maatify\PhpPersistence\Transaction\ValueObject\MatchedMutationIdentityDomain;
 use PDO;
 
 /**
  * The eight matched updates of the package, delegated to the shared persistence owner: a locking lookup of the target
  * by its unsigned INT identity, then (only when it exists) one UPDATE, settled by the persistence library. Nothing of
- * the matched-mutation engine is reimplemented here.
+ * the matched-mutation engine is reimplemented here, and no SQL is sent before the library admitted the connection.
  *
  * @internal
  */
 final class PdoMatchedUpdate
 {
-    private const string MAX_IDENTITY = '4294967295';
+    private ?\Throwable $failure = null;
 
-    /** @var array{0: PdoBoundMatchedMutationAttempt|null, 1: \Throwable|null} */
-    private array $trace = [null, null];
+    private ?MatchedMutationFailureEvidenceDTO $evidence = null;
 
     private function __construct() {}
 
     /**
-     * A fresh handle for one operation: it remembers the attempt and its exact first failure so that the caller can
-     * ask the owner for the failure's evidence (never a status or driver code alone).
+     * A fresh handle for one operation: it remembers the exact first failure and the persistence evidence about it, so
+     * that every decision about the failure rests on the library's source evidence (never on a type, a stage or a
+     * driver code alone).
      */
     public static function operation(): self
     {
@@ -38,74 +38,100 @@ final class PdoMatchedUpdate
     }
 
     /**
-     * The reviewed plan of one table for the connection's current database. The database name is read at each
-     * operation (never cached) so that a changed default database cannot redirect a write; the Host must not change it
-     * while an operation runs.
+     * One matched update outside any scope of the caller (the exact failure escapes untranslated): through the owner directly once the schema is known, and
+     * after a short resource scope (which admits the connection first) for the first update of a connection.
      *
      * @param list<string> $writable
-     *
-     * @throws LanguageStorageException
+     * @param array<string, int|string|bool|null> $assignments
      */
-    public static function plan(PDO $pdo, string $table, string $keyColumn, array $writable): SafeMatchedIdentityMutationPlan
+    public function execute(PDO $pdo, string $table, string $keyColumn, array $writable, int $id, array $assignments): bool
     {
-        $statement = PdoStatements::query($pdo, 'SELECT DATABASE() AS schema_name');
+        $gate = LanguageCoreMatchedMutations::for($pdo);
+        $owner = $gate->owner();
+
+        if (!$gate->hasSchema()) {
+            // The first update of a connection reads the database name as trusted work in a short resource scope of its
+            // own, which ends (handed back) before the update: a failure of the update itself never stops this scope.
+            $owner->scope(static function (PdoMatchedMutationOwner $scope) use ($gate): null {
+                $gate->adoptSchema($scope);
+
+                return null;
+            });
+        }
+
+        return $this->run($pdo, $owner, $gate->plan($table, $keyColumn, $writable), $id, $assignments);
+    }
+
+    /**
+     * {@see self::execute()} whose own first failure leaves as the package's translated failure (see `translate`).
+     *
+     * @param list<string> $writable
+     * @param array<string, int|string|bool|null> $assignments
+     */
+    public function executeTranslated(PDO $pdo, string $table, string $keyColumn, array $writable, int $id, array $assignments): bool
+    {
         try {
-            $row = PdoStatements::fetchRow($statement);
-        } finally {
-            $statement->closeCursor();
+            return $this->execute($pdo, $table, $keyColumn, $writable, $id, $assignments);
+        } catch (\Throwable $failure) {
+            throw $this->translate($failure);
         }
-
-        $schema = $row['schema_name'] ?? null;
-        if (!is_string($schema) || $schema === '') {
-            throw LanguageStorageException::statementFailed('database');
-        }
-
-        return new SafeMatchedIdentityMutationPlan($schema, $table, [$keyColumn => MatchedMutationIdentityDomain::integer('0', self::MAX_IDENTITY)], $writable);
     }
 
     /**
      * Runs the matched update through `$owner` (the shared owner or the scope/root context it passed): `true` when the
      * target exists (also when no value changed), `false` when the settled lookup found none (no UPDATE is sent).
-     * The exact first failure is rethrown unchanged after its receipt is recorded for the Host.
+     * The exact first failure is rethrown unchanged after its evidence is recorded for the Host.
      *
      * @param array<string, int|string|bool|null> $assignments
      */
     public function run(PDO $pdo, PdoMatchedMutationOwner $owner, SafeMatchedIdentityMutationPlan $plan, int $id, array $assignments): bool
     {
         $attempt = $owner->newAttempt();
-        $this->trace = [$attempt, null];
+        $gate = LanguageCoreMatchedMutations::for($pdo);
 
         try {
-            return $attempt->runByIntegerLookup($pdo, $plan, $id, $assignments);
+            $matched = $attempt->runByIntegerLookup($pdo, $plan, $id, $assignments);
         } catch (\Throwable $failure) {
-            $this->trace[1] = $failure;
-            LanguageCoreMatchedMutations::for($pdo)->recordFailure($attempt->settlement());
+            $this->failure = $failure;
+            $this->evidence = $owner->failureOf($attempt, $failure);
+            $gate->recordAttempt($attempt->settlement(), $this->evidence);
 
             throw $failure;
         }
+
+        $gate->recordAttempt($attempt->settlement(), null);
+
+        return $matched;
     }
 
     /** Whether `$failure` is exactly this operation's first failure. */
     public function isOwnFailure(\Throwable $failure): bool
     {
-        return $this->trace[1] === $failure;
+        return $this->failure === $failure;
     }
 
-    /** Whether `$failure` is verified, from the persistence evidence, as a duplicate key of the intended UPDATE execute. */
-    public function isVerifiedDuplicate(PdoMatchedMutationOwner $owner, \Throwable $failure): bool
+    /** Whether the library's evidence for this operation's first failure verifies a duplicate key of the intended UPDATE execute. */
+    public function isVerifiedDuplicate(\Throwable $failure): bool
     {
-        $attempt = $this->trace[0];
-
-        return $attempt !== null && $this->trace[1] === $failure && $owner->failureOf($attempt, $failure)?->verifiedTargetExecuteDuplicate === true;
+        return $this->failure === $failure && $this->evidence?->verifiedTargetExecuteDuplicate === true;
     }
 
     /**
-     * The package's failure for an exact first failure: the library-detected or driver-returned failure of the
-     * persistence engine becomes a `LanguageStorageException` whose previous cause is that real exception (no driver
-     * error is invented); every other throwable, a genuine `PDOException` included, is returned unchanged.
+     * The package's failure for a throwable: only this operation's own first failure that the persistence evidence
+     * attributes to the library or to a driver-returned failure becomes a `LanguageStorageException` whose previous
+     * cause is that real exception. An external Throwable (a warning handler's, a driver's), an unattributed failure,
+     * a configuration or lifecycle refusal and anything of the trusted Host work escape unchanged.
      */
-    public static function translate(\Throwable $failure): \Throwable
+    public function translate(\Throwable $failure): \Throwable
     {
-        return $failure instanceof MatchedMutationExecutionException ? LanguageStorageException::statementFailed('update', $failure) : $failure;
+        if ($this->failure !== $failure || !$failure instanceof MatchedMutationExecutionException) {
+            return $failure;
+        }
+
+        $source = $this->evidence?->source;
+
+        return $source === MatchedMutationFailureSourceEnum::LibraryDetected || $source === MatchedMutationFailureSourceEnum::DriverReturnedFailure
+            ? LanguageStorageException::statementFailed('update', $failure)
+            : $failure;
     }
 }

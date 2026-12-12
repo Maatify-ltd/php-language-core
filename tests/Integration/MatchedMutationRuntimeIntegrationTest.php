@@ -23,7 +23,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
  */
 final class MatchedMutationRuntimeIntegrationTest extends MariaDbTestCase
 {
-    private const OUTSIDE = [4294967296, -1, 9999999];
+    /** Outside the unsigned INT domain: 2^32 only where PHP_INT_SIZE allows it (never a float literal on 32-bit). */
+    private const OUTSIDE = [PHP_INT_MAX, -1, 9999999];
 
     /** @return iterable<string, array{bool, int, string, string}> */
     public static function connections(): iterable
@@ -67,7 +68,8 @@ final class MatchedMutationRuntimeIntegrationTest extends MariaDbTestCase
             self::assertTrue($languages->clearFallbackLanguage($id));
             self::assertTrue($languages->clearFallbackLanguage($id), 'clearing a cleared link is a no-op match');
             // missing, zero and outside the unsigned INT column: false, nothing written, no UPDATE sent
-            foreach ([0, ...self::OUTSIDE] as $absent) {
+            $outside = PHP_INT_SIZE >= 8 ? [0, 4294967296, ...self::OUTSIDE] : [0, ...self::OUTSIDE];
+            foreach ($outside as $absent) {
                 self::assertFalse($settings->updateSortOrder($absent, 1));
                 self::assertFalse($settings->updateDirection($absent, TextDirectionEnum::Ltr));
                 self::assertFalse($settings->updateIcon($absent, null));
@@ -147,15 +149,28 @@ final class MatchedMutationRuntimeIntegrationTest extends MariaDbTestCase
         $settings = new PdoLanguageSettingsRepository($pdo);
 
         $pdo->beginTransaction();
+        $sent = $this->statementCount();
         try {
             $settings->updateSortOrder($id, 9);
             self::fail('A matched update must not join or take over a raw caller transaction.');
         } catch (InvalidTransactionConfigurationException) {
             self::assertTrue($pdo->inTransaction(), 'the transaction is untouched and still the caller\'s');
+            self::assertLessThanOrEqual($sent + 3, $this->statementCount(), 'on a cold connection nothing but the persistence library\'s own admission probes (two statements) plus this counter read reached the server: no discovery, lookup or write of this package');
         }
         $pdo->rollBack();
 
         self::assertSame(3, IntegrationDatabase::integer($this->pdo, 'SELECT sort_order FROM maa_language_core_language_settings WHERE language_id = ' . $id));
+    }
+
+    /** The server's count of received statements; reading it adds exactly one. */
+    private function statementCount(): int
+    {
+        $statement = $this->pdo->query("SHOW GLOBAL STATUS LIKE 'Questions'");
+        self::assertNotFalse($statement);
+        $row = $statement->fetch(PDO::FETCH_NUM);
+        self::assertIsArray($row);
+
+        return is_scalar($row[1]) ? (int) $row[1] : 0;
     }
 
     private function connection(bool $foundRows, int $mode, string $sqlMode): PDO

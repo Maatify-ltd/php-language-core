@@ -43,6 +43,7 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
 
     public function getByLanguageId(int $languageId): ?LanguageSettingsDTO
     {
+        LanguageCoreMatchedMutations::fence($this->pdo);
         $sql = 'SELECT language_id, direction, icon, sort_order
                 FROM maa_language_core_language_settings
                 WHERE language_id = :language_id
@@ -92,6 +93,7 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
 
     public function updateDirection(int $languageId, TextDirectionEnum $direction): bool
     {
+        LanguageCoreMatchedMutations::fence($this->pdo);
         return $this->updateSettings($languageId, ['direction' => $direction->value]);
     }
 
@@ -117,19 +119,12 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
      */
     private function updateSettings(int $languageId, array $assignments): bool
     {
-        $owner = LanguageCoreMatchedMutations::for($this->pdo)->owner();
-        $plan = PdoMatchedUpdate::plan($this->pdo, 'maa_language_core_language_settings', 'language_id', ['direction', 'icon', 'sort_order']);
-        $operation = PdoMatchedUpdate::operation();
-
-        try {
-            return $operation->run($this->pdo, $owner, $plan, $languageId, $assignments);
-        } catch (\Throwable $failure) {
-            throw PdoMatchedUpdate::translate($failure);
-        }
+        return PdoMatchedUpdate::operation()->executeTranslated($this->pdo, 'maa_language_core_language_settings', 'language_id', ['direction', 'icon', 'sort_order'], $languageId, $assignments);
     }
 
     public function moveSortOrder(int $languageId, int $newSortOrder): bool
     {
+        LanguageCoreMatchedMutations::fence($this->pdo);
         try {
             return $this->ordering->moveWithinScope(
                 $this->pdo,
@@ -145,6 +140,7 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
 
     public function getNextSortOrder(): int
     {
+        LanguageCoreMatchedMutations::fence($this->pdo);
         try {
             $sortOrder = $this->ordering->getNextPosition($this->pdo, self::orderingConfig());
         } catch (OrderingExecutionException|TransactionExecutionException $failure) {

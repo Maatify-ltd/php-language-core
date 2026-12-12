@@ -577,8 +577,8 @@ final class DocumentationConsistencyTest extends TestCase
         $row = self::registerRows()[11]['line'];
 
         self::assertStringContainsString('#1017', $row);
-        self::assertStringContainsString('Stable `^1.1`', $row);
-        self::assertStringContainsString('DEC-011', $row);
+        self::assertStringContainsString('Stable `^1.2`', $row);
+        self::assertStringContainsString('DEC-014', $row);
     }
 
     public function testNoDocumentNamesTheRemovedUnguardedFallbackSetterOfTheRepository(): void

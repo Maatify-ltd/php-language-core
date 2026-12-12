@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Repository\Pdo;
 
+use Maatify\LanguageCore\Exception\LanguageStorageException;
+use Maatify\PhpPersistence\Transaction\Criteria\SafeMatchedIdentityMutationPlan;
+use Maatify\PhpPersistence\Transaction\DTO\MatchedMutationFailureEvidenceDTO;
 use Maatify\PhpPersistence\Transaction\DTO\MatchedMutationSettlementDTO;
-use Maatify\PhpPersistence\Transaction\Enum\MatchedMutationDispositionEnum;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
 use Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner;
+use Maatify\PhpPersistence\Transaction\ValueObject\MatchedMutationIdentityDomain;
 use PDO;
 use WeakMap;
 
@@ -15,21 +18,33 @@ use WeakMap;
  * The one `maatify/php-persistence` matched-mutation owner of a qualified connection, shared by every repository of
  * this package on that connection (the persistence library allows a single live registration per `PDO`).
  *
- * Basic use needs nothing from the Host: the repositories obtain it on first use. A Host that groups several writes
- * into one business unit (Professional use) takes the same owner from here and opens the root itself:
+ * Basic use needs nothing from the Host: the repositories obtain the owner on first use. A Host that groups several
+ * writes into one business unit (Professional use) takes the same owner from here, retains the root it opens, and
+ * consumes the root's settlement on return and on throw:
  *
  * ```php
  * $owner = LanguageCoreMatchedMutations::for($pdo)->owner();
- * $owner->newTransaction()->run(static function () use ($languages, $settings): void {
- *     $languages->updateName($id, 'English');
- *     $settings->updateSortOrder($id, 3);
- * });
+ * $root = $owner->newTransaction();
+ * try {
+ *     $root->run(static function () use ($languages, $settings): void {
+ *         $languages->updateName($id, 'English');
+ *         $settings->updateSortOrder($id, 3);
+ *     });
+ * } finally {
+ *     $receipt = $root->settlement(); // read its host action before any further SQL on the connection
+ * }
  * ```
  *
  * The owner uses the guarded non-strict profile: valid updates run in strict and non-strict sessions alike, and the
  * package never changes a session or connection setting. The Host owns the `PDO`, its qualification (an exact
  * non-persistent `PDO` or `Pdo\Mysql` with the default statement class, multi-statements disabled at construction, a
  * stable session without raw aliases), its serialized use and its disposal.
+ *
+ * The plans of the eight matched updates need the connection's actual database name. It is read once, as trusted Host
+ * work inside the persistence resource scope of the first matched update (so after the library admitted the
+ * connection), and then kept for the life of the connection together with the reusable plans: the Host must not change
+ * the connection's default database afterwards. A Host that opens its own resource scope before the first matched
+ * update calls {@see self::adoptSchema()} inside it.
  */
 final class LanguageCoreMatchedMutations
 {
@@ -37,15 +52,22 @@ final class LanguageCoreMatchedMutations
     private static ?WeakMap $gates = null;
 
     /**
-     * The owners live apart from the gates and are dropped when their connection is retired: a retired owner can keep
-     * its connection alive through the persistence library's frames, and nothing may keep a connection that the Host
-     * disposes of.
+     * The owners live apart from the gates and are dropped when their connection is observed stopped: a retired owner
+     * can keep its connection alive through the persistence library's frames, and nothing may keep a connection that
+     * the Host disposes of.
      *
      * @var WeakMap<PDO, PdoMatchedMutationOwner>|null
      */
     private static ?WeakMap $owners = null;
 
-    private ?MatchedMutationSettlementDTO $lastFailureSettlement = null;
+    private ?MatchedMutationSettlementDTO $lastAttemptSettlement = null;
+
+    private ?MatchedMutationFailureEvidenceDTO $lastFailureEvidence = null;
+
+    private ?string $schema = null;
+
+    /** @var array<string, SafeMatchedIdentityMutationPlan> */
+    private array $plans = [];
 
     private bool $retired = false;
 
@@ -78,57 +100,162 @@ final class LanguageCoreMatchedMutations
     }
 
     /**
-     * The shared owner: `newTransaction()` opens a Professional root; `isStopped()` tells that the resource was stopped.
+     * Refuses, before any SQL, a connection that a matched mutation stopped or retired. Memory only; it registers
+     * nothing, so a connection that never ran a matched update is not affected. The package's own repositories call it
+     * before every statement they send. It cannot fence raw aliases, other readers or the Host's own statements: those
+     * stay the Host's responsibility.
      *
-     * @throws InvalidTransactionConfigurationException once the connection is retired: dispose of it through its real owner
+     * @throws InvalidTransactionConfigurationException when the connection is stopped or retired
+     */
+    public static function fence(PDO $pdo): void
+    {
+        $gate = self::$gates === null ? null : (self::$gates[$pdo] ?? null);
+        if ($gate !== null && $gate->isRetired()) {
+            throw new InvalidTransactionConfigurationException('The connection was stopped or retired by a failed matched mutation: stop every alias and dispose of it through its real owner.');
+        }
+    }
+
+    /**
+     * The shared owner: `newTransaction()` opens a Professional root.
+     *
+     * @throws InvalidTransactionConfigurationException once the connection is stopped or retired: dispose of it through its real owner
      */
     public function owner(): PdoMatchedMutationOwner
     {
         $pdo = $this->connection->get();
-        $owner = $pdo === null || self::$owners === null ? null : (self::$owners[$pdo] ?? null);
-
-        if ($this->retired || $owner === null) {
-            throw new InvalidTransactionConfigurationException('The connection was retired or stopped by a failed matched mutation: stop every alias and dispose of it.');
+        if ($pdo === null) {
+            throw new InvalidTransactionConfigurationException('The connection no longer exists.');
         }
+        self::fence($pdo);
 
-        return $owner;
-    }
-
-    /** Whether a matched mutation retired or stopped this connection: nothing is sent on it any more. */
-    public function isRetired(): bool
-    {
-        return $this->retired;
+        return self::$owners[$pdo] ?? throw new InvalidTransactionConfigurationException('The connection was retired: dispose of it through its real owner.');
     }
 
     /**
-     * The receipt of the most recent matched update of this connection that failed (its disposition tells whether the
-     * connection may be used, must be reconciled or must be discarded, and what is pending, committed or unknown), or
-     * `null` when none failed. Read it before any further SQL on a failure; a later success does not clear it.
+     * Read-only observation of the persistence owner, made at call time (a stop that did not pass through this
+     * package, for example the end of the Host's own root after the last child, is seen too). `true` means nothing is
+     * sent on the connection any more. `false` is never proof that the connection is clear or reusable: that is the
+     * disposition of the current settlement of the operation or root that just ended.
      */
-    public function lastFailureSettlement(): ?MatchedMutationSettlementDTO
+    public function isRetired(): bool
     {
-        return $this->lastFailureSettlement;
-    }
+        if ($this->retired) {
+            return true;
+        }
 
-    /** @internal */
-    public function recordFailure(?MatchedMutationSettlementDTO $settlement): void
-    {
-        $this->lastFailureSettlement = $settlement;
-        $this->retireIfUnusable($settlement?->disposition === MatchedMutationDispositionEnum::DiscardRequired);
-    }
-
-    /** @internal Drops the owner of a stopped connection (after a failure of trusted Host work or a composite stop). */
-    public function retireIfUnusable(bool $force = false): void
-    {
         $pdo = $this->connection->get();
-        if ($pdo === null || self::$owners === null) {
+        $owner = $pdo === null || self::$owners === null ? null : (self::$owners[$pdo] ?? null);
+        if ($pdo === null || $owner === null || $owner->isStopped()) {
+            $this->retired = true;
+            if ($pdo !== null && self::$owners !== null) {
+                unset(self::$owners[$pdo]);
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * The receipt of the most recent matched update attempt of this connection that ran (a refused call that never
+     * took the connection does not replace it). Historical evidence: it says what that attempt left behind (its
+     * disposition, what is pending, committed or unknown), never that the connection is clear now. After a root or a
+     * composite, the current state is the root's own settlement, read from the retained root.
+     */
+    public function lastAttemptSettlement(): ?MatchedMutationSettlementDTO
+    {
+        return $this->lastAttemptSettlement;
+    }
+
+    /**
+     * The persistence evidence of the first Throwable of the last attempt that ran, when that attempt failed (its
+     * source, site and verified facts; no cause is invented), and `null` when it succeeded. It stays readable after
+     * retirement.
+     */
+    public function lastFailureEvidence(): ?MatchedMutationFailureEvidenceDTO
+    {
+        return $this->lastFailureEvidence;
+    }
+
+    /**
+     * Reads the connection's actual database name, once, as trusted Host work of `$scope` (the resource scope the Host
+     * or the package opened on this owner): the persistence library has admitted the connection and checks its boundary
+     * afterwards. A Host that opens its own scope calls this first; repeated calls send nothing.
+     *
+     * @throws LanguageStorageException when the name cannot be read
+     */
+    public function adoptSchema(PdoMatchedMutationOwner $scope): void
+    {
+        if ($this->schema !== null) {
             return;
         }
 
-        $owner = self::$owners[$pdo] ?? null;
-        if ($force || ($owner !== null && $owner->isStopped())) {
-            $this->retired = true;
-            unset(self::$owners[$pdo]);
+        $this->schema = $scope->hostWork(static fn(PDO $pdo): string => self::discoverSchema($pdo));
+    }
+
+    /** @internal */
+    public function hasSchema(): bool
+    {
+        return $this->schema !== null;
+    }
+
+    /**
+     * The reusable plan of one table: the actual database, the table, the unsigned INT identity domain and the writable
+     * columns. Built once per table after the schema was adopted.
+     *
+     * @internal
+     *
+     * @param list<string> $writable
+     */
+    public function plan(string $table, string $keyColumn, array $writable): SafeMatchedIdentityMutationPlan
+    {
+        if ($this->schema === null) {
+            throw new InvalidTransactionConfigurationException('The database name was not adopted inside an admitted scope.');
         }
+
+        return $this->plans[$table] ??= new SafeMatchedIdentityMutationPlan($this->schema, $table, [$keyColumn => MatchedMutationIdentityDomain::integer('0', '4294967295')], $writable);
+    }
+
+    /** @internal */
+    public function recordAttempt(?MatchedMutationSettlementDTO $settlement, ?MatchedMutationFailureEvidenceDTO $evidence): void
+    {
+        if ($settlement === null) {
+            return;
+        }
+
+        $this->lastAttemptSettlement = $settlement;
+        $this->lastFailureEvidence = $evidence;
+    }
+
+    /**
+     * Trusted work: the read and its cursor are checked, and any failure is thrown unchanged.
+     *
+     * @throws LanguageStorageException
+     */
+    private static function discoverSchema(PDO $pdo): string
+    {
+        $statement = PdoStatements::query($pdo, 'SELECT DATABASE() AS schema_name');
+        try {
+            $row = PdoStatements::fetchRow($statement);
+        } catch (\Throwable $primary) {
+            try {
+                $statement->closeCursor();
+            } catch (\Throwable) {
+                // The primary failure is the one that escapes.
+            }
+
+            throw $primary;
+        }
+        if ($statement->closeCursor() === false) {
+            throw LanguageStorageException::statementFailed('database cursor');
+        }
+
+        $schema = $row['schema_name'] ?? null;
+        if (!is_string($schema) || $schema === '') {
+            throw LanguageStorageException::statementFailed('database');
+        }
+
+        return $schema;
     }
 }

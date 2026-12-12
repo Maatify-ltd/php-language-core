@@ -31,6 +31,11 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
     /** Seconds `linkFallbackUnlessCycle` waits for another fallback change to finish before it fails. */
     private const int FALLBACK_LOCK_WAIT_SECONDS = 5;
 
+    private const string TABLE = 'maa_language_core_languages';
+
+    /** @var list<string> */
+    private const array WRITABLE = ['name', 'code', 'is_active', 'fallback_language_id'];
+
     /**
      * @param PDO $pdo the Host's connection, used as given: this class opens no transaction of its own. Use a connection in `PDO::ERRMODE_EXCEPTION` (see the Package Reference, Failure Handling).
      */
@@ -78,6 +83,8 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
 
     public function getById(int $id): ?LanguageDTO
     {
+        LanguageCoreMatchedMutations::fence($this->pdo);
+        LanguageCoreMatchedMutations::fence($this->pdo);
         $sql = 'SELECT id, name, code, is_active, fallback_language_id, created_at, updated_at
                 FROM maa_language_core_languages WHERE id = :id LIMIT 1';
 
@@ -95,6 +102,7 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
 
     public function getByIdForUpdate(int $id): ?LanguageDTO
     {
+        LanguageCoreMatchedMutations::fence($this->pdo);
         $sql = 'SELECT id, name, code, is_active, fallback_language_id, created_at, updated_at
                 FROM maa_language_core_languages WHERE id = :id LIMIT 1 FOR UPDATE';
 
@@ -112,6 +120,7 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
 
     public function getByCode(string $code): ?LanguageDTO
     {
+        LanguageCoreMatchedMutations::fence($this->pdo);
         $sql = 'SELECT id, name, code, is_active, fallback_language_id, created_at, updated_at
                 FROM maa_language_core_languages WHERE code = :code LIMIT 1';
 
@@ -129,6 +138,7 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
 
     public function listAll(): LanguageCollectionDTO
     {
+        LanguageCoreMatchedMutations::fence($this->pdo);
         $sql = 'SELECT id, name, code, is_active, fallback_language_id, created_at, updated_at
                 FROM maa_language_core_languages ORDER BY id ASC';
 
@@ -147,14 +157,16 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
         LanguageColumnLimits::unsignedIdentity('fallback_language_id', $fallbackLanguageId);
 
         $name = "CONCAT('maatify_language_core_fallback:', MD5(COALESCE(DATABASE(), '')))";
-        $owner = LanguageCoreMatchedMutations::for($this->pdo)->owner();
-        $plan = $this->plan();
+        $gate = LanguageCoreMatchedMutations::for($this->pdo);
+        $owner = $gate->owner();
         $operation = PdoMatchedUpdate::operation();
 
         try {
             // One resource scope holds the named lock across the locking reads and the matched UPDATE (Basic outside a
             // root, subordinate inside the Host's root). The lock is acquired and released only by trusted Host work.
-            return $owner->scope(function (PdoMatchedMutationOwner $scope) use ($id, $fallbackLanguageId, $name, $plan, $operation): ?bool {
+            return $owner->scope(function (PdoMatchedMutationOwner $scope) use ($id, $fallbackLanguageId, $name, $gate, $operation): ?bool {
+                $gate->adoptSchema($scope);
+                $plan = $gate->plan(self::TABLE, 'id', self::WRITABLE);
                 $scope->hostWork(fn(): null => $this->acquireFallbackLock($name));
 
                 try {
@@ -197,11 +209,9 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
                 return $result;
             });
         } catch (\Throwable $failure) {
-            // A failure of the scope, of trusted Host work or of the matched update can stop the resource: a stopped
-            // connection is retired here so that nothing keeps it alive or uses it again.
-            LanguageCoreMatchedMutations::for($this->pdo)->retireIfUnusable();
-
-            throw $operation->isOwnFailure($failure) ? PdoMatchedUpdate::translate($failure) : $failure;
+            // Only the matched update's own first failure is translated (by its evidence); a failure of the scope or of
+            // trusted Host work escapes unchanged.
+            throw $operation->translate($failure);
         }
     }
 
@@ -293,15 +303,13 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
     {
         LanguageColumnLimits::code($code);
 
-        $owner = LanguageCoreMatchedMutations::for($this->pdo)->owner();
-        $plan = $this->plan();
         $operation = PdoMatchedUpdate::operation();
 
         try {
-            return $operation->run($this->pdo, $owner, $plan, $id, ['code' => $code]);
+            return $operation->execute($this->pdo, self::TABLE, 'id', self::WRITABLE, $id, ['code' => $code]);
         } catch (\Throwable $failure) {
             // A duplicate code only when the persistence evidence proves the intended UPDATE execute raised it.
-            throw $operation->isVerifiedDuplicate($owner, $failure) ? new LanguageAlreadyExistsException($code, $failure) : PdoMatchedUpdate::translate($failure);
+            throw $operation->isVerifiedDuplicate($failure) ? new LanguageAlreadyExistsException($code, $failure) : $failure;
         }
     }
 
@@ -325,18 +333,6 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
      */
     private function updateLanguage(int $id, array $assignments): bool
     {
-        $owner = LanguageCoreMatchedMutations::for($this->pdo)->owner();
-        $operation = PdoMatchedUpdate::operation();
-
-        try {
-            return $operation->run($this->pdo, $owner, $this->plan(), $id, $assignments);
-        } catch (\Throwable $failure) {
-            throw PdoMatchedUpdate::translate($failure);
-        }
-    }
-
-    private function plan(): SafeMatchedIdentityMutationPlan
-    {
-        return PdoMatchedUpdate::plan($this->pdo, 'maa_language_core_languages', 'id', ['name', 'code', 'is_active', 'fallback_language_id']);
+        return PdoMatchedUpdate::operation()->executeTranslated($this->pdo, self::TABLE, 'id', self::WRITABLE, $id, $assignments);
     }
 }

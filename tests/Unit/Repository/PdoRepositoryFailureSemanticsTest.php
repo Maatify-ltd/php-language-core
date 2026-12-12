@@ -103,10 +103,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
             'getByCode' => static fn() => $languages->getByCode('c'),
             'listAll' => static fn() => $languages->listAll(),
             'listActiveForSelect' => static fn() => (new \Maatify\LanguageCore\Consumer\Repository\Pdo\PdoLanguageDirectoryReader($pdo))->listActiveForSelect(),
-            'setActive' => static fn() => $languages->setActive(1, true),
-            'updateName' => static fn() => $languages->updateName(1, 'n'),
             'getByLanguageId' => static fn() => $settings->getByLanguageId(1),
-            'updateDirection' => static fn() => $settings->updateDirection(1, \Maatify\LanguageCore\Enum\TextDirectionEnum::Rtl),
             'getByIdWithContext' => static fn() => $context->getByIdWithContext(1),
             'listAllWithContext' => static fn() => $context->listAllWithContext(),
         ];

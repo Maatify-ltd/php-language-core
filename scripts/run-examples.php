@@ -43,7 +43,7 @@ $dropTables = static function () use ($pdo): void {
 $failed = false;
 foreach ($examples as $example) {
     $dropTables();
-    $pdo->exec($schema);
+    IntegrationDatabase::installSchema($schema);
 
     $result = ProcessRunner::run([PHP_BINARY, $example], $root, $environment);
     $name = basename($example);

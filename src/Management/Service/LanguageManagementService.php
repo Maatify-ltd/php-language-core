@@ -28,14 +28,15 @@ use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
  * Management use cases of the language registry: register a language and change its identity, activation,
  * fallback link, presentation settings and sort position.
  *
- * The service opens no transaction (only the sort-order move opens one, when none is open), so a Host that needs
- * several mutations to be atomic owns the transaction on the shared connection. An id passed directly to a service
+ * The service opens no transaction of its own (only the sort-order move opens one, when none is open), so a Host that
+ * needs several mutations to be atomic opens the shared owner's root (`LanguageCoreMatchedMutations`); the matched
+ * updates refuse a raw caller transaction (Package Reference, Matched updates and connection qualification). An id passed directly to a service
  * method is checked for positivity (`LanguageNotFoundException`); Commands validate their own ids first
  * (`UpdateLanguageSettingsCommand` raises `LanguageCoreInvalidArgumentException` for an id below 1).
  * Activation, rename, code and fallback changes look up the language first, then raise `LanguageNotFoundException`
  * when the write reports no matching target; a sort-order move raises it for no settings row. Settings updates raise
  * `LanguageNotFoundException` at the language lookup, but `LanguageUpdateFailedException` when upsert returns `false`.
- * The known matched-target race F07 remains deferred; see the Package Reference, Failure Handling. Code duplicates (driver 1062) on create or code change become
+ * The matched updates decide their target with a settled locking lookup (DEC-014; acceptance of #1 is pending). Code duplicates (driver 1062) on create or code change become
  * `LanguageAlreadyExistsException` in all three PDO error modes, with driver error information retained as the cause.
  * Other database failures follow the mode-specific Failure Handling table. A Host warning handler can throw before
  * conversion or wrapping; Stable Persistence cleanup preserves the original failure; connection reuse after failed cleanup is unproven (Package Reference).

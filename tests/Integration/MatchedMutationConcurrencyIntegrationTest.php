@@ -41,16 +41,30 @@ final class MatchedMutationConcurrencyIntegrationTest extends MariaDbTestCase
             'LANGUAGE_CORE_INTEGRATION_DB_PASSWORD' => (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'),
             'MATCHED_CHILD_ISOLATION' => $isolation,
             'MATCHED_CHILD_ID' => (string) $id,
+            'LANGUAGE_CORE_INTEGRATION_RUN_TOKEN' => (string) getenv('LANGUAGE_CORE_INTEGRATION_RUN_TOKEN'),
         ];
         $descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
         $process = proc_open([PHP_BINARY, dirname(__DIR__) . '/Support/matched-update-child.php'], $descriptors, $pipes, null, $environment);
         self::assertIsResource($process);
 
         try {
-            // The child connects, sets its session and reaches the lookup well within this time; if it is still running
-            // afterwards it can only be waiting for the competitor's uncommitted row (it has no other work to do).
-            usleep(2_000_000);
-            self::assertTrue(proc_get_status($process)['running'], 'the matched update is waiting for the competing insert instead of answering');
+            // Deterministic witness, bounded: the child's first waiting statement is the locking lookup (a SELECT ... FOR UPDATE
+            // in flight on the server), never an UPDATE. A process that is merely running proves nothing.
+            $witness = null;
+            for ($i = 0; $i < 100 && $witness === null; ++$i) {
+                foreach (IntegrationDatabase::rows($this->pdo, 'SHOW FULL PROCESSLIST') as $thread) {
+                    $statement = is_string($thread['Info'] ?? null) ? $thread['Info'] : '';
+                    if (stripos($statement, 'FOR UPDATE') !== false && stripos($statement, 'maa_language_core_language_settings') !== false) {
+                        $witness = $statement;
+                    }
+                }
+                if ($witness === null) {
+                    usleep(100_000);
+                }
+            }
+            self::assertNotNull($witness, 'the matched update is waiting in its locking lookup for the competing insert');
+            self::assertStringStartsWith('SELECT', ltrim($witness), 'the waiting statement is the lookup, so no UPDATE was sent before it');
+            self::assertTrue(proc_get_status($process)['running'], 'the child is still waiting for the competitor');
 
             $competitorCommits ? $competitor->commit() : $competitor->rollBack();
 

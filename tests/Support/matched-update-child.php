@@ -10,12 +10,8 @@ require __DIR__ . '/../../vendor/autoload.php';
 
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 
-$pdo = new PDO(
-    (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_DSN'),
-    (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_USER'),
-    (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'),
-    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false],
-);
+// The same disposable-database guard as every Integration connection (the run token is part of the environment).
+$pdo = Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase::connect();
 $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL ' . (string) getenv('MATCHED_CHILD_ISOLATION'));
 $pdo->exec('SET SESSION innodb_lock_wait_timeout = 30');
 

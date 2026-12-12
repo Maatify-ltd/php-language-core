@@ -76,7 +76,7 @@ final class IntegrationDatabaseResidueTest extends TestCase
         self::assertNotFalse($schema);
         $fixture = new $class('testActualDerivedTeardownPreservesRejectedResidue');
         try {
-            $pdo->exec($schema);
+            IntegrationDatabase::installSchema($schema);
             $pdo->exec("INSERT INTO maa_language_core_languages (id, name, code, is_active) VALUES (9301, 'Inherited residue', 'zxv', 1)");
             $pdo->exec("INSERT INTO maa_language_core_language_settings (language_id, direction, icon, sort_order) VALUES (9301, 'rtl', 'flags/inherited.svg', 109)");
             $before = self::snapshot($pdo);

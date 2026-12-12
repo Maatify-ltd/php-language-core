@@ -19,7 +19,10 @@ use Maatify\LanguageCore\Exception\LanguageInvalidFallbackException;
 use Maatify\LanguageCore\Exception\LanguageNotFoundException;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
 use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
+use Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner;
 use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
 use Maatify\LanguageCore\Management\Command\UpdateLanguageSettingsCommand;
@@ -57,14 +60,22 @@ if (preg_match('/^[0-9a-f]{16}$/', $token) !== 1) {
     refuse('LANGUAGE_CORE_INTEGRATION_RUN_TOKEN is missing or malformed');
 }
 
-$pdo = new PDO(
+// The fixture connection installs and removes the schema (a multi-statement file); the workload below runs on its own
+// qualified connection (multi-statements disabled at construction), as the matched updates require.
+$fixture = new PDO(
     $dsn,
     $user,
     (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'),
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
 );
+$pdo = new PDO(
+    $dsn,
+    $user,
+    (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'),
+    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false],
+);
 
-$marker = $pdo->query('SHOW DATABASES');
+$marker = $fixture->query('SHOW DATABASES');
 $databases = $marker === false ? [] : $marker->fetchAll(PDO::FETCH_COLUMN);
 if (!in_array('maatify_it_' . $token, $databases, true)) {
     refuse('the run marker database is absent, so this is not the disposable instance of this run');
@@ -74,6 +85,16 @@ if (!in_array('maatify_it_' . $token, $databases, true)) {
 require getcwd() . '/vendor/autoload.php';
 require __DIR__ . '/Lib/ConsumerChecks.php';
 require __DIR__ . '/Lib/RacingLanguageRepository.php';
+
+/**
+ * Trusted, non-participating Host work at a hostWork boundary of one resource scope of the owner.
+ *
+ * @param callable(): int $work
+ */
+function trusted(PdoMatchedMutationOwner $owner, callable $work): int
+{
+    return $owner->scope(static fn(PdoMatchedMutationOwner $scope): int => $scope->hostWork($work));
+}
 
 function fail(string $message): never
 {
@@ -177,9 +198,9 @@ function dropTables(PDO $pdo): void
     }
 }
 
-dropTables($pdo);
+dropTables($fixture);
 try {
-    $pdo->exec((string) file_get_contents($schema));
+    $fixture->exec((string) file_get_contents($schema));
     foreach (TABLES as $table) {
         check(count_of($pdo, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '" . $table . "'") === 1, 'the installed schema did not create ' . $table);
     }
@@ -299,7 +320,7 @@ try {
         check($activeSorted === ['de', 'en', 'ar', 'bare'], 'listActiveWithContext is the active languages by sort position, settings-less last: ' . implode(',', $activeSorted));
         check(codes_of($search->search(new LanguageSearchCriteria(isActive: true, order: LanguageSearchOrderEnum::BySortOrderThenId))) === ['de', 'en', 'ar', 'bare'], 'BySortOrderThenId puts languages without settings last');
     } finally {
-        $pdo->exec("DELETE FROM maa_language_core_languages WHERE code = 'bare'");
+        $fixture->exec("DELETE FROM maa_language_core_languages WHERE code = 'bare'");
     }
 
     check($context->getByCodeWithContext('en')?->icon === 'flags/en.svg', 'context query returns the settings icon');
@@ -318,36 +339,43 @@ try {
     check($directory->findActiveByCode('es') !== null, 'the caller commit keeps the creation');
     check(!$pdo->inTransaction(), 'no transaction is left open');
 
-    // Professional composition (DEC-014): the Host's root opened from the shared owner, with dependent work on the
-    // same connection between operations; matched updates join the root, never a raw transaction.
+    // Professional composition (DEC-014): the Host retains the root, runs its trusted non-participating work (creation,
+    // dependent reads on the same connection) at hostWork boundaries and the matched updates (repositories, outside
+    // hostWork) in the same root, and reads the root's own settlement on return and on throw before any further SQL.
+    $languages = new PdoLanguageRepository($pdo);
     $owner = LanguageCoreMatchedMutations::for($pdo)->owner();
-    $owner->newTransaction()->run(static function () use ($service, $pdo, $search): void {
-        $italian = $service->createLanguage(new CreateLanguageCommand('Italian', 'it', TextDirectionEnum::Ltr, null));
-        check(count_of($pdo, "SELECT COUNT(*) FROM maa_language_core_languages WHERE code = 'it'") === 1, 'dependent work sees the pending creation inside the root');
-        $service->updateLanguageName($italian, 'Italiano');
-        $service->setLanguageActive($italian, false);
-        check(entry($search, $italian)->name === 'Italiano', 'the pending update is visible inside the root');
+    $root = $owner->newTransaction();
+    $root->run(static function () use ($service, $languages, $owner, $pdo): void {
+        $italian = trusted($owner, static fn(): int => $service->createLanguage(new CreateLanguageCommand('Italian', 'it', TextDirectionEnum::Ltr, null)));
+        check(trusted($owner, static fn(): int => count_of($pdo, "SELECT COUNT(*) FROM maa_language_core_languages WHERE code = 'it'")) === 1, 'dependent work sees the pending creation inside the root');
+        check($languages->updateName($italian, 'Italiano'), 'a matched update joins the root');
+        check($languages->setActive($italian, false), 'a second matched update joins the same root');
+        check(trusted($owner, static fn(): int => count_of($pdo, "SELECT COUNT(*) FROM maa_language_core_languages WHERE name = 'Italiano' AND is_active = 0")) === 1, 'the pending updates are visible to the dependent work of the same root');
     });
-    check($directory->findActiveByCode('it') === null && count_of($pdo, "SELECT COUNT(*) FROM maa_language_core_languages WHERE code = 'it' AND name = 'Italiano' AND is_active = 0") === 1, 'the root commit keeps the whole unit');
-    $rootFailure = null;
-    try {
-        $owner->newTransaction()->run(static function () use ($service): void {
-            try {
-                $service->updateLanguageName(999999, 'Nobody');
-                fail('a missing language was updated');
-            } catch (LanguageNotFoundException) {
-                // The settled lookup found nothing and sent no UPDATE.
-            }
+    $receipt = $root->settlement();
+    check($receipt?->hostAction === TransactionAttemptHostActionEnum::None && $receipt->transactionOutcome === TransactionAttemptTransactionOutcomeEnum::Committed, 'the root handed the connection back committed');
+    check(count_of($fixture, "SELECT COUNT(*) FROM maa_language_core_languages WHERE code = 'it' AND name = 'Italiano' AND is_active = 0") === 1, 'the root commit keeps the whole unit (read on the independent fixture connection)');
 
-            throw new RuntimeException('the unit is rejected');
+    $expected = new RuntimeException('the unit is rejected');
+    $rejected = $owner->newTransaction();
+    $caught = null;
+    try {
+        $rejected->run(static function () use ($languages, $expected): void {
+            check($languages->updateName(999999, 'Nobody') === false, 'a missing target is false inside the root');
+
+            throw $expected;
         });
-    } catch (RuntimeException $caught) {
-        $rootFailure = $caught;
+    } catch (Throwable $thrown) {
+        $caught = $thrown;
     }
-    check($rootFailure->getMessage() === 'the unit is rejected' && !$pdo->inTransaction(), 'the root rethrows the exact failure and ends its transaction');
+    check($caught === $expected, 'the root rethrows the exact first failure');
+    $rolledBack = $rejected->failureOf($expected);
+    check($rolledBack?->hostAction === TransactionAttemptHostActionEnum::None && $rolledBack->transactionOutcome === TransactionAttemptTransactionOutcomeEnum::RolledBack, 'the root receipt of the failure says rolled back and usable');
+    check(!$pdo->inTransaction(), 'the root ended its transaction');
+
     $pdo->beginTransaction();
     try {
-        $service->updateLanguageName(($directory->findActiveByCode('es') ?? fail('es is missing'))->id, 'Raw');
+        $languages->updateName(1, 'Raw');
         fail('a matched update joined a raw caller transaction');
     } catch (InvalidTransactionConfigurationException) {
         check($pdo->inTransaction(), 'the refused matched update left the raw transaction to its owner');
@@ -355,7 +383,7 @@ try {
     $pdo->rollBack();
 
     // Concurrency, with two real connections and the installed public API only (no sleeps, no timing).
-    $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION];
+    $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false];
     $other = new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), $options);
     $otherService = new LanguageManagementService(new PdoLanguageRepository($other), new PdoLanguageSettingsRepository($other));
 
@@ -397,7 +425,7 @@ try {
     $other = null;
 
     // A connection that does not throw runs the sort-order operations (H11): a move succeeds and leaves the error mode alone.
-    $silent = new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT]);
+    $silent = new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]);
     $silentService = new LanguageManagementService(new PdoLanguageRepository($silent), new PdoLanguageSettingsRepository($silent));
     $silentService->updateLanguageSortOrder($en, 1);
     check(entry($search, $en)->sortOrder === 1 && entry($search, $mover)->sortOrder === 2, 'a sort-order move on a silent connection did not take effect');
@@ -420,7 +448,7 @@ try {
     check(count($context->listActiveWithContext()->items) === $active(), 'listActiveWithContext returns every active language');
     check($search->count(new LanguageSearchCriteria(isActive: true)) === $active(), 'count agrees with the search');
 } finally {
-    dropTables($pdo);
+    dropTables($fixture);
 }
 
 // Residue: the package tables are gone and nothing else of the package is left in the database.
