@@ -126,7 +126,9 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         self::assertSame(1, $this->isFreeLock(), 'the persistence library qualified the cleanup (the update\'s own first failure with a confirmed idle end): the lock was released once');
 
         // Every later call is refused before any SQL, the pre-reads and the discovery included.
-        $before = $this->statementCount($this->pdo);
+        $first = $this->statementKinds();
+        $before = $this->statementKinds();
+        $footprint = self::delta($first, $before);
         foreach ([
             static fn(): mixed => (new PdoLanguageSettingsRepository($pdo))->updateSortOrder(1, 1),
             static fn(): mixed => $repository->getById(1),
@@ -135,7 +137,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         ] as $call) {
             $this->capture($call, InvalidTransactionConfigurationException::class);
         }
-        self::assertSame($before + 1, $this->statementCount($this->pdo), 'no statement of the refused calls reached the server (the counter read itself is the one)');
+        self::assertSame($footprint, self::delta($before, $this->statementKinds()), 'no statement of any kind of the refused calls reached the server (the observer\'s own status read aside)');
         self::assertSame(0, IntegrationDatabase::integer($this->pdo, 'SELECT COUNT(*) FROM maa_language_core_language_settings'));
     }
 
@@ -600,17 +602,6 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         }
 
         return $kinds;
-    }
-
-    /** The server's own count of statements received (a session counter of the observer, so the read adds exactly one). */
-    private function statementCount(PDO $observer): int
-    {
-        $statement = $observer->query("SHOW GLOBAL STATUS LIKE 'Questions'");
-        self::assertNotFalse($statement);
-        $row = $statement->fetch(PDO::FETCH_NUM);
-        self::assertIsArray($row);
-
-        return (int) (is_scalar($row[1]) ? $row[1] : 0);
     }
 
     /** The session end is asynchronous on the server: poll briefly for the lock to become free. */
