@@ -102,7 +102,7 @@ final class MatchedMutationApiQualificationIntegrationTest extends MariaDbTestCa
         $pdo->exec("SET SESSION sql_mode = ''");
 
         // The factory is resolved by name: it does not exist at the ^1.1 floor, which static analysis must still accept.
-        $attempt = call_user_func([PdoSafeMatchedMutationAttempt::class, 'withGuardedNonStrict']);
+        $attempt = (new \ReflectionClass(PdoSafeMatchedMutationAttempt::class))->getMethod('withGuardedNonStrict')->invoke(null);
         self::assertInstanceOf(PdoSafeMatchedMutationAttempt::class, $attempt);
 
         self::assertTrue($attempt->runByIdentity($pdo, self::plan(), $id, ['sort_order' => -1]));
