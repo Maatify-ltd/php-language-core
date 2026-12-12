@@ -8,6 +8,7 @@ use Maatify\LanguageCore\Exception\LanguageStorageException;
 use Maatify\PhpPersistence\Transaction\Criteria\SafeMatchedIdentityMutationPlan;
 use Maatify\PhpPersistence\Transaction\DTO\MatchedMutationFailureEvidenceDTO;
 use Maatify\PhpPersistence\Transaction\DTO\MatchedMutationSettlementDTO;
+use Maatify\PhpPersistence\Transaction\Enum\MatchedMutationDispositionEnum;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
 use Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner;
 use Maatify\PhpPersistence\Transaction\ValueObject\MatchedMutationIdentityDomain;
@@ -158,10 +159,13 @@ final class LanguageCoreMatchedMutations
     }
 
     /**
-     * The receipt of the most recent matched update attempt of this connection that ran (a refused call that never
-     * took the connection does not replace it). Historical evidence: it says what that attempt left behind (its
-     * disposition, what is pending, committed or unknown), never that the connection is clear now. After a root or a
-     * composite, the current state is the root's own settlement, read from the retained root.
+     * The receipt of the most recent matched update attempt of this connection that actually ran. A call that was
+     * refused without touching the connection (no receipt, or a `NoAccess` disposition: a raw transaction, a stopped or
+     * unqualified connection, a refused scope or root before any attempt) does not replace it. Historical evidence
+     * only: it says what that attempt left behind (its disposition, what is pending, committed or unknown), never that
+     * the connection is clear now and never that an earlier receipt still grants authority after a later refusal or
+     * failure. The current state is the settlement of the operation or root that just ended, read from the retained
+     * root or attempt, together with `isRetired()`.
      */
     public function lastAttemptSettlement(): ?MatchedMutationSettlementDTO
     {
@@ -183,15 +187,30 @@ final class LanguageCoreMatchedMutations
      * or the package opened on this owner): the persistence library has admitted the connection and checks its boundary
      * afterwards. A Host that opens its own scope calls this first; repeated calls send nothing.
      *
+     * @throws InvalidTransactionConfigurationException when `$scope` is not this connection's own owner (nothing is sent or cached)
      * @throws LanguageStorageException when the name cannot be read
      */
     public function adoptSchema(PdoMatchedMutationOwner $scope): void
     {
+        $pdo = $this->connection->get();
+        $own = $pdo === null || self::$owners === null ? null : (self::$owners[$pdo] ?? null);
+        if ($pdo === null || $own === null || $scope !== $own) {
+            // A scope of another owner (another connection) must neither read nor change what this gate keeps, also once
+            // the schema is known: nothing is sent and nothing is cached.
+            throw new InvalidTransactionConfigurationException('The scope does not belong to the owner of this connection.');
+        }
+
         if ($this->schema !== null) {
             return;
         }
 
-        $this->schema = $scope->hostWork(static fn(PDO $pdo): string => self::discoverSchema($pdo));
+        $this->schema = $scope->hostWork(static function (PDO $given) use ($pdo): string {
+            if ($given !== $pdo) {
+                throw new InvalidTransactionConfigurationException('The scope\'s connection is not the connection of this gate.');
+            }
+
+            return self::discoverSchema($given);
+        });
     }
 
     /** @internal */
@@ -220,7 +239,9 @@ final class LanguageCoreMatchedMutations
     /** @internal */
     public function recordAttempt(?MatchedMutationSettlementDTO $settlement, ?MatchedMutationFailureEvidenceDTO $evidence): void
     {
-        if ($settlement === null) {
+        // A call that never took the connection (no receipt, or a known `NoAccess` refusal) is not an attempt that ran: it
+        // leaves the historical evidence as it was and grants nothing.
+        if ($settlement === null || $settlement->disposition === MatchedMutationDispositionEnum::NoAccess) {
             return;
         }
 

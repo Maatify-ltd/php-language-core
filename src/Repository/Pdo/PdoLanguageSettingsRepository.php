@@ -31,7 +31,7 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
     private ScopedOrderingManager $ordering;
 
     /**
-     * @param PDO $pdo the Host's connection, used as given: this class opens no transaction of its own except through the sort-order operations, which open one only when none is open. The sort-order operations run in every PDO error mode (see the Package Reference, Failure Handling).
+     * @param PDO $pdo the Host's connection, used as given. The matched updates (`updateDirection`, `updateIcon`, `updateSortOrder`) obtain the shared `maatify/php-persistence` owner of this connection (`LanguageCoreMatchedMutations`): a Basic update owns its transaction, inside the Host's retained root it joins it, and a raw caller transaction is refused; the sort-order moves open a transaction only when none is open. The sort-order operations run in every PDO error mode (see the Package Reference, Failure Handling).
      * @param ScopedOrderingManager|null $ordering the `maatify/php-persistence` ordering engine; `null` builds the default one (a seam for tests)
      */
     public function __construct(
@@ -74,6 +74,7 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
             LanguageColumnLimits::sortOrder($initialSortOrder);
         }
 
+        LanguageCoreMatchedMutations::fence($this->pdo);
         $sql = 'INSERT INTO maa_language_core_language_settings (language_id, direction, icon, sort_order)
                 VALUES (:language_id, :direction, :icon, ' . ($initialSortOrder === null ? 'DEFAULT' : ':initial_sort_order') . ')
                 ON DUPLICATE KEY UPDATE
@@ -93,7 +94,6 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
 
     public function updateDirection(int $languageId, TextDirectionEnum $direction): bool
     {
-        LanguageCoreMatchedMutations::fence($this->pdo);
         return $this->updateSettings($languageId, ['direction' => $direction->value]);
     }
 

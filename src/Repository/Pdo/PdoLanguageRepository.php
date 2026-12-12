@@ -37,7 +37,7 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
     private const array WRITABLE = ['name', 'code', 'is_active', 'fallback_language_id'];
 
     /**
-     * @param PDO $pdo the Host's connection, used as given: this class opens no transaction of its own. Use a connection in `PDO::ERRMODE_EXCEPTION` (see the Package Reference, Failure Handling).
+     * @param PDO $pdo the Host's connection, used as given. The matched updates and the fallback operation obtain the shared `maatify/php-persistence` owner of this connection (`LanguageCoreMatchedMutations`), which owns the transaction of a Basic update and joins the Host's retained root; a raw caller transaction is refused for them. Use a connection in `PDO::ERRMODE_EXCEPTION` (see the Package Reference, Failure Handling).
      */
     public function __construct(
         private PDO $pdo,
@@ -55,6 +55,7 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
             LanguageColumnLimits::unsignedIdentity('fallback_language_id', $fallbackLanguageId);
         }
 
+        LanguageCoreMatchedMutations::fence($this->pdo);
         $sql = 'INSERT INTO maa_language_core_languages (name, code, is_active, fallback_language_id)
                 VALUES (:name, :code, :is_active, :fallback_language_id)';
 
@@ -83,7 +84,6 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
 
     public function getById(int $id): ?LanguageDTO
     {
-        LanguageCoreMatchedMutations::fence($this->pdo);
         LanguageCoreMatchedMutations::fence($this->pdo);
         $sql = 'SELECT id, name, code, is_active, fallback_language_id, created_at, updated_at
                 FROM maa_language_core_languages WHERE id = :id LIMIT 1';
@@ -309,7 +309,7 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
             return $operation->execute($this->pdo, self::TABLE, 'id', self::WRITABLE, $id, ['code' => $code]);
         } catch (\Throwable $failure) {
             // A duplicate code only when the persistence evidence proves the intended UPDATE execute raised it.
-            throw $operation->isVerifiedDuplicate($failure) ? new LanguageAlreadyExistsException($code, $failure) : $failure;
+            throw $operation->isVerifiedDuplicate($failure) ? new LanguageAlreadyExistsException($code, $failure) : $operation->translate($failure);
         }
     }
 

@@ -22,7 +22,6 @@ use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
-use Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner;
 use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
 use Maatify\LanguageCore\Management\Command\UpdateLanguageSettingsCommand;
@@ -86,19 +85,25 @@ require getcwd() . '/vendor/autoload.php';
 require __DIR__ . '/Lib/ConsumerChecks.php';
 require __DIR__ . '/Lib/RacingLanguageRepository.php';
 
-/**
- * Trusted, non-participating Host work at a hostWork boundary of one resource scope of the owner.
- *
- * @param callable(): int $work
- */
-function trusted(PdoMatchedMutationOwner $owner, callable $work): int
-{
-    return $owner->scope(static fn(PdoMatchedMutationOwner $scope): int => $scope->hostWork($work));
-}
-
 function fail(string $message): never
 {
     fwrite(STDERR, 'Consumer harness failed: ' . $message . PHP_EOL);
+
+    // Fail closed: the workload session (whose root or locks may be in an unknown state) is disposed of first, and only
+    // then is the fixture removed through its own independent connection. Nothing more runs on the workload connection.
+    $fixture = $GLOBALS['fixture'] ?? null;
+    $session = $GLOBALS['workloadSession'] ?? null;
+    if ($fixture instanceof PDO) {
+        try {
+            if (is_int($session)) {
+                $fixture->exec('KILL ' . $session);
+            }
+            dropTables($fixture);
+        } catch (Throwable) {
+            // The disposable database of the run is removed by the orchestration anyway.
+        }
+    }
+
     exit(1);
 }
 
@@ -199,6 +204,7 @@ function dropTables(PDO $pdo): void
 }
 
 dropTables($fixture);
+$workloadSession = count_of($pdo, 'SELECT CONNECTION_ID()');
 try {
     $fixture->exec((string) file_get_contents($schema));
     foreach (TABLES as $table) {
@@ -339,18 +345,26 @@ try {
     check($directory->findActiveByCode('es') !== null, 'the caller commit keeps the creation');
     check(!$pdo->inTransaction(), 'no transaction is left open');
 
-    // Professional composition (DEC-014): the Host retains the root, runs its trusted non-participating work (creation,
-    // dependent reads on the same connection) at hostWork boundaries and the matched updates (repositories, outside
-    // hostWork) in the same root, and reads the root's own settlement on return and on throw before any further SQL.
+    // Professional composition (DEC-014): the Host retains the root and passes its hostWork boundary to the service, so
+    // every management rule and pre-read of the service stays, the raw work (pre-reads, creation, dependent reads) runs
+    // as trusted work and the matched updates run outside hostWork in the same root. The root's own settlement is read
+    // on return and on throw, and nothing else runs on the connection until the handback is confirmed.
     $languages = new PdoLanguageRepository($pdo);
     $owner = LanguageCoreMatchedMutations::for($pdo)->owner();
+    $professional = new LanguageManagementService($languages, new PdoLanguageSettingsRepository($pdo), static fn(callable $work): mixed => $owner->hostWork($work));
     $root = $owner->newTransaction();
-    $root->run(static function () use ($service, $languages, $owner, $pdo): void {
-        $italian = trusted($owner, static fn(): int => $service->createLanguage(new CreateLanguageCommand('Italian', 'it', TextDirectionEnum::Ltr, null)));
-        check(trusted($owner, static fn(): int => count_of($pdo, "SELECT COUNT(*) FROM maa_language_core_languages WHERE code = 'it'")) === 1, 'dependent work sees the pending creation inside the root');
-        check($languages->updateName($italian, 'Italiano'), 'a matched update joins the root');
-        check($languages->setActive($italian, false), 'a second matched update joins the same root');
-        check(trusted($owner, static fn(): int => count_of($pdo, "SELECT COUNT(*) FROM maa_language_core_languages WHERE name = 'Italiano' AND is_active = 0")) === 1, 'the pending updates are visible to the dependent work of the same root');
+    $root->run(static function () use ($professional, $owner, $pdo): void {
+        $italian = $professional->createLanguage(new CreateLanguageCommand('Italian', 'it', TextDirectionEnum::Ltr, null));
+        check($owner->hostWork(static fn(): int => count_of($pdo, "SELECT COUNT(*) FROM maa_language_core_languages WHERE code = 'it'")) === 1, 'dependent work sees the pending creation inside the root');
+        $professional->updateLanguageName($italian, 'Italiano');
+        $professional->setLanguageActive($italian, false);
+        check($owner->hostWork(static fn(): int => count_of($pdo, "SELECT COUNT(*) FROM maa_language_core_languages WHERE name = 'Italiano' AND is_active = 0")) === 1, 'the pending updates are visible to the dependent work of the same root');
+        try {
+            $professional->updateLanguageName($italian, '');
+            fail('a blank name was accepted: the management rules must hold in the root');
+        } catch (LanguageCoreInvalidArgumentException) {
+            // The service's own validation ran after its trusted pre-read.
+        }
     });
     $receipt = $root->settlement();
     check($receipt?->hostAction === TransactionAttemptHostActionEnum::None && $receipt->transactionOutcome === TransactionAttemptTransactionOutcomeEnum::Committed, 'the root handed the connection back committed');
@@ -360,8 +374,13 @@ try {
     $rejected = $owner->newTransaction();
     $caught = null;
     try {
-        $rejected->run(static function () use ($languages, $expected): void {
-            check($languages->updateName(999999, 'Nobody') === false, 'a missing target is false inside the root');
+        $rejected->run(static function () use ($professional, $expected): void {
+            try {
+                $professional->updateLanguageName(999999, 'Nobody');
+                fail('a missing language was updated');
+            } catch (LanguageNotFoundException) {
+                // The service's own pre-read found nothing, as in Basic use.
+            }
 
             throw $expected;
         });

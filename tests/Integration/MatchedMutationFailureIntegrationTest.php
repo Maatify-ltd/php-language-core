@@ -8,12 +8,15 @@ use Maatify\LanguageCore\Exception\LanguageAlreadyExistsException;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
 use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
+use Maatify\LanguageCore\Repository\Pdo\PdoMatchedUpdate;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
 use Maatify\PhpPersistence\Transaction\Enum\MatchedMutationDispositionEnum;
 use Maatify\PhpPersistence\Transaction\Enum\MatchedMutationFailureSourceEnum;
 use Maatify\PhpPersistence\Transaction\Enum\MatchedMutationFailureStageEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
 use Maatify\PhpPersistence\Transaction\Exception\MatchedMutationExecutionException;
 use PDO;
@@ -209,6 +212,153 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         });
     }
 
+    public function test_a_foreign_owner_cannot_make_a_gate_read_or_cache_another_connections_database(): void
+    {
+        $this->addLanguage('Target', 'tg');
+        $pdoA = $this->connection(PDO::ERRMODE_EXCEPTION);
+        $pdoB = $this->connection(PDO::ERRMODE_EXCEPTION);
+        $pdoB->exec('USE information_schema');
+        $gateA = LanguageCoreMatchedMutations::for($pdoA);
+        $ownerB = LanguageCoreMatchedMutations::for($pdoB)->owner();
+        $table = ['maa_language_core_language_settings', 'language_id', ['sort_order']];
+
+        // Before the schema is known: refused, nothing read, nothing cached.
+        $ownerB->scope(function () use ($gateA, $ownerB): bool {
+            $this->capture(static function () use ($gateA, $ownerB): void {
+                $gateA->adoptSchema($ownerB);
+            }, InvalidTransactionConfigurationException::class);
+
+            return true;
+        });
+        self::assertFalse($gateA->hasSchema());
+
+        // The same owner still adopts, and reuse stays functional.
+        $gateA->owner()->scope(static function (\Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner $scope) use ($gateA): bool {
+            $gateA->adoptSchema($scope);
+
+            return true;
+        });
+        $schema = $gateA->plan(...$table)->schema;
+        self::assertNotSame('information_schema', $schema);
+
+        // Once initialized: a foreign scope is refused as well and the plans do not change.
+        $ownerB->scope(function () use ($gateA, $ownerB): bool {
+            $this->capture(static function () use ($gateA, $ownerB): void {
+                $gateA->adoptSchema($ownerB);
+            }, InvalidTransactionConfigurationException::class);
+
+            return true;
+        });
+        self::assertSame($schema, $gateA->plan(...$table)->schema);
+    }
+
+    /** @return iterable<string, array{int}> */
+    public static function nonExceptionModes(): iterable
+    {
+        yield 'silent' => [PDO::ERRMODE_SILENT];
+        yield 'warning' => [PDO::ERRMODE_WARNING];
+    }
+
+    #[DataProvider('nonExceptionModes')]
+    public function test_updateCode_translates_a_verified_non_duplicate_library_or_driver_failure_with_the_real_cause(int $mode): void
+    {
+        $id = $this->addLanguage('Target', 'tg');
+        $holder = IntegrationDatabase::another();
+        $holder->beginTransaction();
+        IntegrationDatabase::rows($holder, 'SELECT * FROM maa_language_core_languages WHERE id = ' . $id . ' FOR UPDATE');
+        $pdo = $this->connection($mode);
+        $pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $repository = new PdoLanguageRepository($pdo);
+
+        try {
+            $failure = $this->capture(static fn(): bool => $repository->updateCode($id, 'zz'), LanguageStorageException::class);
+        } finally {
+            $holder->rollBack();
+        }
+
+        self::assertNotInstanceOf(LanguageAlreadyExistsException::class, $failure);
+        self::assertInstanceOf(MatchedMutationExecutionException::class, $failure->getPrevious(), 'the real persistence exception, no fabricated cause');
+        $evidence = LanguageCoreMatchedMutations::for($pdo)->lastFailureEvidence();
+        self::assertContains($evidence?->source, [MatchedMutationFailureSourceEnum::DriverReturnedFailure, MatchedMutationFailureSourceEnum::LibraryDetected]);
+        self::assertInstanceOf(\Maatify\PhpPersistence\Transaction\DTO\MatchedMutationFailureEvidenceDTO::class, $evidence);
+        self::assertFalse($evidence->verifiedTargetExecuteDuplicate);
+    }
+
+    public function test_a_same_class_external_throwable_escapes_unchanged_on_a_path_that_invokes_translate(): void
+    {
+        $id = $this->addLanguage('Target', 'tg');
+        $holder = IntegrationDatabase::another();
+        $holder->beginTransaction();
+        IntegrationDatabase::rows($holder, 'SELECT * FROM maa_language_core_languages WHERE id = ' . $id . ' FOR UPDATE');
+        $pdo = $this->connection(PDO::ERRMODE_WARNING);
+        $pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $repository = new PdoLanguageRepository($pdo);
+        $external = new MatchedMutationExecutionException('raised by the Host warning handler', MatchedMutationFailureStageEnum::Update);
+
+        set_error_handler(static function () use ($external): never {
+            throw $external;
+        }, E_WARNING);
+        try {
+            $repository->updateName($id, 'Renamed');
+            self::fail('The handler\'s throwable must escape.');
+        } catch (\Throwable $caught) {
+            self::assertSame($external, $caught, 'updateName translates only by evidence: an external Throwable is never wrapped');
+        } finally {
+            restore_error_handler();
+            $holder->rollBack();
+        }
+
+        self::assertSame(MatchedMutationFailureSourceEnum::ExternalCallThrew, LanguageCoreMatchedMutations::for($pdo)->lastFailureEvidence()?->source);
+    }
+
+    public function test_create_and_upsert_on_a_stopped_connection_are_refused_before_any_statement_and_leave_the_data_unchanged(): void
+    {
+        $id = $this->addLanguage('Target', 'tg');
+        $pdo = $this->connection(PDO::ERRMODE_EXCEPTION);
+        $gate = LanguageCoreMatchedMutations::for($pdo);
+        $owner = $gate->owner();
+        $failure = new \RuntimeException('trusted Host work failed');
+        $this->capture(static function () use ($owner, $failure): void {
+            $owner->newTransaction()->run(static function () use ($owner, $failure): void {
+                $owner->scope(static function (\Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner $scope) use ($failure): void {
+                    $scope->hostWork(static function () use ($failure): never {
+                        throw $failure;
+                    });
+                });
+            });
+        }, \RuntimeException::class);
+        self::assertTrue($gate->isRetired());
+
+        // Two reads of the observer alone give its own per-kind footprint; the refused calls must add nothing to it.
+        $first = $this->statementKinds();
+        $before = $this->statementKinds();
+        $footprint = self::delta($first, $before);
+        $this->capture(static fn(): int => (new PdoLanguageRepository($pdo))->create('New', 'nw', true, null), InvalidTransactionConfigurationException::class);
+        $this->capture(static fn(): bool => (new PdoLanguageSettingsRepository($pdo))->upsert($id, \Maatify\LanguageCore\Enum\TextDirectionEnum::Rtl, 'x'), InvalidTransactionConfigurationException::class);
+        self::assertSame($footprint, self::delta($before, $this->statementKinds()), 'no statement of any kind reached the server (the observer\'s own status read aside)');
+        self::assertSame(1, IntegrationDatabase::integer($this->pdo, 'SELECT COUNT(*) FROM maa_language_core_languages'));
+        self::assertSame(0, IntegrationDatabase::integer($this->pdo, 'SELECT COUNT(*) FROM maa_language_core_language_settings'));
+    }
+
+    public function test_a_refused_call_does_not_replace_the_historical_evidence_of_the_last_attempt_that_ran(): void
+    {
+        $id = $this->addLanguage('Target', 'tg');
+        $this->addSettings($id);
+        $pdo = $this->connection(PDO::ERRMODE_EXCEPTION);
+        $settings = new PdoLanguageSettingsRepository($pdo);
+        $gate = LanguageCoreMatchedMutations::for($pdo);
+
+        self::assertTrue($settings->updateSortOrder($id, 2));
+        $ran = $gate->lastAttemptSettlement();
+        self::assertNotNull($ran);
+
+        $pdo->beginTransaction();
+        $this->capture(static fn(): bool => $settings->updateSortOrder($id, 3), InvalidTransactionConfigurationException::class);
+        $pdo->rollBack();
+
+        self::assertSame($ran, $gate->lastAttemptSettlement(), 'a refusal that never took the connection is not an attempt that ran');
+    }
+
     public function test_a_refused_lock_acquisition_stops_the_connection_and_no_update_or_release_follows(): void
     {
         $id = $this->addLanguage('Target', 'tg');
@@ -223,6 +373,136 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         self::assertTrue(LanguageCoreMatchedMutations::for($pdo)->isRetired(), 'the failed trusted work stopped the resource');
         self::assertNull(IntegrationDatabase::scalar($this->pdo, 'SELECT fallback_language_id FROM maa_language_core_languages WHERE id = ' . $id), 'no UPDATE was sent');
         self::assertSame(1, IntegrationDatabase::integer($holder, 'SELECT RELEASE_LOCK(' . self::LOCK . ')'), 'the holder still owned the lock: nothing of the refused call released it');
+    }
+
+    #[DataProvider('modes')]
+    public function test_a_session_lost_before_the_fallback_runs_fails_in_trusted_work_in_every_mode_and_retires_the_connection(int $mode): void
+    {
+        $id = $this->addLanguage('Target', 'tg');
+        $other = $this->addLanguage('Other', 'ot');
+        $pdo = $this->connection($mode);
+        $thread = IntegrationDatabase::integer($pdo, 'SELECT CONNECTION_ID()');
+        try {
+            $this->pdo->exec('KILL ' . $thread);
+        } catch (PDOException $unknown) {
+            self::assertSame(1094, $unknown->errorInfo[1] ?? null);
+        }
+        $repository = new PdoLanguageRepository($pdo);
+
+        $failure = $this->capture(static fn(): ?bool => $repository->linkFallbackUnlessCycle($id, $other), \Throwable::class);
+        self::assertTrue($failure instanceof PDOException || $failure instanceof LanguageStorageException || $failure instanceof \Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException, 'a failure of the trusted work, never a result');
+
+        self::assertTrue(LanguageCoreMatchedMutations::for($pdo)->isRetired(), 'a failed trusted-work read or acquisition stops the resource');
+        self::assertNull(IntegrationDatabase::scalar($this->pdo, 'SELECT fallback_language_id FROM maa_language_core_languages WHERE id = ' . $id), 'no UPDATE could be sent');
+    }
+
+    public function test_a_failed_release_after_a_natural_result_is_a_failure_of_the_scope_and_retires_the_connection(): void
+    {
+        $id = $this->addLanguage('Target', 'tg');
+        $pdo = $this->connection(PDO::ERRMODE_EXCEPTION);
+        $repository = new PdoLanguageRepository($pdo);
+        $acquire = new \ReflectionMethod($repository, 'acquireFallbackLock');
+        $release = new \ReflectionMethod($repository, 'releaseFallbackLock');
+        $owner = LanguageCoreMatchedMutations::for($pdo)->owner();
+
+        // The natural result (a cycle or a missing language, decided by the trusted reads) is followed by a release that
+        // is the second one of one acquisition: not affirmative, so the scope fails instead of returning the result.
+        $failure = $this->capture(static function () use ($owner, $acquire, $release, $repository): mixed {
+            return $owner->scope(static function (\Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner $scope) use ($acquire, $release, $repository): ?bool {
+                $scope->hostWork(static fn(): bool => null === $acquire->invoke($repository, self::LOCK));
+                $scope->hostWork(static fn(): bool => null === $release->invoke($repository, self::LOCK));
+                $scope->hostWork(static fn(): bool => null === $release->invoke($repository, self::LOCK));
+
+                return null;
+            });
+        }, LanguageStorageException::class);
+
+        self::assertInstanceOf(LanguageStorageException::class, $failure);
+        self::assertTrue(LanguageCoreMatchedMutations::for($pdo)->isRetired());
+        self::assertSame(1, $this->isFreeLock());
+        $this->capture(static fn(): bool => $repository->updateName($id, 'x'), InvalidTransactionConfigurationException::class);
+    }
+
+    public function test_the_first_failure_of_the_update_is_kept_when_the_qualified_cleanup_fails_as_well(): void
+    {
+        $id = $this->addLanguage('Target', 'tg');
+        $pdo = $this->connection(PDO::ERRMODE_EXCEPTION);
+        $repository = new PdoLanguageRepository($pdo);
+        $release = new \ReflectionMethod($repository, 'releaseFallbackLock');
+        $gate = LanguageCoreMatchedMutations::for($pdo);
+        $owner = $gate->owner();
+        $operation = PdoMatchedUpdate::operation();
+        $primary = null;
+
+        $thrown = $this->capture(static function () use ($owner, $gate, $operation, $release, $repository, $id, $pdo, &$primary): mixed {
+            return $owner->scope(static function (\Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner $scope) use ($gate, $operation, $release, $repository, $id, $pdo, &$primary): bool {
+                $gate->adoptSchema($scope);
+                $plan = $gate->plan('maa_language_core_languages', 'id', ['name', 'code', 'is_active', 'fallback_language_id']);
+                try {
+                    // Foreign key failure: the update's own first failure. The named lock was never taken, so the qualified
+                    // cleanup (a release) is not affirmative and fails as the secondary failure.
+                    return $operation->run($pdo, $scope, $plan, $id, ['fallback_language_id' => 5000000]);
+                } catch (\Throwable $first) {
+                    $primary = $first;
+                    self::assertTrue($operation->isOwnFailure($first));
+                    $scope->stopAfterCompositeFailure($first, static fn(): mixed => $release->invoke($repository, self::LOCK));
+
+                    throw $first;
+                }
+            });
+        }, \Throwable::class);
+
+        self::assertSame($primary, $thrown, 'the update\'s first failure is the one that escapes, not the cleanup failure');
+        self::assertTrue($gate->isRetired());
+    }
+
+    public function test_a_failed_fallback_update_in_a_subordinate_root_releases_the_lock_once_and_the_root_hands_back_a_reconcile_receipt_for_the_exact_failure(): void
+    {
+        $id = $this->addLanguage('Target', 'tg');
+        $pdo = $this->connection(PDO::ERRMODE_EXCEPTION);
+        $thread = IntegrationDatabase::integer($pdo, 'SELECT CONNECTION_ID()');
+        $repository = new PdoLanguageRepository($pdo);
+        $root = LanguageCoreMatchedMutations::for($pdo)->owner()->newTransaction();
+
+        $failure = $this->capture(static fn(): mixed => $root->run(static fn(): ?bool => $repository->linkFallbackUnlessCycle($id, 5000000)), \Throwable::class);
+
+        self::assertSame(1, $this->isFreeLock(), 'the qualified cleanup released the lock once');
+        $receipt = $root->failureOf($failure);
+        self::assertNotNull($receipt, 'the root receipt belongs to the exact failure that escaped');
+        // A requested rollback is not a confirmed end: the composite stop leaves the connection to the Host.
+        self::assertSame(TransactionAttemptHostActionEnum::StopAndReconcileConnection, $receipt->hostAction);
+        self::assertSame(TransactionAttemptTransactionOutcomeEnum::Unknown, $receipt->transactionOutcome);
+        self::assertNull(IntegrationDatabase::scalar($this->pdo, 'SELECT fallback_language_id FROM maa_language_core_languages WHERE id = ' . $id));
+
+        // The Host's reconciliation: dispose of the session before any independent cleanup.
+        $this->pdo->exec('KILL ' . $thread);
+        self::assertNull(IntegrationDatabase::scalar($this->pdo, 'SELECT fallback_language_id FROM maa_language_core_languages WHERE id = ' . $id));
+    }
+
+    public function test_a_lock_wait_failure_of_the_fallbacks_own_read_in_a_root_keeps_the_named_lock_with_the_retired_connection_until_it_is_disposed(): void
+    {
+        $id = $this->addLanguage('Target', 'tg');
+        $holder = IntegrationDatabase::another();
+        $holder->beginTransaction();
+        IntegrationDatabase::rows($holder, 'SELECT * FROM maa_language_core_languages WHERE id = ' . $id . ' FOR UPDATE');
+        $pdo = $this->connection(PDO::ERRMODE_EXCEPTION);
+        $pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $thread = IntegrationDatabase::integer($pdo, 'SELECT CONNECTION_ID()');
+        $repository = new PdoLanguageRepository($pdo);
+        $root = LanguageCoreMatchedMutations::for($pdo)->owner()->newTransaction();
+
+        try {
+            $this->capture(static fn(): mixed => $root->run(static fn(): ?bool => $repository->linkFallbackUnlessCycle($id, $id + 1)), \Throwable::class);
+        } finally {
+            $holder->rollBack();
+        }
+
+        self::assertTrue(LanguageCoreMatchedMutations::for($pdo)->isRetired(), 'the failed trusted read stopped the resource');
+        self::assertSame(0, $this->isFreeLock(), 'no cleanup was qualified: the lock stays with the retired connection');
+        // Disposal: ending the session (the Host's reconciliation) is what frees the lock.
+        $this->pdo->exec('KILL ' . $thread);
+        $free = $this->isFreeLockEventually();
+        self::assertSame(1, $free, 'disposing of the session frees the lock');
     }
 
     public function test_a_release_that_is_not_affirmative_is_a_failure_not_a_result(): void
@@ -284,6 +564,44 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         self::fail('Expected ' . $expected);
     }
 
+    /**
+     * @param array<string, int> $from
+     * @param array<string, int> $to
+     *
+     * @return array<string, int>
+     */
+    private static function delta(array $from, array $to): array
+    {
+        $delta = [];
+        foreach ($to as $name => $value) {
+            $change = $value - ($from[$name] ?? 0);
+            if ($change !== 0) {
+                $delta[$name] = $change;
+            }
+        }
+
+        return $delta;
+    }
+
+    /**
+     * The server's per-kind statement counters (insert, select, update, begin, commit, rollback, set, ...), without the
+     * observer's own SHOW STATUS reads.
+     *
+     * @return array<string, int>
+     */
+    private function statementKinds(): array
+    {
+        $kinds = [];
+        foreach (IntegrationDatabase::rows($this->pdo, "SHOW GLOBAL STATUS LIKE 'Com\\_%'") as $row) {
+            $name = is_string($row['Variable_name'] ?? null) ? $row['Variable_name'] : '';
+            if ($name !== 'Com_show_status' && is_scalar($row['Value'] ?? null)) {
+                $kinds[$name] = (int) $row['Value'];
+            }
+        }
+
+        return $kinds;
+    }
+
     /** The server's own count of statements received (a session counter of the observer, so the read adds exactly one). */
     private function statementCount(PDO $observer): int
     {
@@ -293,6 +611,18 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         self::assertIsArray($row);
 
         return (int) (is_scalar($row[1]) ? $row[1] : 0);
+    }
+
+    /** The session end is asynchronous on the server: poll briefly for the lock to become free. */
+    private function isFreeLockEventually(): int
+    {
+        $free = $this->isFreeLock();
+        for ($attempt = 0; $attempt < 100 && $free !== 1; ++$attempt) {
+            usleep(50_000);
+            $free = $this->isFreeLock();
+        }
+
+        return $free;
     }
 
     private function isFreeLock(): int

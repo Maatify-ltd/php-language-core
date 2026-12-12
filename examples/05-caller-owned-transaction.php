@@ -6,9 +6,10 @@ declare(strict_types=1);
 //
 // The package's matched updates (name, code, active, fallback, direction, icon, sort position) join a root opened by
 // the Host through `LanguageCoreMatchedMutations`; they do not join a raw `beginTransaction()` (they refuse it before
-// any write). Raw work of your own (here the service's creation and a dependent read) runs as trusted work at a
-// `hostWork` boundary; the matched updates are called outside `hostWork`. Retain the root and read its settlement
-// on return and on throw: its host action, not a missing exception, says whether the connection is usable.
+// any write). The service takes the root's `hostWork` as its trusted-work boundary: its pre-reads and creation run as
+// trusted work while its matched updates run outside it, so every management rule is kept. Retain the root and read
+// its settlement on return and on throw: its host action, not a missing exception, says whether the connection is
+// usable; on any unexpected outcome this example stops at once.
 //
 // Prerequisite: `schema/schema.language_core.sql` is installed in the database named by LANGUAGE_CORE_EXAMPLE_DSN.
 // This example requires an empty language registry: it creates its own sample languages and refuses to run,
@@ -29,16 +30,24 @@ use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
-use Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner;
 
-/**
- * Trusted, non-participating Host work at a hostWork boundary of one resource scope of the owner.
- *
- * @param callable(): int $work
- */
-function trusted(PdoMatchedMutationOwner $owner, callable $work): int
+/** The Throwable that `$work` raised, or `null` when it returned. */
+function thrownBy(callable $work): ?Throwable
 {
-    return $owner->scope(static fn(PdoMatchedMutationOwner $scope): int => $scope->hostWork($work));
+    try {
+        $work();
+    } catch (Throwable $thrown) {
+        return $thrown;
+    }
+
+    return null;
+}
+
+/** Fail closed: nothing else runs on the connection (the process ends, which disposes of its session). */
+function stop(string $reason): never
+{
+    fwrite(STDERR, 'Example 05 did not produce the documented results: ' . $reason . PHP_EOL);
+    exit(1);
 }
 
 // A qualified connection: exact native non-persistent PDO, multi-statements disabled at construction.
@@ -56,48 +65,51 @@ if ($rows === false || (int) $rows->fetchColumn() !== 0) {
 }
 
 $languages = new PdoLanguageRepository($pdo);
-$service = new LanguageManagementService($languages, new PdoLanguageSettingsRepository($pdo));
-$directory = new PdoLanguageDirectoryReader($pdo);
 $owner = LanguageCoreMatchedMutations::for($pdo)->owner();
+// Professional composition: the service keeps every management rule and pre-read; its raw work runs through the
+// root's hostWork boundary, and its matched updates run outside it.
+$service = new LanguageManagementService($languages, new PdoLanguageSettingsRepository($pdo), static fn(callable $work): mixed => $owner->hostWork($work));
+$directory = new PdoLanguageDirectoryReader($pdo);
 
 // Input -> Public Call -> Result: the unit is rejected, so the root rolls everything back and the exact failure escapes.
 $expected = new RuntimeException('the business rule rejects the unit');
 $rejected = $owner->newTransaction();
-$caught = null;
-try {
-    $rejected->run(static function () use ($service, $languages, $owner, $expected): void {
-        $spanish = trusted($owner, static fn(): int => $service->createLanguage(new CreateLanguageCommand('Spanish', 'es', TextDirectionEnum::Ltr, null)));
-        $languages->updateName($spanish, 'Español');
+$caught = thrownBy(static fn() => $rejected->run(static function () use ($service, $expected): void {
+    $spanish = $service->createLanguage(new CreateLanguageCommand('Spanish', 'es', TextDirectionEnum::Ltr, null));
+    $service->updateLanguageName($spanish, 'Español');
 
-        throw $expected;
-    });
-} catch (Throwable $thrown) {
-    $caught = $thrown;
-}
+    throw $expected;
+}));
 $rollback = $rejected->failureOf($expected);
-$rolledBack = $caught === $expected
-    && $rollback?->hostAction === TransactionAttemptHostActionEnum::None
-    && $rollback->transactionOutcome === TransactionAttemptTransactionOutcomeEnum::RolledBack
-    && $directory->findActiveByCode('es') === null;
-echo 'rolled back: ' . var_export($rolledBack, true) . PHP_EOL;
+if ($caught !== $expected || $rollback?->hostAction !== TransactionAttemptHostActionEnum::None || $rollback->transactionOutcome !== TransactionAttemptTransactionOutcomeEnum::RolledBack) {
+    stop('the rollback was not confirmed');
+}
+$leftover = $directory->findActiveByCode('es');
+if ($leftover !== null) {
+    stop('the rejected unit left a language behind');
+}
+echo 'rolled back: true' . PHP_EOL;
 
 $unit = $owner->newTransaction();
-$unit->run(static function () use ($service, $languages, $owner): void {
-    $spanish = trusted($owner, static fn(): int => $service->createLanguage(new CreateLanguageCommand('Spanish', 'es', TextDirectionEnum::Ltr, null)));
-    $languages->updateName($spanish, 'Español');
+$unit->run(static function () use ($service): void {
+    $spanish = $service->createLanguage(new CreateLanguageCommand('Spanish', 'es', TextDirectionEnum::Ltr, null));
+    $service->updateLanguageName($spanish, 'Español');
 });
 $receipt = $unit->settlement();
-$committed = $receipt?->hostAction === TransactionAttemptHostActionEnum::None
-    && $receipt->transactionOutcome === TransactionAttemptTransactionOutcomeEnum::Committed
-    && $directory->findActiveByCode('es')?->name === 'Español';
-echo 'committed: ' . var_export($committed, true) . PHP_EOL;
+if ($receipt?->hostAction !== TransactionAttemptHostActionEnum::None || $receipt->transactionOutcome !== TransactionAttemptTransactionOutcomeEnum::Committed) {
+    stop('the commit was not confirmed');
+}
+$stored = $directory->findActiveByCode('es');
+if ($stored === null || $stored->name !== 'Español') {
+    stop('the committed unit is not stored');
+}
+echo 'committed: true' . PHP_EOL;
 
 // Boundary: a raw transaction is not joined by a matched update. It is refused before any write and stays yours.
-$spanish = $directory->findActiveByCode('es')?->id;
 $pdo->beginTransaction();
 $refused = false;
 try {
-    $languages->updateName($spanish ?? 0, 'Other');
+    $languages->updateName($stored->id, 'Other');
 } catch (InvalidTransactionConfigurationException) {
     $refused = true;
 }
@@ -107,7 +119,6 @@ echo 'raw transaction: refused=' . var_export($refused, true) . ' open=' . var_e
 
 // Without any transaction (autocommit) each matched update is stored by its own settlement.
 
-if (!$rolledBack || !$committed || !$refused || !$stillOpen || $pdo->inTransaction()) {
-    fwrite(STDERR, 'Example 05 did not produce the documented results.' . PHP_EOL);
-    exit(1);
+if (!$refused || !$stillOpen || $pdo->inTransaction()) {
+    stop('the raw transaction was not refused and left to its owner');
 }

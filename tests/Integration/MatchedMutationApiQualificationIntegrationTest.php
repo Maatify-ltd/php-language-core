@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Tests\Integration;
 
-use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
 use Maatify\PhpPersistence\Transaction\Criteria\SafeMatchedIdentityMutationPlan;
@@ -70,9 +69,11 @@ final class MatchedMutationApiQualificationIntegrationTest extends MariaDbTestCa
     {
         $id = $this->addLanguage('Compatibility', 'qz');
         $this->addSettings($id);
+        // The stored value is prepared on the fixture connection, so the connection under test has never been used by a
+        // package repository: no bound owner is registered on it and the refusal below can only be the non-strict session.
+        $this->pdo->exec('UPDATE maa_language_core_language_settings SET sort_order = -1 WHERE language_id = ' . $id);
         $pdo = $this->connection(false, PDO::ERRMODE_EXCEPTION);
         $pdo->exec("SET SESSION sql_mode = ''");
-        self::assertTrue((new PdoLanguageSettingsRepository($pdo))->updateSortOrder($id, -1));
         $attempt = new PdoSafeMatchedMutationAttempt();
         try {
             $attempt->runByIdentity($pdo, self::plan(), $id, ['sort_order' => 7]);
