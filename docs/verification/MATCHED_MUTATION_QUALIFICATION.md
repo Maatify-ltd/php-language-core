@@ -56,3 +56,34 @@ Two possible directions remain unresolved:
 Package Building Standard §11 requires the eligible shared capability and its Missing Capability path. It does not authorize copying a replacement transaction/matched-update algorithm locally. No session-mode mutation, hidden legacy fallback, dependency downgrade, local substitute, schema edit or external-consumer edit is part of this qualification.
 
 After the decision, implement on the same work branch/PR, prove the chosen runtime path on native eligible connections with real concurrency, preserve no-op and caller ownership, reconcile fallback cleanup, and complete affected/full verification and direct review. The passing qualification tests alone do not close issue #1.
+
+## Resumption on php-persistence 1.2.0
+
+The work resumes on the same branch and PR from `b30a3c4eaade2df79e9c8f889aec211cfc698b76` (BASE `2b3d7adf8eb0a0da1f75ea13445a137e7edb610a`). Stable [v1.2.0](https://github.com/Maatify-ltd/php-persistence/releases/tag/v1.2.0) (`2b8c10cd4d969d104c424d87b6f5a9cb4425285c`) was installed from the published artifact; its [Package Reference](https://github.com/Maatify-ltd/php-persistence/blob/v1.2.0/PHP_PERSISTENCE_PACKAGE_REFERENCE.md) and [Usage Guide](https://github.com/Maatify-ltd/php-persistence/blob/v1.2.0/docs/guides/USAGE_GUIDE.md) are the contract. Nothing unpublished is used.
+
+### Inventory
+
+`PdoStatements::update()` has two callers: `PdoLanguageRepository::updateLanguage()` (`updateName`, `updateCode`, `clearFallbackLanguage`, and `writeFallbackLanguage` inside the `GET_LOCK` section of `linkFallbackUnlessCycle`) and `PdoLanguageSettingsRepository::updateSettings()` (`updateDirection`, `updateIcon`, `updateSortOrder`). Both run on whatever `PDO` the Host supplies, and the documented contract places no requirement on it beyond an error mode.
+
+### What 1.2.0 closes
+
+`PdoSafeMatchedMutationAttempt::withGuardedNonStrict()->runByIdentity()` removes the strict-mode blocker recorded above: the non-strict control now has an eligible API for valid updates (zero-warning counts only; it does not prove strict equivalence), with automatic ownership (autocommit Owned, an active caller transaction JoinHost) and unsigned INT identity including zero. `PdoMatchedMutationOwner` / `runByIntegerLookup()` / `newTransaction()` / `scope()` are not needed for #1: the bound path refuses a caller-owned transaction outside a root, which this package must keep supporting, and the integer lookup does not add what the identity entry point already gives.
+
+### Remaining incompatibility (evidence)
+
+`MatchedMutationConnectionEligibilityIntegrationTest` (MariaDB 11.8.9 and MySQL 8.4.13, with the qualification suite: 25 tests, 296 assertions each) runs the same valid update through the repository and through the guarded API on connection shapes the repository serves today:
+
+| Connection shape | Repository today | Guarded API |
+|---|---|---|
+| Native, multi-statements disabled | Works | Works |
+| Driver defaults (shape of every package example and the Consumer harness) | Works | Admitted, but "multi-statements disabled at construction" is a Host prerequisite that the library cannot detect |
+| Persistent connection | Works | Refused before any write (`InvalidTransactionConfigurationException`, `NoAccess`) |
+| User `PDOStatement` subclass | Works | Refused before any write |
+| Idle session with autocommit disabled | Works | Refused before any write |
+
+Adopting the API directly would therefore narrow the accepted connection contract and impose a Host prerequisite (multi-statements off) on consumers, and the receipt's `DiscardRequired` stops every alias, so the `GET_LOCK` section of `linkFallbackUnlessCycle` could no longer run its `RELEASE_LOCK`. The lead's rules forbid narrowing the connection contract, changing public semantics, forcing a consumer migration, a hidden legacy fallback (which would keep F07 for the refused shapes), and a local copy of the engine. Runtime implementation is therefore **not** done in this revision, the Composer floor stays `^1.1` (no code adopts a 1.2.0 API; the new test skips explicitly on 1.1.x), and F07 stays open.
+
+### Alternatives for the Lead
+
+1. **Owner approval to narrow** (smallest change): approve refusing persistent, subclassed-statement and autocommit-off connections and requiring multi-statements disabled, with a documented `LanguageStorageException`/domain mapping for `InvalidTransactionConfigurationException`, `MatchedMutationExecutionException` (the first driver `Throwable` still propagates unchanged; a duplicate code is classified from its `driverCode` 1062) and a retirement path that skips `RELEASE_LOCK` after `DiscardRequired`. Then raise the floor to `^1.2` and implement the thin adapter plus the RED/GREEN matrix.
+2. **Missing capability in php-persistence**: request a matched-mutation admission that covers these shapes (or a documented per-shape decision), then adopt it unchanged.
