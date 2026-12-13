@@ -27,7 +27,8 @@ use WeakMap;
  * $owner = LanguageCoreMatchedMutations::for($pdo)->owner();
  * $root = $owner->newTransaction();
  * try {
- *     $root->run(static function () use ($languages, $settings): void {
+ *     $root->run(static function () use ($languages, $settings, $id): void {
+ *         // Participating matched updates are called outside hostWork; raw reads and writes of the Host go inside it.
  *         $languages->updateName($id, 'English');
  *         $settings->updateSortOrder($id, 3);
  *     });

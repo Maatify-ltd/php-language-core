@@ -7,6 +7,9 @@ namespace Maatify\LanguageCore\Tests\Integration;
 use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
+use Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner;
 use PDO;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
@@ -25,12 +28,14 @@ final class LanguageCoreMatchedTargetConcurrencyIntegrationTest extends MariaDbT
 
     private PDO $connectionA;
     private PDO $connectionB;
+    private int $sessionA = 0;
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->connectionB = $this->pdo;
         $this->connectionA = IntegrationDatabase::another();
+        $this->sessionA = IntegrationDatabase::integer($this->connectionA, 'SELECT CONNECTION_ID()');
         $this->connectionA->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         try {
             // MariaDB 11.8 raises error 1020 instead of reading a changed row; the stale-read case needs it off.
@@ -50,8 +55,10 @@ final class LanguageCoreMatchedTargetConcurrencyIntegrationTest extends MariaDbT
             return;
         }
 
-        if (isset($this->connectionA) && $this->connectionA->inTransaction()) {
-            $this->connectionA->rollBack();
+        // No raw rollback on the root's connection: every test reads the root's receipt, and a root that did not hand the
+        // connection back is disposed of (its session ended) instead of being rolled back by hand.
+        if (isset($this->connectionA, $this->connectionB) && $this->connectionA->inTransaction()) {
+            $this->connectionB->exec('KILL ' . $this->sessionA);
         }
         if (isset($this->connectionB)) {
             $this->removeFixture();
@@ -93,14 +100,32 @@ final class LanguageCoreMatchedTargetConcurrencyIntegrationTest extends MariaDbT
     /** The Host's root: the transaction is opened by the shared owner (a raw caller transaction is refused). */
     private function inRoot(callable $work): void
     {
-        LanguageCoreMatchedMutations::for($this->connectionA)->owner()->newTransaction()->run($work);
+        $root = $this->owner()->newTransaction();
+        $root->run($work);
+
+        $receipt = $root->settlement();
+        self::assertSame(TransactionAttemptHostActionEnum::None, $receipt?->hostAction, 'the root must hand the connection back before it is used again');
+        self::assertSame(TransactionAttemptTransactionOutcomeEnum::Committed, $receipt->transactionOutcome);
+        self::assertFalse($this->connectionA->inTransaction());
     }
 
+    private function owner(): PdoMatchedMutationOwner
+    {
+        return LanguageCoreMatchedMutations::for($this->connectionA)->owner();
+    }
+
+    /** The snapshot read is trusted Host work: it runs inside the owner's `hostWork` boundary and confirms its cursor close. */
     private function snapshotRead(string $sql): void
     {
-        $statement = $this->connectionA->query($sql);
-        self::assertNotFalse($statement);
-        self::assertNotFalse($statement->fetch(), 'connection A must see the row so that its snapshot holds it');
+        $row = $this->owner()->hostWork(function () use ($sql): mixed {
+            $statement = $this->connectionA->query($sql);
+            self::assertNotFalse($statement);
+            $row = $statement->fetch();
+            self::assertTrue($statement->closeCursor(), 'the cursor of the trusted read must be confirmed closed');
+
+            return $row;
+        });
+        self::assertNotFalse($row, 'connection A must see the row so that its snapshot holds it');
     }
 
     private function deleteLanguageOnOtherConnection(): void

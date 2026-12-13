@@ -544,20 +544,26 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
             self::assertNull(IntegrationDatabase::scalar($this->pdo, 'SELECT fallback_language_id FROM maa_language_core_languages WHERE id = ' . $a), 'pending inside the root');
             self::assertSame(1, $this->isFreeLock(), 'the lock is released inside the root as soon as the scope ends');
         });
-        self::assertNotNull($root->settlement(), 'the retained root hands its current settlement back on return');
+        $committed = $root->settlement();
+        self::assertSame(TransactionAttemptHostActionEnum::None, $committed?->hostAction, 'the retained root hands the connection back on return');
+        self::assertSame(TransactionAttemptTransactionOutcomeEnum::Committed, $committed->transactionOutcome);
         self::assertSame($b, IntegrationDatabase::integer($this->pdo, 'SELECT fallback_language_id FROM maa_language_core_languages WHERE id = ' . $a));
 
         $second = $owner->newTransaction();
+        $sentinel = new \RuntimeException('rollback');
         try {
-            $second->run(function () use ($repository, $a): void {
-                if ($repository->clearFallbackLanguage($a)) {
-                    throw new \RuntimeException('rollback');
-                }
+            $second->run(function () use ($repository, $a, $sentinel): void {
+                self::assertTrue($repository->clearFallbackLanguage($a), 'the matched clear must be performed before the sentinel');
+
+                throw $sentinel;
             });
-        } catch (\RuntimeException) {
-            self::assertNotNull($second->settlement(), 'and on throw');
-            self::assertSame($b, IntegrationDatabase::integer($this->pdo, 'SELECT fallback_language_id FROM maa_language_core_languages WHERE id = ' . $a), 'the rollback undid the pending write');
+        } catch (\Throwable $caught) {
+            self::assertSame($sentinel, $caught, 'exactly the retained sentinel escapes');
         }
+        $rolledBack = $second->failureOf($sentinel);
+        self::assertSame(TransactionAttemptHostActionEnum::None, $rolledBack?->hostAction);
+        self::assertSame(TransactionAttemptTransactionOutcomeEnum::RolledBack, $rolledBack->transactionOutcome, 'the root confirms the rollback');
+        self::assertSame($b, IntegrationDatabase::integer($this->pdo, 'SELECT fallback_language_id FROM maa_language_core_languages WHERE id = ' . $a), 'the rollback undid the pending write and the original link persists');
     }
 
     /**

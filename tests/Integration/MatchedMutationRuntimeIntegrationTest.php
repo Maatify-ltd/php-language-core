@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Tests\Integration;
 
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
 use Maatify\LanguageCore\Enum\TextDirectionEnum;
 use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
@@ -117,17 +119,21 @@ final class MatchedMutationRuntimeIntegrationTest extends MariaDbTestCase
         $settings = new PdoLanguageSettingsRepository($pdo);
         $failure = new \RuntimeException('business rule');
 
+        $root = LanguageCoreMatchedMutations::for($pdo)->owner()->newTransaction();
         try {
-            LanguageCoreMatchedMutations::for($pdo)->owner()->newTransaction()->run(static function () use ($settings, $id, $failure): void {
-                if ($settings->updateSortOrder($id, 9)) {
-                    throw $failure;
-                }
+            $root->run(static function () use ($settings, $id, $failure): void {
+                self::assertTrue($settings->updateSortOrder($id, 9), 'the matched update is performed before the failure');
+
+                throw $failure;
             });
-            self::fail('The root must rethrow the callback failure.');
         } catch (\RuntimeException $caught) {
             self::assertSame($failure, $caught, 'the exact first failure escapes');
         }
 
+        // The root's own receipt, not the absence of an exception, says the connection is handed back.
+        $receipt = $root->failureOf($failure);
+        self::assertSame(TransactionAttemptHostActionEnum::None, $receipt?->hostAction);
+        self::assertSame(TransactionAttemptTransactionOutcomeEnum::RolledBack, $receipt->transactionOutcome);
         self::assertSame(3, IntegrationDatabase::integer($this->pdo, 'SELECT sort_order FROM maa_language_core_language_settings WHERE language_id = ' . $id));
         self::assertFalse($pdo->inTransaction());
         self::assertTrue($settings->updateSortOrder($id, 4), 'the connection is usable after a confirmed rollback');

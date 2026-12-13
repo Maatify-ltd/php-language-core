@@ -20,6 +20,8 @@ use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PDO;
 
@@ -464,12 +466,16 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         $held = new \ArrayObject([$otherService, $failedConnection]);
 
         // The first link is uncommitted inside the Host's root (the approved Professional composition).
-        $root = LanguageCoreMatchedMutations::for($this->pdo)->owner()->newTransaction();
-        $root->run(function () use ($a, $c, $b, $d, $held): void {
+        // The first (root) service is the Professional composition: the SAME exact owner's hostWork is its trusted-work
+        // boundary, so its existence pre-reads are trusted work. The competitor stays the ordinary Basic service.
+        $owner = LanguageCoreMatchedMutations::for($this->pdo)->owner();
+        $professional = new LanguageManagementService($this->languages, $this->settings, static fn(callable $work): mixed => $owner->hostWork($work));
+        $root = $owner->newTransaction();
+        $root->run(function () use ($a, $c, $b, $d, $held, $professional): void {
             [$otherService, $failedConnection] = $held->getArrayCopy();
             self::assertInstanceOf(LanguageManagementService::class, $otherService);
             self::assertInstanceOf(PDO::class, $failedConnection);
-            $this->service->setFallbackLanguage($c, $a);
+            $professional->setFallbackLanguage($c, $a);
 
             $failure = null;
             try {
@@ -486,6 +492,10 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
             unset($otherService, $failedConnection, $failure, $caught);
         });
         $held->exchangeArray([]);
+        // The root's own receipt: the connection is handed back (committed, host action None) before any further use.
+        $handback = $root->settlement();
+        self::assertSame(TransactionAttemptHostActionEnum::None, $handback?->hostAction, 'the root must hand the connection back before it is used again');
+        self::assertSame(TransactionAttemptTransactionOutcomeEnum::Committed, $handback->transactionOutcome);
         $this->pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
 
         // The 1205 failure stopped the second connection. The Host disposes of it through its real owner (here the server

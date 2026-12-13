@@ -19,7 +19,7 @@ final class ConsumerChecks
     /** The production dependencies the package declares (php and ext-* are platform requirements, not packages). */
     public const DIRECT = ['maatify/exceptions', 'maatify/php-persistence'];
 
-    /** DEC-014: Stable compatibility range matching both Composer manifests (DEC-011 floor 1.1.0 superseded). */
+    /** DEC-014: the Stable floor the package's own Composer manifest declares (the DEC-011 floor 1.1.0 is superseded). */
     public const PERSISTENCE_FLOOR = '1.2.0';
 
     /** Namespaces that belong to the Host or to the package's tests and must not be loadable by a consumer. */

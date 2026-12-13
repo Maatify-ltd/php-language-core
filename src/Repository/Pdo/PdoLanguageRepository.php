@@ -203,8 +203,8 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
                         $result = $cycle ? null : $operation->run($this->pdo, $scope, $plan, $id, ['fallback_language_id' => $fallbackLanguageId]);
                     }
                 } catch (\Throwable $first) {
-                    // Only the matched update's own first failure can qualify the cleanup (with a confirmed rollback and
-                    // idle end); a failure of trusted Host work has already stopped the resource. The release runs at most
+                    // Only the matched update's own first failure can qualify the cleanup (a confirmed rollback and idle
+                    // end in Basic use, or a confirmed local undo inside the Host's root); a failure of trusted Host work has already stopped the resource. The release runs at most
                     // once and only on the persistence library's proof: never a blind release, retry or reuse.
                     if ($operation->isOwnFailure($first)) {
                         $scope->stopAfterCompositeFailure($first, fn() => $this->releaseFallbackLock($name));
