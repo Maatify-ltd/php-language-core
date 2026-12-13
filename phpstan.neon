@@ -11,6 +11,6 @@ parameters:
     excludePaths:
         - vendor
     reportUnmatchedIgnoredErrors: true
-    phpVersion: 80427
+    phpVersion: 80400
     bootstrapFiles:
         - vendor/autoload.php

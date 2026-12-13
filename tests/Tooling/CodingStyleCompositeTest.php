@@ -12,6 +12,7 @@ use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 use RuntimeException;
 use SplFileInfo;
+use stdClass;
 
 /**
  * Composite coverage of PHP Coding Style Standard §5: representative conforming and non-conforming fixtures run
@@ -206,6 +207,22 @@ final class CodingStyleCompositeTest extends TestCase
         self::assertStringNotContainsString('Found ', $result['stdout'] . $result['stderr']);
     }
 
+    public function testScriptReplacementPreservesAnEmptyPlatformObject(): void
+    {
+        $path = $this->root . '/composer.json';
+        $document = json_decode((string) file_get_contents($path), false, 512, JSON_THROW_ON_ERROR);
+        self::assertInstanceOf(stdClass::class, $document);
+        self::assertInstanceOf(stdClass::class, $document->config);
+        $document->config->platform = new stdClass();
+        file_put_contents($path, json_encode($document, JSON_THROW_ON_ERROR));
+        $this->writeScripts(self::composerScripts($path));
+        $this->install('conforming.fixture');
+
+        $result = $this->formatCheck();
+
+        self::assertSame(0, $result['status'], $result['stdout'] . $result['stderr']);
+    }
+
     private function install(string $fixture): void
     {
         $source = self::package() . '/tests/Fixtures/CodingStyle/' . $fixture;
@@ -219,11 +236,11 @@ final class CodingStyleCompositeTest extends TestCase
      */
     private function writeScripts(array $scripts): void
     {
-        $document = json_decode((string) file_get_contents($this->root . '/composer.json'), true, 512, JSON_THROW_ON_ERROR);
-        if (!is_array($document)) {
+        $document = json_decode((string) file_get_contents($this->root . '/composer.json'), false, 512, JSON_THROW_ON_ERROR);
+        if (!$document instanceof stdClass) {
             throw new RuntimeException('composer.json is not an object');
         }
-        $document['scripts'] = $scripts;
+        $document->scripts = $scripts;
         file_put_contents($this->root . '/composer.json', json_encode($document, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
     }
 

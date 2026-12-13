@@ -9,7 +9,7 @@ declare(strict_types=1);
 use Composer\Semver\Semver;
 
 require __DIR__ . '/../vendor/autoload.php';
-require __DIR__ . '/lib/PhpVersionPolicy.php';
+require __DIR__ . '/lib/PhpCompatibilityPolicy.php';
 
 $composer = json_decode((string) file_get_contents(__DIR__ . '/../composer.json'), true, 512, JSON_THROW_ON_ERROR);
 $constraint = is_array($composer) && is_array($composer['require'] ?? null) && is_string($composer['require']['php'] ?? null)
@@ -21,13 +21,13 @@ if ($constraint === null) {
 }
 
 $failed = false;
-foreach (PhpVersionPolicy::evaluate($constraint, Semver::satisfies(...)) as [$version, $expected, $actual, $label]) {
+foreach (PhpCompatibilityPolicy::evaluate($constraint, Semver::satisfies(...)) as [$version, $expected, $actual, $label]) {
     $ok = $actual === $expected;
     $failed = $failed || !$ok;
     printf("%s  %-7s %s (%s)\n", $ok ? 'ok  ' : 'FAIL', $version, $expected ? 'accepted' : 'rejected', $label);
 }
 
 if ($failed) {
-    fwrite(STDERR, 'require.php does not match the declared patch floors: ' . $constraint . PHP_EOL);
+    fwrite(STDERR, 'require.php does not match the Owner-selected compatibility scope: ' . $constraint . PHP_EOL);
     exit(1);
 }

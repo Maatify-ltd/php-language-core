@@ -55,8 +55,10 @@ jobs:
       - name: Validate and resolve dependencies (latest compatible)
         run: |
           composer validate --strict
+          composer config --unset platform.php
           composer update --prefer-dist --no-progress
           composer check-platform-reqs
+          composer show maatify/php-persistence
 
       - name: Dependency-policy audit
         run: composer audit --abandoned=fail
@@ -89,9 +91,11 @@ jobs:
           - { php: "8.4", dependencies: latest, database: "mariadb:11.8" }
           - { php: "8.4", dependencies: lowest, database: "mariadb:11.8" }
           - { php: "8.4", dependencies: latest, database: "mysql:8.4" }
-          # Latest supported PHP minor.
+          # Intermediate and latest Stable eligible PHP minors.
           - { php: "8.5", dependencies: latest, database: "mariadb:11.8" }
           - { php: "8.5", dependencies: latest, database: "mysql:8.4" }
+          - { php: "8.6", dependencies: latest, database: "mariadb:11.8" }
+          - { php: "8.6", dependencies: latest, database: "mysql:8.4" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -119,9 +123,11 @@ jobs:
           if [ "$DEPENDENCIES" = "lowest" ]; then
             composer update --prefer-lowest --prefer-stable --prefer-dist --no-progress
           else
+            composer config --unset platform.php
             composer update --prefer-dist --no-progress
           fi
           composer check-platform-reqs
+          composer show maatify/php-persistence
 
       - name: Static checks on the lowest supported dependencies (CI Workflow Standard §6)
         if: matrix.dependencies == 'lowest'
@@ -143,9 +149,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Both supported PHP minors and both database engines, each from a clean consumer project.
+          # Minimum and latest Stable PHP minors and both database engines, each from a clean consumer project.
           - { php: "8.4", database: "mariadb:11.8" }
-          - { php: "8.5", database: "mysql:8.4" }
+          - { php: "8.6", database: "mysql:8.4" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -179,9 +185,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Both supported PHP minors and both database engines, as for the Consumer harness.
+          # Minimum and latest Stable PHP minors and both database engines, as for the Consumer harness.
           - { php: "8.4", database: "mariadb:11.8" }
-          - { php: "8.5", database: "mysql:8.4" }
+          - { php: "8.6", database: "mysql:8.4" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -204,8 +210,10 @@ jobs:
 
       - name: Resolve dependencies
         run: |
+          composer config --unset platform.php
           composer update --prefer-dist --no-progress
           composer check-platform-reqs
+          composer show maatify/php-persistence
 
       - name: Example smoke run (every root example on a freshly installed schema, real ${{ matrix.database }})
         env:

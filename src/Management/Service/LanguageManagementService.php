@@ -12,6 +12,9 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Management\Service;
 
+use Maatify\LanguageCore\DTO\LanguageDTO;
+use Maatify\LanguageCore\DTO\LanguageSettingsDTO;
+use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
 use Maatify\LanguageCore\Repository\LanguageRepositoryInterface;
 use Maatify\LanguageCore\Repository\LanguageSettingsRepositoryInterface;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
@@ -28,15 +31,20 @@ use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
  * Management use cases of the language registry: register a language and change its identity, activation,
  * fallback link, presentation settings and sort position.
  *
- * The service opens no transaction (only the sort-order move opens one, when none is open), so a Host that needs
- * several mutations to be atomic owns the transaction on the shared connection. An id passed directly to a service
+ * The service opens no transaction of its own (only the sort-order move opens one, when none is open), so a Host that
+ * needs several mutations to be atomic opens the shared owner's root (`LanguageCoreMatchedMutations`) and passes its
+ * `hostWork` boundary as the constructor's `$trustedWork`, which keeps every management rule and pre-read of these
+ * methods while the raw work runs as trusted work (a sort-order move is not part of that composition and is refused); the matched updates refuse a raw caller transaction (Package
+ * Reference, Matched updates and connection qualification). An id passed directly to a service
  * method is checked for positivity (`LanguageNotFoundException`); Commands validate their own ids first
  * (`UpdateLanguageSettingsCommand` raises `LanguageCoreInvalidArgumentException` for an id below 1).
  * Activation, rename, code and fallback changes look up the language first, then raise `LanguageNotFoundException`
  * when the write reports no matching target; a sort-order move raises it for no settings row. Settings updates raise
  * `LanguageNotFoundException` at the language lookup, but `LanguageUpdateFailedException` when upsert returns `false`.
- * The known matched-target race F07 remains deferred; see the Package Reference, Failure Handling. Code duplicates (driver 1062) on create or code change become
- * `LanguageAlreadyExistsException` in all three PDO error modes, with driver error information retained as the cause.
+ * The matched updates decide their target with a settled locking lookup (DEC-014; acceptance of #1 is pending). A code duplicate (driver 1062) on create becomes
+ * `LanguageAlreadyExistsException` in all three PDO error modes with the driver error as its cause; on a code change it does so in all three modes only
+ * when the persistence evidence verifies that the intended UPDATE raised it (its cause is that same first failure; in
+ * silent and warning modes the real persistence exception, no invented driver error).
  * Other database failures follow the mode-specific Failure Handling table. A Host warning handler can throw before
  * conversion or wrapping; Stable Persistence cleanup preserves the original failure; connection reuse after failed cleanup is unproven (Package Reference).
  */
@@ -45,10 +53,37 @@ final readonly class LanguageManagementService
     /** Same format as `CreateLanguageCommand`: letters and digits in groups separated by single hyphens; the case is kept. */
     private const string CODE_FORMAT = '/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/D';
 
+    /**
+     * @param (\Closure(callable(): mixed): mixed)|null $trustedWork Professional composition only: the Host's trusted
+     *     non-participating work boundary, for example `static fn(callable $work): mixed => $owner->hostWork($work)`
+     *     with the shared owner of `LanguageCoreMatchedMutations`, called inside the Host's root. The service passes
+     *     every raw read and write that is not a matched update (the pre-reads, the creation, the settings upsert)
+     *     through it, one call each, and never a matched update (`setActive`, `updateName`, `updateCode`, the fallback
+     *     operations), so no participating attempt runs inside the boundary. Basic use passes nothing and the calls
+     *     run directly. The supported Professional boundary is exactly the operations above: `updateLanguageSortOrder` is the Ordering engine's own operation (it writes behind a savepoint inside a caller transaction, which `hostWork` does not allow), so a service composed with this argument refuses it with `InvalidTransactionConfigurationException` before any SQL; run moves on a service built without `$trustedWork`, outside the matched root (its Basic and raw-transaction contract is unchanged).
+     */
     public function __construct(
         private LanguageRepositoryInterface $languageRepository,
         private LanguageSettingsRepositoryInterface $settingsRepository,
+        private ?\Closure $trustedWork = null,
     ) {}
+
+    /**
+     * @template TResult
+     *
+     * @param callable(): TResult $work
+     *
+     * @return TResult
+     */
+    private function trusted(callable $work): mixed
+    {
+        if ($this->trustedWork === null) {
+            return $work();
+        }
+
+        /** @var TResult */
+        return ($this->trustedWork)($work);
+    }
 
     /**
      * Registers a language and its settings and returns the new language id.
@@ -67,36 +102,36 @@ final readonly class LanguageManagementService
         $code = $command->code;
         $fallbackLanguageId = $command->fallbackLanguageId;
 
-        if ($this->languageRepository->getByCode($code) !== null) {
+        if ($this->trusted(fn(): ?LanguageDTO => $this->languageRepository->getByCode($code)) !== null) {
             throw new LanguageAlreadyExistsException($code);
         }
 
         if ($fallbackLanguageId !== null) {
-            if ($this->languageRepository->getById($fallbackLanguageId) === null) {
+            if ($this->trusted(fn(): ?LanguageDTO => $this->languageRepository->getById($fallbackLanguageId)) === null) {
                 throw new LanguageNotFoundException($fallbackLanguageId);
             }
         }
 
-        $sortOrder = $this->settingsRepository->getNextSortOrder();
+        $sortOrder = $this->trusted(fn(): int => $this->settingsRepository->getNextSortOrder());
 
-        $languageId = $this->languageRepository->create(
+        $languageId = $this->trusted(fn(): int => $this->languageRepository->create(
             $command->name,
             $code,
             $command->isActive,
             $fallbackLanguageId,
-        );
+        ));
 
         if ($languageId <= 0) {
             throw new LanguageCreateFailedException();
         }
 
         if (
-            !$this->settingsRepository->upsert(
+            !$this->trusted(fn(): bool => $this->settingsRepository->upsert(
                 $languageId,
                 $command->direction,
                 $command->icon,
                 $sortOrder,
-            )
+            ))
         ) {
             throw new LanguageUpdateFailedException('settings');
         }
@@ -135,17 +170,17 @@ final readonly class LanguageManagementService
 
         // A language without a settings row gets one here: it joins the end of the sort sequence instead of the
         // column default 0, which would put it before every other language outside the 1..N positions.
-        $sortOrder = $this->settingsRepository->getByLanguageId($languageId) === null
-            ? $this->settingsRepository->getNextSortOrder()
+        $sortOrder = $this->trusted(fn(): ?LanguageSettingsDTO => $this->settingsRepository->getByLanguageId($languageId)) === null
+            ? $this->trusted(fn(): int => $this->settingsRepository->getNextSortOrder())
             : null;
 
         if (
-            !$this->settingsRepository->upsert(
+            !$this->trusted(fn(): bool => $this->settingsRepository->upsert(
                 $languageId,
                 $command->direction,
                 $command->icon,
                 $sortOrder,
-            )
+            ))
         ) {
             throw new LanguageUpdateFailedException('settings');
         }
@@ -215,6 +250,7 @@ final readonly class LanguageManagementService
      *
      * @throws LanguageCoreInvalidArgumentException when the position is below 1
      * @throws LanguageNotFoundException when the id is below 1 or the language has no settings row
+     * @throws InvalidTransactionConfigurationException on a service composed with `$trustedWork` (see the constructor), after the input validation above and before any SQL
      */
     public function updateLanguageSortOrder(
         int $languageId,
@@ -224,6 +260,12 @@ final readonly class LanguageManagementService
 
         if ($newSortOrder < 1) {
             throw new LanguageCoreInvalidArgumentException('sort order', 'must be at least 1');
+        }
+
+        if ($this->trustedWork !== null) {
+            // The move is the Ordering engine's own operation: inside a caller transaction it writes behind a savepoint,
+            // which trusted `hostWork` does not allow, and wrapping it would not make it a matched attempt. Refused before any SQL.
+            throw new InvalidTransactionConfigurationException('A sort-order move cannot run in a service composed with trusted work: use a service built without it, outside the matched root.');
         }
 
         if (!$this->settingsRepository->moveSortOrder($languageId, $newSortOrder)) {
@@ -294,7 +336,7 @@ final readonly class LanguageManagementService
             throw new LanguageCoreInvalidArgumentException('code', 'must be letters and digits in groups separated by single hyphens');
         }
 
-        $existing = $this->languageRepository->getByCode($code);
+        $existing = $this->trusted(fn(): ?LanguageDTO => $this->languageRepository->getByCode($code));
 
         if ($existing !== null && $existing->id !== $languageId) {
             throw new LanguageAlreadyExistsException($code);
@@ -317,7 +359,7 @@ final readonly class LanguageManagementService
     {
         $this->assertValidId($languageId);
 
-        if ($this->languageRepository->getById($languageId) === null) {
+        if ($this->trusted(fn(): ?LanguageDTO => $this->languageRepository->getById($languageId)) === null) {
             throw new LanguageNotFoundException($languageId);
         }
     }

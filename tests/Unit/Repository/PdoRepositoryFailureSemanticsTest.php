@@ -77,6 +77,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
     {
         foreach ([null, 7] as $initial) {
             $statement = $this->createStub(PDOStatement::class);
+            $statement->method('closeCursor')->willReturn(true);
             $statement->method('execute')->willReturn(true);
             $pdo = $this->createMock(PDO::class);
             $pdo->expects(self::once())->method('prepare')->willReturn($statement);
@@ -103,10 +104,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
             'getByCode' => static fn() => $languages->getByCode('c'),
             'listAll' => static fn() => $languages->listAll(),
             'listActiveForSelect' => static fn() => (new \Maatify\LanguageCore\Consumer\Repository\Pdo\PdoLanguageDirectoryReader($pdo))->listActiveForSelect(),
-            'setActive' => static fn() => $languages->setActive(1, true),
-            'updateName' => static fn() => $languages->updateName(1, 'n'),
             'getByLanguageId' => static fn() => $settings->getByLanguageId(1),
-            'updateDirection' => static fn() => $settings->updateDirection(1, \Maatify\LanguageCore\Enum\TextDirectionEnum::Rtl),
             'getByIdWithContext' => static fn() => $context->getByIdWithContext(1),
             'listAllWithContext' => static fn() => $context->listAllWithContext(),
         ];
@@ -124,6 +122,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
     public function test_a_statement_that_fails_to_execute_raises_a_storage_exception(): void
     {
         $statement = $this->createStub(PDOStatement::class);
+        $statement->method('closeCursor')->willReturn(true);
         $statement->method('execute')->willReturn(false);
         $pdo = $this->createStub(PDO::class);
         $pdo->method('prepare')->willReturn($statement);
@@ -144,52 +143,13 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         (new PdoLanguageRepository($pdo))->listAll();
     }
 
-    public function test_an_update_that_changed_a_row_reports_a_match_without_a_second_read(): void
-    {
-        $update = $this->statement(rowCount: 1);
-        $pdo = $this->createMock(PDO::class);
-        $pdo->expects(self::once())->method('prepare')->willReturn($update);
-
-        self::assertTrue((new PdoLanguageRepository($pdo))->setActive(5, false));
-    }
-
-    public function test_an_update_that_changed_nothing_on_an_existing_language_still_reports_a_match(): void
-    {
-        $update = $this->statement(rowCount: 0);
-        $exists = $this->statement(column: '1');
-        $pdo = $this->createStub(PDO::class);
-        $pdo->method('prepare')->willReturnOnConsecutiveCalls($update, $exists);
-
-        self::assertTrue((new PdoLanguageRepository($pdo))->updateName(5, 'Same Name'));
-    }
-
-    public function test_an_update_of_a_missing_language_reports_no_match(): void
-    {
-        $update = $this->statement(rowCount: 0);
-        $exists = $this->statement(column: false);
-        $pdo = $this->createStub(PDO::class);
-        $pdo->method('prepare')->willReturnOnConsecutiveCalls($update, $exists);
-
-        self::assertFalse((new PdoLanguageRepository($pdo))->clearFallbackLanguage(404));
-    }
-
-    public function test_a_settings_update_reports_whether_the_settings_row_matched(): void
-    {
-        $update = $this->statement(rowCount: 0);
-        $exists = $this->statement(column: false);
-        $pdo = $this->createStub(PDO::class);
-        $pdo->method('prepare')->willReturnOnConsecutiveCalls($update, $exists);
-
-        self::assertFalse((new PdoLanguageSettingsRepository($pdo))->updateIcon(9, null));
-    }
-
-    public function test_a_duplicate_key_on_create_or_code_update_raises_language_already_exists(): void
+    public function test_a_duplicate_key_on_create_raises_language_already_exists(): void
     {
         $pdo = $this->createStub(PDO::class);
         $pdo->method('prepare')->willReturn($this->throwingStatement(1062));
         $repository = new PdoLanguageRepository($pdo);
 
-        foreach ([static fn() => $repository->create('N', 'en', true, null), static fn() => $repository->updateCode(1, 'en')] as $call) {
+        foreach ([static fn() => $repository->create('N', 'en', true, null)] as $call) {
             try {
                 $call();
                 self::fail('Expected LanguageAlreadyExistsException.');
@@ -203,6 +163,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
     public function test_an_empty_name_or_code_is_refused_before_any_statement_is_run(): void
     {
         $statement = $this->createMock(PDOStatement::class);
+        $statement->method('closeCursor')->willReturn(true);
         $statement->expects(self::never())->method('execute');
 
         $pdo = $this->createMock(PDO::class);
@@ -291,18 +252,6 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         $pdo->method('prepare')->willReturn($this->statement());
 
         self::assertNull((new PdoLanguageRepository($pdo))->getById(404));
-    }
-
-    public function test_a_failed_existence_read_after_a_zero_row_update_raises(): void
-    {
-        $update = $this->statement(rowCount: 0);
-        $exists = $this->statement(column: false, errorCode: 'HY000');
-        $pdo = $this->createStub(PDO::class);
-        $pdo->method('prepare')->willReturnOnConsecutiveCalls($update, $exists);
-
-        $this->expectException(LanguageStorageException::class);
-
-        (new PdoLanguageRepository($pdo))->setActive(5, true);
     }
 
     /** @return array<string, array{0: array<string, mixed>}> */
@@ -399,16 +348,17 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         (new PdoLanguageSettingsRepository($this->pdoReturning($row, 'prepare')))->getByLanguageId(1);
     }
 
-    public function test_a_duplicate_key_is_recognised_when_the_statement_fails_without_an_exception(): void
+    public function test_a_duplicate_key_on_create_is_recognised_when_the_statement_fails_without_an_exception(): void
     {
         $statement = $this->createStub(PDOStatement::class);
+        $statement->method('closeCursor')->willReturn(true);
         $statement->method('execute')->willReturn(false);
         $statement->method('errorInfo')->willReturn(['23000', 1062, 'Duplicate entry']);
         $pdo = $this->createStub(PDO::class);
         $pdo->method('prepare')->willReturn($statement);
         $repository = new PdoLanguageRepository($pdo);
 
-        foreach ([static fn() => $repository->create('N', 'en', true, null), static fn() => $repository->updateCode(1, 'en')] as $call) {
+        foreach ([static fn() => $repository->create('N', 'en', true, null)] as $call) {
             try {
                 $call();
                 self::fail('Expected LanguageAlreadyExistsException.');
@@ -423,6 +373,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
     public function test_a_foreign_key_error_without_an_exception_is_a_storage_failure_not_a_duplicate_code(): void
     {
         $statement = $this->createStub(PDOStatement::class);
+        $statement->method('closeCursor')->willReturn(true);
         $statement->method('execute')->willReturn(false);
         $statement->method('errorInfo')->willReturn(['23000', 1452, 'a foreign key constraint fails']);
         $pdo = $this->createStub(PDO::class);
@@ -509,6 +460,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
     private function statement(array $rows = [], int $rowCount = 0, string|false $column = false, string $errorCode = '00000'): PDOStatement
     {
         $statement = $this->createStub(PDOStatement::class);
+        $statement->method('closeCursor')->willReturn(true);
         $statement->method('errorCode')->willReturn($errorCode);
         $statement->method('execute')->willReturn(true);
         $statement->method('rowCount')->willReturn($rowCount);
@@ -526,6 +478,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
             $exception->errorInfo = ['23000', $driverCode, 'duplicate'];
         }
         $statement = $this->createStub(PDOStatement::class);
+        $statement->method('closeCursor')->willReturn(true);
         $statement->method('execute')->willThrowException($exception);
 
         return $statement;

@@ -1,13 +1,13 @@
 # DEC-011 — Adopt the Stable php-persistence 1.1 Floor
 
 - **Decision ID:** `DEC-011`
-- **Status:** `ACTIVE`
+- **Status:** `SUPERSEDED`
 - **Date:** `2026-12-05`
 - **Decision Authority:** Owner authorized the Stable upgrade in a privately retained consumer qualification record and the execution session on 2026-12-05. The caret form follows Composer Package Standard §15.3.
 - **Scope / Concern:** `maatify/php-persistence` dependency in LanguageCore and the consumer application root.
 - **Canonical Contract / Current Owner:** `composer.json` `require.maatify/php-persistence` in both roots.
 - **Supersedes:** DEC-010
-- **Superseded By:** None
+- **Superseded By:** DEC-014
 
 ## Context
 

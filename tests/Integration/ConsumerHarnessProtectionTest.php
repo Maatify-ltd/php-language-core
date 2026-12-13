@@ -18,15 +18,24 @@ use PHPUnit\Framework\TestCase;
  */
 final class ConsumerHarnessProtectionTest extends TestCase
 {
+    private const SESSIONS_OF_USER = 'SELECT id FROM information_schema.processlist WHERE user = SUBSTRING_INDEX(USER(), \'@\', 1)';
+
     private PDO $pdo;
 
     private bool $ownsSchema = false;
+
+    private int $fixtureSession = 0;
+
+    /** @var list<int> the sessions of the integration user that existed before any child ran (kept by their own owners) */
+    private array $baselineSessions = [];
 
     protected function setUp(): void
     {
         $this->pdo = IntegrationDatabase::connect();
         IntegrationDatabase::assertEmpty($this->pdo);
         $this->ownsSchema = true;
+        $this->fixtureSession = IntegrationDatabase::integer($this->pdo, 'SELECT CONNECTION_ID()');
+        $this->baselineSessions = array_map(IntegrationDatabase::toInt(...), array_column(IntegrationDatabase::rows($this->pdo, self::SESSIONS_OF_USER), 'id'));
         $this->pdo->exec('CREATE TABLE `maa_language_core_languages` (`id` INT PRIMARY KEY)');
         $this->pdo->exec('INSERT INTO `maa_language_core_languages` (`id`) VALUES (7)');
     }
@@ -37,8 +46,44 @@ final class ConsumerHarnessProtectionTest extends TestCase
             return;
         }
 
+        // A log line is not evidence about a child's workload. The destructive cleanup of this fixture needs its own
+        // affirmative proof that no session of the integration user that did not exist before the children ran remains (the
+        // baseline and this fixture connection excluded by identity, bounded, no coercion of an invalid answer); a child that did not prove its end leaves the instance to
+        // the orchestration.
+        if (!$this->noOtherSessionRemains()) {
+            return;
+        }
+
         $this->dropTables();
         IntegrationDatabase::assertEmpty($this->pdo);
+    }
+
+    private function noOtherSessionRemains(int $attempts = 100): bool
+    {
+        $probe = IntegrationDatabase::another();
+        for ($attempt = 0; $attempt < $attempts; ++$attempt) {
+            try {
+                $count = IntegrationDatabase::scalar($probe, 'SELECT COUNT(*) FROM information_schema.processlist WHERE user = SUBSTRING_INDEX(USER(), \'@\', 1) AND id NOT IN (' . implode(', ', [...$this->baselineSessions, $this->fixtureSession]) . ', CONNECTION_ID())');
+            } catch (\Throwable) {
+                return false;
+            }
+            if ($count === 0 || $count === '0') {
+                return true;
+            }
+            usleep(50_000);
+        }
+
+        return false;
+    }
+
+    /** The cleanup decision itself, controlled: a session that appeared after the baseline blocks it, its end permits it. */
+    public function testALingeringSessionBlocksTheFixtureCleanupUntilItsEndIsObserved(): void
+    {
+        $lingering = IntegrationDatabase::another();
+        self::assertFalse($this->noOtherSessionRemains(3), 'a live session of the user outside the baseline is not an end');
+
+        unset($lingering);
+        self::assertTrue($this->noOtherSessionRemains(), 'once that session is gone the affirmative zero permits the cleanup');
     }
 
     /** @return array<string, array{array<string, string>, string}> */
@@ -134,6 +179,46 @@ final class ConsumerHarnessProtectionTest extends TestCase
 
         self::assertSame(1, $result['status'], $result['stderr']);
         self::assertStringContainsString($expectedMessage, $result['stderr']);
+    }
+
+    public function testAnUnexpectedThrowAfterAnUpdateFailsClosedAndLeavesNoTablesBehind(): void
+    {
+        $result = ProcessRunner::run(
+            ['bash', dirname(__DIR__, 2) . '/scripts/verify-consumer.sh'],
+            dirname(__DIR__, 2),
+            ['CONSUMER_VERIFY_MUTATION' => 'throw-after-update'] + self::environment(),
+        );
+
+        self::assertSame(1, $result['status'], $result['stderr']);
+        self::assertStringContainsString('injected after the update', $result['stderr']);
+        self::assertSame(0, IntegrationDatabase::integer($this->pdo, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 'maa\\_language\\_core\\_%'"), 'the workload session was disposed of before the independent cleanup removed the tables');
+    }
+
+    /**
+     * The retained-root witness (not a Basic update): the injected throw leaves the Professional root, which reports its own
+     * receipt; the harness then confirms the end of every workload session BEFORE the independent cleanup. The ordering is
+     * read from the harness' own trace. The throw is injected (simulated), the root, the locks and the receipt are native.
+     */
+    public function testAnUnexpectedThrowInTheRetainedRootReportsItsReceiptAndDisposesBeforeTheCleanup(): void
+    {
+        $result = ProcessRunner::run(
+            ['bash', dirname(__DIR__, 2) . '/scripts/verify-consumer.sh'],
+            dirname(__DIR__, 2),
+            ['CONSUMER_VERIFY_MUTATION' => 'throw-in-root'] + self::environment(),
+        );
+
+        self::assertSame(1, $result['status'], $result['stderr']);
+        $stderr = $result['stderr'];
+        // A normal callback throw after a pending update: the root's receipt is the confirmed rollback, host action None
+        // (the receipt is native; only the throw is injected, and no native unknown-outcome fault is claimed).
+        $origin = strpos($stderr, 'the root raised ' . \Maatify\LanguageCore\Exception\LanguageStorageException::class . ' (Language storage operation failed (injected in the retained root).); receipt: None/RolledBack' . PHP_EOL);
+        $confirmed = strpos($stderr, 'the end of every workload session is confirmed');
+        $removed = strpos($stderr, 'the fixture tables are removed');
+        self::assertNotFalse($origin, 'the failure originates in the retained root and its receipt is reported: ' . $stderr);
+        self::assertNotFalse($confirmed, $stderr);
+        self::assertNotFalse($removed, $stderr);
+        self::assertTrue($origin < $confirmed && $confirmed < $removed, 'the root failure, then the confirmed end, then the cleanup: ' . $stderr);
+        self::assertSame(0, IntegrationDatabase::integer($this->pdo, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 'maa\\_language\\_core\\_%'"));
     }
 
     private function dropTables(): void

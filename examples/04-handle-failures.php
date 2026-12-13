@@ -29,13 +29,16 @@ use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSearchReader;
 $dsn = (string) getenv('LANGUAGE_CORE_EXAMPLE_DSN');
 $user = (string) getenv('LANGUAGE_CORE_EXAMPLE_USER');
 $password = (string) getenv('LANGUAGE_CORE_EXAMPLE_PASSWORD');
-$pdo = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$pdo = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]);
 
 $rows = $pdo->query('SELECT (SELECT COUNT(*) FROM `maa_language_core_languages`) + (SELECT COUNT(*) FROM `maa_language_core_language_settings`)');
-if ($rows === false || (int) $rows->fetchColumn() !== 0) {
+$existing = $rows === false ? false : $rows->fetchColumn();
+// Only an affirmative zero (native `0` or `'0'`) with the cursor confirmed closed is an empty registry.
+if ($rows === false || $rows->closeCursor() !== true || !($existing === 0 || $existing === '0')) {
     fwrite(STDERR, 'Example 04 requires an empty language registry; use a fresh development database.' . PHP_EOL);
     exit(1);
 }
+unset($rows);
 
 $service = new LanguageManagementService(new PdoLanguageRepository($pdo), new PdoLanguageSettingsRepository($pdo));
 $english = $service->createLanguage(new CreateLanguageCommand('English', 'en', TextDirectionEnum::Ltr, null));
@@ -67,7 +70,7 @@ echo 'error code of the first: ' . ($taken instanceof LanguageAlreadyExistsExcep
 // Boundary: the sort-order operations also run on a connection that does not throw. This call is a move that succeeds
 // (a no-op here) and leaves the error mode alone; a statement that fails on such a connection raises LanguageStorageException
 // (previous exception: the library's), never a false success. Real failures are proved in the integration tests.
-$silent = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT]);
+$silent = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]);
 $silentService = new LanguageManagementService(new PdoLanguageRepository($silent), new PdoLanguageSettingsRepository($silent));
 $silentService->updateLanguageSortOrder($english, 1);
 $preservedEnglish = (new PdoLanguageSearchReader($silent))->getById($english);

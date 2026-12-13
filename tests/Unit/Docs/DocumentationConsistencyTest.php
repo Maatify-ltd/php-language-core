@@ -225,22 +225,39 @@ final class DocumentationConsistencyTest extends TestCase
         return array_map(static fn(array $m): string => $m[1] . '|' . $m[2] . '|' . $m[3], $matches);
     }
 
-    public function testTheDocumentedTestMatrixIsExactlyTheFiveLegsOfTheWorkflow(): void
+    public function testTheDocumentedTestMatrixIsExactlyTheSevenLegsOfTheWorkflow(): void
     {
         self::assertSame(
-            ['8.4|latest|mariadb:11.8', '8.4|lowest|mariadb:11.8', '8.4|latest|mysql:8.4', '8.5|latest|mariadb:11.8', '8.5|latest|mysql:8.4'],
+            ['8.4|latest|mariadb:11.8', '8.4|lowest|mariadb:11.8', '8.4|latest|mysql:8.4', '8.5|latest|mariadb:11.8', '8.5|latest|mysql:8.4', '8.6|latest|mariadb:11.8', '8.6|latest|mysql:8.4'],
             self::workflowTestLegs(),
             'The workflow matrix changed: update the README, register row 18 and the sentences asserted below together with this list.',
         );
 
         $readme = (string) preg_replace('/\s+/', ' ', self::read('README.md'));
-        self::assertStringContainsString('`Tests` on five legs: PHP 8.4 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4, PHP 8.4 with the lowest dependencies on MariaDB 11.8, and PHP 8.5 with the latest dependencies on both', $readme);
+        self::assertStringContainsString('`Tests` on seven legs: PHP 8.4 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4, PHP 8.4 with the lowest dependencies on MariaDB 11.8, and PHP 8.5 and 8.6 with the latest dependencies on both', $readme);
         self::assertStringNotContainsString('`Tests` on PHP 8.4 (latest and lowest dependencies) and PHP 8.5 against', $readme);
         self::assertStringNotContainsString('(PHP 8.4 and 8.5, latest and lowest dependencies)', $readme);
 
         $row = self::registerRows()[18]['line'];
-        self::assertStringContainsString('five legs (PHP 8.4 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4, PHP 8.4 with the lowest dependencies on MariaDB 11.8 only, PHP 8.5 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4;', $row);
+        self::assertStringContainsString('seven legs (PHP 8.4 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4, PHP 8.4 with the lowest dependencies on MariaDB 11.8 only, PHP 8.5 and 8.6 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4;', $row);
         self::assertStringNotContainsString('PHP 8.4 and 8.5 with latest and lowest dependencies', $row, 'That wording implies lowest legs on both PHP minors and both engines.');
+    }
+
+    public function testLocalVerificationAndArchitectureDescribeTheActualPhpPolicy(): void
+    {
+        $contributing = self::read('CONTRIBUTING.md');
+        $architecture = self::read('ARCHITECTURE.md');
+        self::assertStringContainsString("composer config --unset platform.php\ncomposer update --prefer-dist", $contributing);
+        self::assertStringContainsString('retain `config.platform.php: 8.4.0`', $contributing);
+        self::assertStringContainsString('Stable PHP 8.4, 8.5 and 8.6', $contributing);
+        self::assertStringContainsString('PHP 8.6 with MySQL 8.4', $contributing);
+        self::assertStringNotContainsString('both supported PHP minors', $contributing);
+        foreach ([$contributing, $architecture] as $document) {
+            self::assertStringContainsString('^12.5 || ^13.4', $document);
+            self::assertStringContainsString('branch', $document);
+            self::assertStringContainsString('composer check-platform-reqs --no-dev', $document);
+        }
+        self::assertStringContainsString('Composer eligibility', $architecture);
     }
 
     public function testReadmeDoesNotClaimEveryJobVerifiesThePhpFloor(): void
@@ -269,8 +286,8 @@ final class DocumentationConsistencyTest extends TestCase
     {
         $reference = self::read('LANGUAGE_CORE_PACKAGE_REFERENCE.md');
 
-        self::assertStringContainsString('(`PdoStatements`, `LanguageRowMapper` and `LanguageDirectorySql` in `Repository\\Pdo` are `@internal`)', $reference);
-        foreach (['PdoStatements', 'LanguageRowMapper', 'LanguageDirectorySql'] as $helper) {
+        self::assertStringContainsString('(`PdoStatements`, `PdoMatchedUpdate`, `LanguageRowMapper` and `LanguageDirectorySql` in `Repository\\Pdo` are `@internal`)', $reference);
+        foreach (['PdoStatements', 'PdoMatchedUpdate', 'LanguageRowMapper', 'LanguageDirectorySql'] as $helper) {
             $doc = (new ReflectionClass('Maatify\\LanguageCore\\Repository\\Pdo\\' . $helper))->getDocComment();
             self::assertIsString($doc);
             self::assertStringContainsString('@internal', $doc, $helper . ' is documented as internal.');
@@ -363,10 +380,10 @@ final class DocumentationConsistencyTest extends TestCase
         return array_values(array_filter(self::publicPdoImplementations(), static fn(string $name): bool => preg_match('/[`\\\\]' . $name . '`/', $text) !== 1));
     }
 
-    public function testThePublicPdoImplementationsAreExactlyTheFiveTheReferenceInventories(): void
+    public function testThePublicPdoClassesAreExactlyTheSixTheReferenceInventories(): void
     {
         self::assertSame(
-            ['PdoLanguageContextQuery', 'PdoLanguageDirectoryReader', 'PdoLanguageRepository', 'PdoLanguageSearchReader', 'PdoLanguageSettingsRepository'],
+            ['LanguageCoreMatchedMutations', 'PdoLanguageContextQuery', 'PdoLanguageDirectoryReader', 'PdoLanguageRepository', 'PdoLanguageSearchReader', 'PdoLanguageSettingsRepository'],
             self::publicPdoImplementations(),
             'A class was added to or removed from src/Repository/Pdo: inventory it (or mark it @internal) in the Package Reference and here.',
         );
@@ -456,11 +473,11 @@ final class DocumentationConsistencyTest extends TestCase
         self::assertMatchesRegularExpression('/Open because:/', $row['line'], 'Row ' . $number . ' must state why it is open.');
     }
 
-    public function testRowTenKeepsTheMatchedTargetRaceOpenWithItsClosureCondition(): void
+    public function testRowTenRecordsTheMatchedTargetFixAndKeepsAcceptanceOpen(): void
     {
         $row = self::registerRows()[10];
         self::assertSame('PARTIAL', $row['status']);
-        foreach (['F07', '#1', 'autocommit', 'READ COMMITTED', 'Owner', 'qualified Persistence release', 'locking pre-read', 'GREEN', 'REPEATABLE READ'] as $evidence) {
+        foreach (['F07', 'DEC-014', 'settled locking lookup', 'GREEN', 'MariaDB 11.8', 'MySQL 8.4', 'Owner acceptance'] as $evidence) {
             self::assertStringContainsString($evidence, $row['line']);
         }
         self::assertStringContainsString('F07', $row['wave']);
@@ -560,8 +577,8 @@ final class DocumentationConsistencyTest extends TestCase
         $row = self::registerRows()[11]['line'];
 
         self::assertStringContainsString('#1017', $row);
-        self::assertStringContainsString('Stable `^1.1`', $row);
-        self::assertStringContainsString('DEC-011', $row);
+        self::assertStringContainsString('Stable `^1.2`', $row);
+        self::assertStringContainsString('DEC-014', $row);
     }
 
     public function testNoDocumentNamesTheRemovedUnguardedFallbackSetterOfTheRepository(): void
@@ -637,7 +654,7 @@ final class DocumentationConsistencyTest extends TestCase
         self::assertStringNotContainsString('exploratory', $decision);
 
         $harness = self::read('tests/Consumer/Lib/ConsumerChecks.php');
-        self::assertStringContainsString('(DEC-011)', $harness, 'The Stable range violation message names the decision in force.');
+        self::assertStringContainsString('(DEC-014)', $harness, 'The Stable range violation message names the decision in force.');
         self::assertStringNotContainsString('DEC-006', $harness);
 
         $register = self::read('docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md');

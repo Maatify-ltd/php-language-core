@@ -6,6 +6,7 @@ namespace Maatify\LanguageCore\Tests\Integration\Support;
 
 use Maatify\LanguageCore\Tests\Support\DisposableDatabaseGuard;
 use PDO;
+use Pdo\Mysql;
 use RuntimeException;
 
 /**
@@ -151,12 +152,27 @@ final class IntegrationDatabase
         return DisposableDatabaseGuard::DATABASE;
     }
 
-    private static function open(string $dsn, string $user, int $errorMode = PDO::ERRMODE_EXCEPTION): PDO
+    /**
+     * Every Integration connection is a qualified Host connection (an exact native `PDO`, multi-statements disabled at
+     * construction); only the schema installer, a fixture connection of its own, enables them.
+     */
+    private static function open(string $dsn, string $user, int $errorMode = PDO::ERRMODE_EXCEPTION, bool $multiStatements = false): PDO
     {
         return new PDO($dsn, $user, self::requiredEnv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [
             PDO::ATTR_ERRMODE => $errorMode,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            Mysql::ATTR_MULTI_STATEMENTS => $multiStatements,
         ]);
+    }
+
+    /**
+     * Applies the multi-statement schema file through a fixture connection of its own, after `connect()` vouched for the
+     * disposable instance in the same test. The workload connections never enable multi-statements.
+     */
+    public static function installSchema(string $sql): void
+    {
+        $fixture = self::open(self::requiredEnv('LANGUAGE_CORE_INTEGRATION_DB_DSN'), self::requiredEnv('LANGUAGE_CORE_INTEGRATION_DB_USER'), PDO::ERRMODE_EXCEPTION, true);
+        $fixture->exec($sql);
     }
 
     private static function requiredEnv(string $name): string

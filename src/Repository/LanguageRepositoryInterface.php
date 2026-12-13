@@ -21,12 +21,17 @@ use Maatify\LanguageCore\DTO\LanguageDTO;
  * Failures are raised, never returned. With the connection in `ERRMODE_EXCEPTION` a database error is the connection's
  * own `PDOException`, unchanged; in `ERRMODE_SILENT` or `ERRMODE_WARNING` it is a `LanguageStorageException` (for a failed
  * statement with the driver's error as its previous exception; in `ERRMODE_WARNING` a Host error handler that turns the
- * `E_WARNING` into an exception supplies the exception itself). A stored row that cannot be read as a language raises
+ * `E_WARNING` into an exception supplies the exception itself). The matched updates (`setActive`, `updateName`,
+ * `updateCode`, `clearFallbackLanguage`, the fallback write) keep the genuine first failure and decide from the
+ * persistence evidence instead: a library-detected or driver-returned failure is a `LanguageStorageException` whose
+ * previous exception is the real `maatify/php-persistence` exception (no driver `PDOException` is invented), an external
+ * or unattributed Throwable escapes unchanged. A stored row that cannot be read as a language raises
  * `LanguageStorageException` in every mode. Exact table: the Package Reference, Failure Handling.
  *
  * Every mutator reports whether a target row matched: `true` when the language exists, also when the values did not
- * change; `false` when no language has that id (decided by a locking read right after an update that changed no row; see
- * `PdoStatements::update()` for its locks).
+ * change; `false` when no language has that id (decided by a settled locking lookup before any UPDATE, through the shared
+ * `maatify/php-persistence` matched-mutation owner; see the Package Reference, Matched updates and connection
+ * qualification).
  */
 interface LanguageRepositoryInterface
 {
@@ -80,7 +85,7 @@ interface LanguageRepositoryInterface
      * Refuses a fallback id outside unsigned INT (0..4294967295) with `LanguageCoreInvalidArgumentException` before
      * any SQL or lock acquisition, even for a missing target. Zero remains a storable value; target ids used only
      * in WHERE keep their existing absence semantics. For valid stored ids,
-     * sets the fallback link unless it would close a cycle, deciding and writing as one operation that runs one fallback change at a time (the PDO implementation takes a connection-scoped named lock and reads the chain with locking reads, so two concurrent changes cannot both pass; see the Package Reference). `null`: the link would close a cycle, nothing is written. `false`: no such language. `true`: linked. A write failure is the connection's database error; an in-range fallback id that does not exist is rejected by the foreign key. A natural result is returned only after this call has proven the release of the lock it acquired: one release attempt, a scalar `1` or `'1'`, and a successful cursor close. A statement of this lock path whose `execute` or `fetch` fails is closed on a best-effort basis; a failure of the locking-read cursor close stops the chain. A primary failure keeps its original throwable even when the cleanup fails too; a cleanup-only failure is raised under the connection's failure policy (a `LanguageStorageException` for an unconfirmed result or a `false` close, the connection's own `PDOException` for a release that throws, or a Host warning handler's throwable). If acquisition or release is uncertain (for example its result cannot be read), no unproven lock is released, the call fails, and the caller must not reuse that connection or blindly retry (a failure after the write is not a rollback). A proven release proves the lock only: after any failure of the guarded lock path (after pre-SQL range validation), including one whose cleanup succeeded, the connection is uncertain and must not be reused for further database work.
+     * sets the fallback link unless it would close a cycle, deciding and writing as one operation that runs one fallback change at a time (the PDO implementation takes a connection-scoped named lock and reads the chain with locking reads, so two concurrent changes cannot both pass; see the Package Reference). `null`: the link would close a cycle, nothing is written. `false`: no such language. `true`: linked. A write failure is the connection's database error; an in-range fallback id that does not exist is rejected by the foreign key. A natural result is returned only after the release of the lock it acquired is proven (a scalar `1` or `'1'` and a successful cursor close). The lock is held in a `maatify/php-persistence` resource scope (subordinate inside the Host's root); acquisition, the locking reads and the release are trusted Host work, and the update is a matched mutation. After a failed update the release runs once, only if the persistence library proves the cleanup qualified (the update's own first failure with a confirmed rollback and idle end in Basic use, or a confirmed local undo inside the Host's root), and the connection is retired afterwards; after a failure of the trusted work (a lock wait timeout, for example) or an unqualified failure no release, rollback or retry follows: the lock's state is claimed only as proven (a failure before a proven acquisition promises no ownership, a release that could not be confirmed leaves it unknown, and a lock proven held stays held until the Host disposes of its session), and the connection must not be reused (`LanguageCoreMatchedMutations`: `isRetired()`, the historical `lastFailureEvidence()` and the root's own `settlement()`). A refused lock acquisition raises `LanguageStorageException`.
      */
     public function linkFallbackUnlessCycle(int $id, int $fallbackLanguageId): ?bool;
 
@@ -97,7 +102,7 @@ interface LanguageRepositoryInterface
     public function updateName(int $id, string $name): bool;
 
     /**
-     * Sets the code without the service checks (only the column limit and the literal-empty guard: an empty code or over 16 characters, or a code not valid UTF-8, raises `LanguageCoreInvalidArgumentException` before any statement, in every `sql_mode`); a code that is already taken raises `LanguageAlreadyExistsException` (previous exception: the driver error) in every error mode. `false`: no such language.
+     * Sets the code without the service checks (only the column limit and the literal-empty guard: an empty code or over 16 characters, or a code not valid UTF-8, raises `LanguageCoreInvalidArgumentException` before any statement, in every `sql_mode`); a code that is already taken raises `LanguageAlreadyExistsException` only when the persistence evidence verifies a duplicate key of the intended UPDATE execute (its previous exception is that same first failure: the original `PDOException` in exception mode, the persistence execution exception in silent/warning mode; never a driver fact that was not reported). Any other failure, a foreign-key error included, is never a duplicate. `false`: no such language.
      */
     public function updateCode(int $id, string $code): bool;
 }
