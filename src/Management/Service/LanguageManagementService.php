@@ -250,7 +250,7 @@ final readonly class LanguageManagementService
      *
      * @throws LanguageCoreInvalidArgumentException when the position is below 1
      * @throws LanguageNotFoundException when the id is below 1 or the language has no settings row
-     * @throws InvalidTransactionConfigurationException always, before any SQL, on a service composed with `$trustedWork` (see the constructor)
+     * @throws InvalidTransactionConfigurationException on a service composed with `$trustedWork` (see the constructor), after the input validation above and before any SQL
      */
     public function updateLanguageSortOrder(
         int $languageId,

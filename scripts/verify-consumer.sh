@@ -78,6 +78,10 @@ consumer_run() {
                 # An unexpected throw after a matched update (pending row locks): the harness must fail closed.
                 reader="$work/artifact/src/Repository/Pdo/PdoLanguageRepository.php"
                 sed -i.orig "s/return \$this->updateLanguage(\$id, \['is_active' => \$isActive ? 1 : 0\]);/\$done = \$this->updateLanguage(\$id, ['is_active' => \$isActive ? 1 : 0]); throw LanguageStorageException::statementFailed('injected after the update');/" "$reader" ;;
+            throw-in-root)
+                # An unexpected throw inside the retained Professional root, after its matched update (pending row locks).
+                reader="$work/artifact/src/Management/Service/LanguageManagementService.php"
+                sed -i.orig 's/if (!\$this->languageRepository->setActive(\$languageId, \$isActive)) {/$matched = $this->languageRepository->setActive($languageId, $isActive); if ($this->trustedWork !== null) { throw \\Maatify\\LanguageCore\\Exception\\LanguageStorageException::statementFailed("injected in the retained root"); } if (!$matched) {/' "$reader" ;;
             *)
                 echo "Unknown CONSUMER_VERIFY_MUTATION: $mutation" >&2
                 exit 64 ;;

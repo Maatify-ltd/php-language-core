@@ -8,6 +8,7 @@ declare(strict_types=1);
 use Composer\Autoload\ClassLoader;
 use Maatify\LanguageCore\Tests\Consumer\Lib\ConsumerChecks;
 use Maatify\LanguageCore\Tests\Consumer\Lib\RacingLanguageRepository;
+use Maatify\LanguageCore\Tests\Consumer\Lib\WorkloadDisposal;
 use Maatify\LanguageCore\DTO\LanguageDirectoryEntryDTO;
 use Maatify\LanguageCore\DTO\LanguageDTO;
 use Maatify\LanguageCore\Management\Criteria\LanguageSearchCriteria;
@@ -84,37 +85,63 @@ if (!in_array('maatify_it_' . $token, $databases, true)) {
 // The harness runs from the consumer project root (see scripts/verify-consumer.sh).
 require getcwd() . '/vendor/autoload.php';
 require __DIR__ . '/Lib/ConsumerChecks.php';
+require __DIR__ . '/Lib/WorkloadDisposal.php';
 require __DIR__ . '/Lib/RacingLanguageRepository.php';
 
+// Every workload connection of the run is registered by its server-side identity as soon as it exists, so the fail-closed exit
+// can account for all of them.
+$workloadSessions = [count_of($pdo, 'SELECT CONNECTION_ID()')];
+
 /**
- * The one fail-closed exit: the workload session (whose root or locks may be in an unknown state) is disposed of first and
- * its end confirmed, and only then are the package tables removed through the independent fixture connection (with a short
- * lock wait so cleanup can never block the harness). Nothing more runs on the workload connection, and the primary failure
- * is already on stderr; a failed cleanup never replaces it.
+ * The one fail-closed exit: every workload session of the run (whose root or locks may be in an unknown state) is disposed
+ * of first, and the package tables are removed through the independent fixture connection only after the end of ALL of
+ * them is affirmatively confirmed by the server (the count of live sessions is the integer 0). An unavailable probe, an
+ * invalid answer, an exhausted budget or an unknown session is not proof: the cleanup is then skipped and the disposable
+ * instance is left to the orchestration. Nothing more runs on a workload connection, and the primary failure is already
+ * on stderr; a failed cleanup never replaces it.
  */
 function failClosed(string $message): never
 {
     fwrite(STDERR, 'Consumer harness failed: ' . $message . PHP_EOL);
 
     $fixture = $GLOBALS['fixture'] ?? null;
-    $session = $GLOBALS['workloadSession'] ?? null;
-    if ($fixture instanceof PDO) {
+    $sessions = $GLOBALS['workloadSessions'] ?? [];
+    if ($fixture instanceof PDO && is_array($sessions)) {
         try {
-            if (is_int($session)) {
-                $fixture->exec('KILL ' . $session);
-                for ($attempt = 0; $attempt < 100; ++$attempt) {
+            $ran = WorkloadDisposal::cleanUpAfterConfirmedEnd(
+                array_values($sessions),
+                static function (int $session) use ($fixture): void {
+                    $fixture->exec('KILL ' . $session);
+                },
+                static function (int $session) use ($fixture): ?int {
                     $alive = $fixture->query('SELECT COUNT(*) FROM information_schema.processlist WHERE id = ' . $session);
-                    if ($alive === false || (int) $alive->fetchColumn() === 0) {
-                        break;
+                    $count = $alive === false ? false : $alive->fetchColumn();
+
+                    if (is_int($count)) {
+                        return $count;
                     }
+
+                    return is_string($count) && preg_match('/^(0|[1-9][0-9]*)$/', $count) === 1 ? (int) $count : null;
+                },
+                100,
+                static function (): void {
                     usleep(50_000);
-                }
+                },
+                static function () use ($fixture): void {
+                    fwrite(STDERR, 'Consumer harness: the end of every workload session is confirmed; removing the fixture tables' . PHP_EOL);
+                    $fixture->exec('SET SESSION lock_wait_timeout = 5');
+                    dropTables($fixture);
+                    fwrite(STDERR, 'Consumer harness: the fixture tables are removed' . PHP_EOL);
+                },
+            );
+            if (!$ran) {
+                fwrite(STDERR, 'Consumer harness: the end of the workload sessions is NOT confirmed; the fixture cleanup is skipped and the disposable instance is left to the orchestration' . PHP_EOL);
             }
-            $fixture->exec('SET SESSION lock_wait_timeout = 5');
-            dropTables($fixture);
         } catch (Throwable) {
             // The disposable database of the run is removed by the orchestration anyway.
         }
+    } else {
+        fwrite(STDERR, 'Consumer harness: no workload session is known; the fixture cleanup is skipped' . PHP_EOL);
     }
 
     exit(1);
@@ -154,15 +181,32 @@ function check(bool $condition, string $message): void
     }
 }
 
-/** The number a single-value query returns (a count); a failed query fails the harness. */
+/**
+ * The number a single-value query returns (a count). It is also trusted-work code of a root (`hostWork`), so it follows that
+ * contract: a failed query, a missing or non-integer value and a cursor that is not confirmed closed all THROW (the root
+ * then reports its own receipt), and nothing follows a failed read.
+ */
 function count_of(PDO $pdo, string $sql): int
 {
     $statement = $pdo->query($sql);
     if ($statement === false) {
-        fail('the query failed: ' . $sql);
+        throw new RuntimeException('the query failed: ' . $sql);
     }
 
-    return (int) $statement->fetchColumn();
+    $value = $statement->fetchColumn();
+    if ($statement->closeCursor() !== true) {
+        throw new RuntimeException('the cursor of the query was not confirmed closed: ' . $sql);
+    }
+
+    if (is_int($value)) {
+        return $value;
+    }
+
+    if (!is_string($value) || preg_match('/^(0|[1-9][0-9]*)$/', $value) !== 1) {
+        throw new RuntimeException('the query did not return an integer: ' . $sql);
+    }
+
+    return (int) $value;
 }
 
 /**
@@ -197,7 +241,7 @@ function throws(string $expected, callable $action, string $message): Throwable
 
 // ---- No hidden Host dependency -------------------------------------------------------------------------------------
 
-// The installed set equals the declared closure (php-persistence in the Stable ^1.1 range, DEC-011).
+// The installed set equals the declared closure (php-persistence in the Stable ^1.2 range, DEC-014).
 $installed = ConsumerChecks::installedFromJson((string) file_get_contents(getcwd() . '/vendor/composer/installed.json'));
 $problems = ConsumerChecks::closureProblems($installed);
 check($problems === [], 'the installed closure is not the declared one: ' . implode(' | ', $problems));
@@ -244,7 +288,6 @@ function dropTables(PDO $pdo): void
 }
 
 dropTables($fixture);
-$workloadSession = count_of($pdo, 'SELECT CONNECTION_ID()');
 {
     $fixture->exec((string) file_get_contents($schema));
     foreach (TABLES as $table) {
@@ -438,6 +481,7 @@ $workloadSession = count_of($pdo, 'SELECT CONNECTION_ID()');
     // Concurrency, with two real connections and the installed public API only (no sleeps, no timing).
     $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false];
     $other = new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), $options);
+    $workloadSessions[] = count_of($other, 'SELECT CONNECTION_ID()');
     $otherService = new LanguageManagementService(new PdoLanguageRepository($other), new PdoLanguageSettingsRepository($other));
 
     // (a) Same-code race: both writers pass the existence check; the other writer commits first; the late insert is
@@ -479,6 +523,7 @@ $workloadSession = count_of($pdo, 'SELECT CONNECTION_ID()');
 
     // A connection that does not throw runs the sort-order operations (H11): a move succeeds and leaves the error mode alone.
     $silent = new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]);
+    $workloadSessions[] = count_of($silent, 'SELECT CONNECTION_ID()');
     $silentService = new LanguageManagementService(new PdoLanguageRepository($silent), new PdoLanguageSettingsRepository($silent));
     $silentService->updateLanguageSortOrder($en, 1);
     check(entry($search, $en)->sortOrder === 1 && entry($search, $mover)->sortOrder === 2, 'a sort-order move on a silent connection did not take effect');

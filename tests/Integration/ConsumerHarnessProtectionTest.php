@@ -149,6 +149,32 @@ final class ConsumerHarnessProtectionTest extends TestCase
         self::assertSame(0, IntegrationDatabase::integer($this->pdo, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 'maa\\_language\\_core\\_%'"), 'the workload session was disposed of before the independent cleanup removed the tables');
     }
 
+    /**
+     * The retained-root witness (not a Basic update): the injected throw leaves the Professional root, which reports its own
+     * receipt; the harness then confirms the end of every workload session BEFORE the independent cleanup. The ordering is
+     * read from the harness' own trace. The throw is injected (simulated), the root, the locks and the receipt are native.
+     */
+    public function testAnUnexpectedThrowInTheRetainedRootReportsItsReceiptAndDisposesBeforeTheCleanup(): void
+    {
+        $result = ProcessRunner::run(
+            ['bash', dirname(__DIR__, 2) . '/scripts/verify-consumer.sh'],
+            dirname(__DIR__, 2),
+            ['CONSUMER_VERIFY_MUTATION' => 'throw-in-root'] + self::environment(),
+        );
+
+        self::assertSame(1, $result['status'], $result['stderr']);
+        $stderr = $result['stderr'];
+        $origin = strpos($stderr, 'the root raised ' . \Maatify\LanguageCore\Exception\LanguageStorageException::class . ' (Language storage operation failed (injected in the retained root).); receipt: ');
+        $confirmed = strpos($stderr, 'the end of every workload session is confirmed');
+        $removed = strpos($stderr, 'the fixture tables are removed');
+        self::assertNotFalse($origin, 'the failure originates in the retained root and its receipt is reported: ' . $stderr);
+        self::assertStringNotContainsString('receipt: none', $stderr);
+        self::assertNotFalse($confirmed, $stderr);
+        self::assertNotFalse($removed, $stderr);
+        self::assertTrue($origin < $confirmed && $confirmed < $removed, 'the root failure, then the confirmed end, then the cleanup: ' . $stderr);
+        self::assertSame(0, IntegrationDatabase::integer($this->pdo, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 'maa\\_language\\_core\\_%'"));
+    }
+
     private function dropTables(): void
     {
         IntegrationDatabase::dropTable($this->pdo, 'maa_language_core_language_settings');

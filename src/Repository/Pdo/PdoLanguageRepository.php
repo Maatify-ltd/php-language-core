@@ -68,10 +68,12 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
                 'is_active' => $isActive ? 1 : 0,
                 'fallback_language_id' => $fallbackLanguageId,
             ]);
-            PdoStatements::closeCursor($stmt, 'insert cursor');
         } catch (\PDOException|LanguageStorageException $e) {
             throw $this->duplicateCodeOrOriginal($e, $code);
         }
+
+        // Outside the duplicate classification: the INSERT already succeeded, so a close failure is never a duplicate code.
+        PdoStatements::closeCursor($stmt, 'insert cursor');
 
         $rawId = $this->pdo->lastInsertId();
         $id = (int) $rawId;

@@ -111,6 +111,45 @@ final class PdoInsertIdentityTest extends TestCase
         }
     }
 
+    /**
+     * Simulated (not native) evidence: a successful INSERT followed by a close that throws the duplicate-key driver error
+     * must propagate that exact failure, never become a duplicate code, and never reach another statement or id read.
+     */
+    public function test_a_close_failure_after_a_successful_insert_is_never_classified_as_a_duplicate(): void
+    {
+        $original = new PDOException('close failed');
+        $original->errorInfo = ['23000', 1062, 'Duplicate entry'];
+        $statement = $this->createMock(PDOStatement::class);
+        $statement->expects(self::once())->method('execute')->willReturn(true);
+        $statement->expects(self::once())->method('closeCursor')->willThrowException($original);
+        $pdo = $this->createMock(PDO::class);
+        $pdo->expects(self::once())->method('prepare')->willReturn($statement);
+        $pdo->expects(self::never())->method('lastInsertId');
+        $pdo->expects(self::never())->method('exec');
+
+        try {
+            (new PdoLanguageRepository($pdo))->create('New', 'ne', true, null);
+            self::fail('Expected the close failure');
+        } catch (PDOException $failure) {
+            self::assertSame($original, $failure);
+        }
+    }
+
+    /** Simulated evidence: a close the driver reports as failed is a storage failure, not a duplicate, and no id is read. */
+    public function test_a_failed_close_after_a_successful_insert_is_a_storage_failure(): void
+    {
+        $statement = $this->createMock(PDOStatement::class);
+        $statement->expects(self::once())->method('execute')->willReturn(true);
+        $statement->expects(self::once())->method('closeCursor')->willReturn(false);
+        $pdo = $this->createMock(PDO::class);
+        $pdo->expects(self::once())->method('prepare')->willReturn($statement);
+        $pdo->expects(self::never())->method('lastInsertId');
+
+        $this->expectException(LanguageStorageException::class);
+        $this->expectExceptionMessage('insert cursor');
+        (new PdoLanguageRepository($pdo))->create('New', 'ne', true, null);
+    }
+
     /** An INSERT that really reaches execute once; no simulated INSERT failure can mask an identity failure. */
     private function successfulInsert(): PDOStatement
     {

@@ -58,11 +58,17 @@ $pdo = new PDO(
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false],
 );
 
+// The one raw read before the root: its cursor is closed affirmatively, so no open result outlives it.
 $rows = $pdo->query('SELECT (SELECT COUNT(*) FROM `maa_language_core_languages`) + (SELECT COUNT(*) FROM `maa_language_core_language_settings`)');
-if ($rows === false || (int) $rows->fetchColumn() !== 0) {
+$existing = $rows === false ? false : $rows->fetchColumn();
+if ($rows === false || $rows->closeCursor() !== true) {
+    stop('the registry check could not be completed and its cursor closed');
+}
+if ((int) $existing !== 0) {
     fwrite(STDERR, 'Example 05 requires an empty language registry; use a fresh development database.' . PHP_EOL);
     exit(1);
 }
+unset($rows);
 
 $languages = new PdoLanguageRepository($pdo);
 $owner = LanguageCoreMatchedMutations::for($pdo)->owner();
