@@ -79,6 +79,7 @@ final class PdoInsertIdentityTest extends TestCase
     public function test_service_never_mutates_settings_after_the_repository_rejects_an_identity(string|false $rawId): void
     {
         $lookup = $this->createStub(PDOStatement::class);
+        $lookup->method('closeCursor')->willReturn(true);
         $lookup->method('execute')->willReturn(true);
         $lookup->method('fetch')->willReturn(false);
         $lookup->method('errorCode')->willReturn('00000');
@@ -114,6 +115,7 @@ final class PdoInsertIdentityTest extends TestCase
     private function successfulInsert(): PDOStatement
     {
         $statement = $this->createMock(PDOStatement::class);
+        $statement->method('closeCursor')->willReturn(true);
         $statement->expects(self::once())->method('execute')->with([
             'name' => 'New', 'code' => 'ne', 'is_active' => 1, 'fallback_language_id' => null,
         ])->willReturn(true);

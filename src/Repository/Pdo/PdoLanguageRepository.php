@@ -68,6 +68,7 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
                 'is_active' => $isActive ? 1 : 0,
                 'fallback_language_id' => $fallbackLanguageId,
             ]);
+            PdoStatements::closeCursor($stmt, 'insert cursor');
         } catch (\PDOException|LanguageStorageException $e) {
             throw $this->duplicateCodeOrOriginal($e, $code);
         }
@@ -93,6 +94,7 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
         PdoStatements::execute($stmt, ['id' => $id]);
 
         $row = PdoStatements::fetchRow($stmt);
+        PdoStatements::closeCursor($stmt, 'language read cursor');
         if ($row === null) {
             return null;
         }
@@ -111,6 +113,7 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
         PdoStatements::execute($stmt, ['id' => $id]);
 
         $row = PdoStatements::fetchRow($stmt);
+        PdoStatements::closeCursor($stmt, 'language read cursor');
         if ($row === null) {
             return null;
         }
@@ -129,6 +132,7 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
         PdoStatements::execute($stmt, ['code' => $code]);
 
         $row = PdoStatements::fetchRow($stmt);
+        PdoStatements::closeCursor($stmt, 'language read cursor');
         if ($row === null) {
             return null;
         }
@@ -144,7 +148,10 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
 
         $stmt = PdoStatements::query($this->pdo, $sql);
 
-        return new LanguageCollectionDTO(array_map(LanguageRowMapper::language(...), PdoStatements::allRows($stmt)));
+        $rows = PdoStatements::allRows($stmt);
+        PdoStatements::closeCursor($stmt, 'language read cursor');
+
+        return new LanguageCollectionDTO(array_map(LanguageRowMapper::language(...), $rows));
     }
 
     public function setActive(int $id, bool $isActive): bool
@@ -223,9 +230,7 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
 
     private function closeLockCursor(PDOStatement $statement, string $operation): void
     {
-        if ($statement->closeCursor() === false) {
-            throw LanguageStorageException::statementFailed($operation);
-        }
+        PdoStatements::closeCursor($statement, $operation);
     }
 
     /**

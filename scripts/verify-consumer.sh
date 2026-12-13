@@ -74,6 +74,10 @@ consumer_run() {
                 sed -i.orig 's/WHERE l.is_active = 1 ORDER BY l.id ASC/WHERE l.is_active = 1 ORDER BY s.sort_order ASC/' "$reader" ;;
             default-without-fallback-filter)
                 sed -i.orig 's/ AND l.fallback_language_id IS NULL ORDER BY/ ORDER BY/' "$reader" ;;
+            throw-after-update)
+                # An unexpected throw after a matched update (pending row locks): the harness must fail closed.
+                reader="$work/artifact/src/Repository/Pdo/PdoLanguageRepository.php"
+                sed -i.orig "s/return \$this->updateLanguage(\$id, \['is_active' => \$isActive ? 1 : 0\]);/\$done = \$this->updateLanguage(\$id, ['is_active' => \$isActive ? 1 : 0]); throw LanguageStorageException::statementFailed('injected after the update');/" "$reader" ;;
             *)
                 echo "Unknown CONSUMER_VERIFY_MUTATION: $mutation" >&2
                 exit 64 ;;

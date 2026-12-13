@@ -136,6 +136,19 @@ final class ConsumerHarnessProtectionTest extends TestCase
         self::assertStringContainsString($expectedMessage, $result['stderr']);
     }
 
+    public function testAnUnexpectedThrowAfterAnUpdateFailsClosedAndLeavesNoTablesBehind(): void
+    {
+        $result = ProcessRunner::run(
+            ['bash', dirname(__DIR__, 2) . '/scripts/verify-consumer.sh'],
+            dirname(__DIR__, 2),
+            ['CONSUMER_VERIFY_MUTATION' => 'throw-after-update'] + self::environment(),
+        );
+
+        self::assertSame(1, $result['status'], $result['stderr']);
+        self::assertStringContainsString('injected after the update', $result['stderr']);
+        self::assertSame(0, IntegrationDatabase::integer($this->pdo, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 'maa\\_language\\_core\\_%'"), 'the workload session was disposed of before the independent cleanup removed the tables');
+    }
+
     private function dropTables(): void
     {
         IntegrationDatabase::dropTable($this->pdo, 'maa_language_core_language_settings');

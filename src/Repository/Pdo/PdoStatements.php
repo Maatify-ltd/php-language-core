@@ -188,6 +188,19 @@ final class PdoStatements
         throw LanguageStorageException::unreadableRow($table);
     }
 
+    /**
+     * Confirms the end of a statement's cursor: a `closeCursor()` that returns `false` is a failure, never a result. Trusted
+     * `hostWork` and every participating raw operation must leave no open cursor and must raise a failed close.
+     *
+     * @throws LanguageStorageException
+     */
+    public static function closeCursor(PDOStatement $statement, string $operation): void
+    {
+        if ($statement->closeCursor() === false) {
+            throw LanguageStorageException::statementFailed($operation);
+        }
+    }
+
     private static function assertNoReadError(PDOStatement $statement): void
     {
         $code = $statement->errorCode();

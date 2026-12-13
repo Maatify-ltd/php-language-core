@@ -20,6 +20,7 @@ use Maatify\LanguageCore\Exception\LanguageNotFoundException;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
 use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
+use Maatify\PhpPersistence\Transaction\Repository\PdoBoundMatchedMutationTransaction;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
 use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
@@ -85,19 +86,31 @@ require getcwd() . '/vendor/autoload.php';
 require __DIR__ . '/Lib/ConsumerChecks.php';
 require __DIR__ . '/Lib/RacingLanguageRepository.php';
 
-function fail(string $message): never
+/**
+ * The one fail-closed exit: the workload session (whose root or locks may be in an unknown state) is disposed of first and
+ * its end confirmed, and only then are the package tables removed through the independent fixture connection (with a short
+ * lock wait so cleanup can never block the harness). Nothing more runs on the workload connection, and the primary failure
+ * is already on stderr; a failed cleanup never replaces it.
+ */
+function failClosed(string $message): never
 {
     fwrite(STDERR, 'Consumer harness failed: ' . $message . PHP_EOL);
 
-    // Fail closed: the workload session (whose root or locks may be in an unknown state) is disposed of first, and only
-    // then is the fixture removed through its own independent connection. Nothing more runs on the workload connection.
     $fixture = $GLOBALS['fixture'] ?? null;
     $session = $GLOBALS['workloadSession'] ?? null;
     if ($fixture instanceof PDO) {
         try {
             if (is_int($session)) {
                 $fixture->exec('KILL ' . $session);
+                for ($attempt = 0; $attempt < 100; ++$attempt) {
+                    $alive = $fixture->query('SELECT COUNT(*) FROM information_schema.processlist WHERE id = ' . $session);
+                    if ($alive === false || (int) $alive->fetchColumn() === 0) {
+                        break;
+                    }
+                    usleep(50_000);
+                }
             }
+            $fixture->exec('SET SESSION lock_wait_timeout = 5');
             dropTables($fixture);
         } catch (Throwable) {
             // The disposable database of the run is removed by the orchestration anyway.
@@ -105,6 +118,33 @@ function fail(string $message): never
     }
 
     exit(1);
+}
+
+function fail(string $message): never
+{
+    failClosed($message);
+}
+
+set_exception_handler(static function (Throwable $unexpected): never {
+    failClosed('unexpected ' . $unexpected::class . ': ' . $unexpected->getMessage());
+});
+
+/**
+ * Runs a retained root and reads its own receipt on return and on throw. On an unexpected throw the receipt is reported and
+ * the harness fails closed at once (the connection is never reused); `$allowed` is the one throw the scenario expects.
+ */
+function runRoot(PdoBoundMatchedMutationTransaction $root, callable $unit, ?Throwable $allowed = null): void
+{
+    try {
+        $root->run($unit);
+    } catch (Throwable $thrown) {
+        if ($allowed !== null && $thrown === $allowed) {
+            return;
+        }
+
+        $receipt = $root->failureOf($thrown);
+        failClosed('the root raised ' . $thrown::class . ' (' . $thrown->getMessage() . '); receipt: ' . ($receipt === null ? 'none' : $receipt->hostAction->name . '/' . $receipt->transactionOutcome->name));
+    }
 }
 
 function check(bool $condition, string $message): void
@@ -205,7 +245,7 @@ function dropTables(PDO $pdo): void
 
 dropTables($fixture);
 $workloadSession = count_of($pdo, 'SELECT CONNECTION_ID()');
-try {
+{
     $fixture->exec((string) file_get_contents($schema));
     foreach (TABLES as $table) {
         check(count_of($pdo, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '" . $table . "'") === 1, 'the installed schema did not create ' . $table);
@@ -353,7 +393,7 @@ try {
     $owner = LanguageCoreMatchedMutations::for($pdo)->owner();
     $professional = new LanguageManagementService($languages, new PdoLanguageSettingsRepository($pdo), static fn(callable $work): mixed => $owner->hostWork($work));
     $root = $owner->newTransaction();
-    $root->run(static function () use ($professional, $owner, $pdo): void {
+    runRoot($root, static function () use ($professional, $owner, $pdo): void {
         $italian = $professional->createLanguage(new CreateLanguageCommand('Italian', 'it', TextDirectionEnum::Ltr, null));
         check($owner->hostWork(static fn(): int => count_of($pdo, "SELECT COUNT(*) FROM maa_language_core_languages WHERE code = 'it'")) === 1, 'dependent work sees the pending creation inside the root');
         $professional->updateLanguageName($italian, 'Italiano');
@@ -372,22 +412,16 @@ try {
 
     $expected = new RuntimeException('the unit is rejected');
     $rejected = $owner->newTransaction();
-    $caught = null;
-    try {
-        $rejected->run(static function () use ($professional, $expected): void {
-            try {
-                $professional->updateLanguageName(999999, 'Nobody');
-                fail('a missing language was updated');
-            } catch (LanguageNotFoundException) {
-                // The service's own pre-read found nothing, as in Basic use.
-            }
+    runRoot($rejected, static function () use ($professional, $expected): void {
+        try {
+            $professional->updateLanguageName(999999, 'Nobody');
+            fail('a missing language was updated');
+        } catch (LanguageNotFoundException) {
+            // The service's own pre-read found nothing, as in Basic use.
+        }
 
-            throw $expected;
-        });
-    } catch (Throwable $thrown) {
-        $caught = $thrown;
-    }
-    check($caught === $expected, 'the root rethrows the exact first failure');
+        throw $expected;
+    }, $expected);
     $rolledBack = $rejected->failureOf($expected);
     check($rolledBack?->hostAction === TransactionAttemptHostActionEnum::None && $rolledBack->transactionOutcome === TransactionAttemptTransactionOutcomeEnum::RolledBack, 'the root receipt of the failure says rolled back and usable');
     check(!$pdo->inTransaction(), 'the root ended its transaction');
@@ -466,9 +500,10 @@ try {
     check(count($context->listAllWithContext()->items) === 2000, 'listAllWithContext returns every language');
     check(count($context->listActiveWithContext()->items) === $active(), 'listActiveWithContext returns every active language');
     check($search->count(new LanguageSearchCriteria(isActive: true)) === $active(), 'count agrees with the search');
-} finally {
-    dropTables($fixture);
 }
+
+// Success path only: an unexpected throw or a failed check never reaches here (see failClosed).
+dropTables($fixture);
 
 // Residue: the package tables are gone and nothing else of the package is left in the database.
 check(count_of($pdo, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE 'maa\\_language\\_core\\_%'") === 0, 'the harness left package tables behind');

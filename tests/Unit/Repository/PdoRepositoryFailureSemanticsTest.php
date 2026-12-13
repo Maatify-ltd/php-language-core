@@ -77,6 +77,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
     {
         foreach ([null, 7] as $initial) {
             $statement = $this->createStub(PDOStatement::class);
+            $statement->method('closeCursor')->willReturn(true);
             $statement->method('execute')->willReturn(true);
             $pdo = $this->createMock(PDO::class);
             $pdo->expects(self::once())->method('prepare')->willReturn($statement);
@@ -121,6 +122,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
     public function test_a_statement_that_fails_to_execute_raises_a_storage_exception(): void
     {
         $statement = $this->createStub(PDOStatement::class);
+        $statement->method('closeCursor')->willReturn(true);
         $statement->method('execute')->willReturn(false);
         $pdo = $this->createStub(PDO::class);
         $pdo->method('prepare')->willReturn($statement);
@@ -161,6 +163,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
     public function test_an_empty_name_or_code_is_refused_before_any_statement_is_run(): void
     {
         $statement = $this->createMock(PDOStatement::class);
+        $statement->method('closeCursor')->willReturn(true);
         $statement->expects(self::never())->method('execute');
 
         $pdo = $this->createMock(PDO::class);
@@ -348,6 +351,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
     public function test_a_duplicate_key_on_create_is_recognised_when_the_statement_fails_without_an_exception(): void
     {
         $statement = $this->createStub(PDOStatement::class);
+        $statement->method('closeCursor')->willReturn(true);
         $statement->method('execute')->willReturn(false);
         $statement->method('errorInfo')->willReturn(['23000', 1062, 'Duplicate entry']);
         $pdo = $this->createStub(PDO::class);
@@ -369,6 +373,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
     public function test_a_foreign_key_error_without_an_exception_is_a_storage_failure_not_a_duplicate_code(): void
     {
         $statement = $this->createStub(PDOStatement::class);
+        $statement->method('closeCursor')->willReturn(true);
         $statement->method('execute')->willReturn(false);
         $statement->method('errorInfo')->willReturn(['23000', 1452, 'a foreign key constraint fails']);
         $pdo = $this->createStub(PDO::class);
@@ -455,6 +460,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
     private function statement(array $rows = [], int $rowCount = 0, string|false $column = false, string $errorCode = '00000'): PDOStatement
     {
         $statement = $this->createStub(PDOStatement::class);
+        $statement->method('closeCursor')->willReturn(true);
         $statement->method('errorCode')->willReturn($errorCode);
         $statement->method('execute')->willReturn(true);
         $statement->method('rowCount')->willReturn($rowCount);
@@ -472,6 +478,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
             $exception->errorInfo = ['23000', $driverCode, 'duplicate'];
         }
         $statement = $this->createStub(PDOStatement::class);
+        $statement->method('closeCursor')->willReturn(true);
         $statement->method('execute')->willThrowException($exception);
 
         return $statement;

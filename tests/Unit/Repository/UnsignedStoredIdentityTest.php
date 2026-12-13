@@ -66,6 +66,7 @@ final class UnsignedStoredIdentityTest extends TestCase
     public function test_valid_stored_ids_reach_upsert_and_create_without_a_lower_storage_cap(int $id): void
     {
         $insert = $this->createMock(PDOStatement::class);
+        $insert->method('closeCursor')->willReturn(true);
         $insert->expects(self::once())->method('execute')->with([
             'name' => 'New', 'code' => 'ne', 'is_active' => 1, 'fallback_language_id' => $id,
         ])->willReturn(true);
@@ -75,6 +76,8 @@ final class UnsignedStoredIdentityTest extends TestCase
         self::assertSame(1, (new PdoLanguageRepository($pdo))->create('New', 'ne', true, $id));
 
         $upsert = $this->createMock(PDOStatement::class);
+
+        $upsert->method('closeCursor')->willReturn(true);
         $upsert->expects(self::once())->method('execute')->with([
             'language_id' => $id, 'direction' => 'ltr', 'icon' => null, 'update_direction' => 'ltr', 'update_icon' => null,
         ])->willReturn(true);

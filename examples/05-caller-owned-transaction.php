@@ -91,10 +91,15 @@ if ($leftover !== null) {
 echo 'rolled back: true' . PHP_EOL;
 
 $unit = $owner->newTransaction();
-$unit->run(static function () use ($service): void {
+$unexpected = thrownBy(static fn() => $unit->run(static function () use ($service): void {
     $spanish = $service->createLanguage(new CreateLanguageCommand('Spanish', 'es', TextDirectionEnum::Ltr, null));
     $service->updateLanguageName($spanish, 'Español');
-});
+}));
+if ($unexpected !== null) {
+    // Read the retained root's receipt, then stop at once: the connection is not reused.
+    $failed = $unit->failureOf($unexpected);
+    stop('the unit raised ' . $unexpected::class . '; root receipt ' . ($failed === null ? 'none' : $failed->hostAction->name . '/' . $failed->transactionOutcome->name));
+}
 $receipt = $unit->settlement();
 if ($receipt?->hostAction !== TransactionAttemptHostActionEnum::None || $receipt->transactionOutcome !== TransactionAttemptTransactionOutcomeEnum::Committed) {
     stop('the commit was not confirmed');
@@ -107,18 +112,12 @@ echo 'committed: true' . PHP_EOL;
 
 // Boundary: a raw transaction is not joined by a matched update. It is refused before any write and stays yours.
 $pdo->beginTransaction();
-$refused = false;
-try {
-    $languages->updateName($stored->id, 'Other');
-} catch (InvalidTransactionConfigurationException) {
-    $refused = true;
-}
-$stillOpen = $pdo->inTransaction();
-$pdo->rollBack();
-echo 'raw transaction: refused=' . var_export($refused, true) . ' open=' . var_export($stillOpen, true) . PHP_EOL;
-
-// Without any transaction (autocommit) each matched update is stored by its own settlement.
-
-if (!$refused || !$stillOpen || $pdo->inTransaction()) {
+$other = thrownBy(static fn() => $languages->updateName($stored->id, 'Other'));
+if (!$other instanceof InvalidTransactionConfigurationException || !$pdo->inTransaction()) {
+    // The known refusal and the raw transaction's ownership are not established: no rollback is issued, nothing else runs.
     stop('the raw transaction was not refused and left to its owner');
 }
+$pdo->rollBack();
+echo 'raw transaction: refused=true open=true' . PHP_EOL;
+
+// Without any transaction (autocommit) each matched update is stored by its own settlement.

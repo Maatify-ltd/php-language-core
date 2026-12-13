@@ -378,7 +378,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
     }
 
     #[DataProvider('modes')]
-    public function test_a_session_lost_before_the_fallback_runs_fails_in_trusted_work_in_every_mode_and_retires_the_connection(int $mode): void
+    public function test_a_session_lost_before_the_fallback_runs_is_an_admission_failure_in_every_mode_and_retires_the_connection(int $mode): void
     {
         $id = $this->addLanguage('Target', 'tg');
         $other = $this->addLanguage('Other', 'ot');
@@ -392,9 +392,9 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         $repository = new PdoLanguageRepository($pdo);
 
         $failure = $this->capture(static fn(): ?bool => $repository->linkFallbackUnlessCycle($id, $other), \Throwable::class);
-        self::assertTrue($failure instanceof PDOException || $failure instanceof LanguageStorageException || $failure instanceof \Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException, 'a failure of the trusted work, never a result');
+        self::assertTrue($failure instanceof PDOException || $failure instanceof LanguageStorageException || $failure instanceof \Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException, 'an admission failure, never a result');
 
-        self::assertTrue(LanguageCoreMatchedMutations::for($pdo)->isRetired(), 'a failed trusted-work read or acquisition stops the resource');
+        self::assertTrue(LanguageCoreMatchedMutations::for($pdo)->isRetired(), 'a connection lost before admission stops the resource (this is admission, not evidence of an acquisition, fetch or close failure; those are covered by the helper and release witnesses)');
         self::assertNull(IntegrationDatabase::scalar($this->pdo, 'SELECT fallback_language_id FROM maa_language_core_languages WHERE id = ' . $id), 'no UPDATE could be sent');
     }
 
@@ -435,9 +435,11 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         $owner = $gate->owner();
         $operation = PdoMatchedUpdate::operation();
         $primary = null;
+        $cleanupCalls = 0;
+        $secondary = null;
 
-        $thrown = $this->capture(static function () use ($owner, $gate, $operation, $release, $repository, $id, $pdo, &$primary): mixed {
-            return $owner->scope(static function (\Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner $scope) use ($gate, $operation, $release, $repository, $id, $pdo, &$primary): bool {
+        $thrown = $this->capture(static function () use ($owner, $gate, $operation, $release, $repository, $id, $pdo, &$primary, &$cleanupCalls, &$secondary): mixed {
+            return $owner->scope(static function (\Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner $scope) use ($gate, $operation, $release, $repository, $id, $pdo, &$primary, &$cleanupCalls, &$secondary): bool {
                 $gate->adoptSchema($scope);
                 $plan = $gate->plan('maa_language_core_languages', 'id', ['name', 'code', 'is_active', 'fallback_language_id']);
                 try {
@@ -447,13 +449,25 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
                 } catch (\Throwable $first) {
                     $primary = $first;
                     self::assertTrue($operation->isOwnFailure($first));
-                    $scope->stopAfterCompositeFailure($first, static fn(): mixed => $release->invoke($repository, self::LOCK));
+                    $scope->stopAfterCompositeFailure($first, static function () use ($release, $repository, &$cleanupCalls, &$secondary): mixed {
+                        ++$cleanupCalls;
+                        try {
+                            return $release->invoke($repository, self::LOCK);
+                        } catch (\Throwable $cleanupFailure) {
+                            $secondary = $cleanupFailure;
+
+                            throw $cleanupFailure;
+                        }
+                    });
 
                     throw $first;
                 }
             });
         }, \Throwable::class);
 
+        self::assertSame(1, $cleanupCalls, 'the qualified secondary cleanup actually ran, once');
+        self::assertInstanceOf(LanguageStorageException::class, $secondary, 'and it failed for real (a release of a lock this session never took)');
+        self::assertNotSame($primary, $secondary);
         self::assertSame($primary, $thrown, 'the update\'s first failure is the one that escapes, not the cleanup failure');
         self::assertTrue($gate->isRetired());
     }

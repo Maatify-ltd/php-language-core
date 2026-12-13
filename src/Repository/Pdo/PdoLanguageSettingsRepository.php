@@ -54,6 +54,7 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
         PdoStatements::execute($stmt, ['language_id' => $languageId]);
 
         $row = PdoStatements::fetchRow($stmt);
+        PdoStatements::closeCursor($stmt, 'settings read cursor');
         if ($row === null) {
             return null;
         }
@@ -81,13 +82,15 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
                     direction = :update_direction,
                     icon = :update_icon';
 
-        PdoStatements::execute(PdoStatements::prepare($this->pdo, $sql), [
+        $statement = PdoStatements::prepare($this->pdo, $sql);
+        PdoStatements::execute($statement, [
             'language_id' => $languageId,
             'direction' => $direction->value,
             'icon' => $icon,
             'update_direction' => $direction->value,
             'update_icon' => $icon,
         ] + ($initialSortOrder === null ? [] : ['initial_sort_order' => $initialSortOrder]));
+        PdoStatements::closeCursor($statement, 'upsert cursor');
 
         return true;
     }
