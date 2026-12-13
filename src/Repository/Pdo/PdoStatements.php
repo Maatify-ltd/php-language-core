@@ -11,8 +11,7 @@ use PDOStatement;
 /**
  * Statement helpers shared by the PDO repositories: on a connection that does not throw, a statement that cannot be
  * prepared or run raises `LanguageStorageException` instead of being reported through a return value (on a connection
- * in `ERRMODE_EXCEPTION` the `PDOException` propagates), and an update reports whether a
- * target row matched.
+ * in `ERRMODE_EXCEPTION` the `PDOException` propagates).
  *
  * @internal
  */
@@ -190,41 +189,16 @@ final class PdoStatements
     }
 
     /**
-     * Runs an update and reports whether a target row matched, including a row whose values did not change (MySQL
-     * counts only changed rows). When no row changed, a locking read tells an unchanged target from a missing one.
-     * The update and the locking read are current reads: they see the latest committed state, not the snapshot of a
-     * `REPEATABLE READ` transaction, so a row that another transaction already deleted is reported as missing and a
-     * row that exists stays locked until the surrounding transaction ends. When the id does not exist, `REPEATABLE READ` makes both the zero-row update and the locking read lock the gap around that id inside the caller's transaction, which blocks a concurrent insert into that gap (for an id above the current maximum, any new language) until the transaction ends; the locking read locks the same gap as the update, so it adds no reach (verified with two connections, `LanguageCoreMatchedTargetLocksIntegrationTest`). This happens only on the missing-target path, where the service raises `LanguageNotFoundException` and the Host's transaction is expected to end. `false` means no row matched.
+     * Confirms the end of a statement's cursor: a `closeCursor()` that returns `false` is a failure, never a result. Trusted
+     * `hostWork` and every participating raw operation must leave no open cursor and must raise a failed close.
      *
-     * @param array<string, scalar|null> $parameters
-     * @param array<string, scalar|null> $existsParameters
+     * @throws LanguageStorageException
      */
-    public static function update(
-        PDO $pdo,
-        string $sql,
-        array $parameters,
-        string $existsSql,
-        array $existsParameters,
-    ): bool {
-        $statement = self::prepare($pdo, $sql);
-        self::execute($statement, $parameters);
-
-        if ($statement->rowCount() > 0) {
-            return true;
+    public static function closeCursor(PDOStatement $statement, string $operation): void
+    {
+        if ($statement->closeCursor() === false) {
+            throw LanguageStorageException::statementFailed($operation);
         }
-
-        $exists = self::prepare($pdo, $existsSql . ' FOR UPDATE');
-        self::execute($exists, $existsParameters);
-
-        $found = $exists->fetchColumn();
-
-        if ($found === false) {
-            self::assertNoReadError($exists);
-
-            return false;
-        }
-
-        return true;
     }
 
     private static function assertNoReadError(PDOStatement $statement): void

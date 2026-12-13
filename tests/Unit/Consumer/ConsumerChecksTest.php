@@ -29,13 +29,13 @@ final class ConsumerChecksTest extends TestCase
         array $extraPersistence = [],
         array $installedOnly = [],
         array $alsoInstalled = [],
-        string $persistenceVersion = 'v1.1.0',
+        string $persistenceVersion = 'v1.2.0',
         bool $withExceptions = true,
     ): array {
         $installed = [
             'maatify/php-language-core' => ['version' => 'dev-main', 'require' => [
                 'php' => '>=8.4.27', 'ext-pdo' => '*', 'ext-mbstring' => '*',
-                'maatify/exceptions' => '^1.0', 'maatify/php-persistence' => '^1.1',
+                'maatify/exceptions' => '^1.0', 'maatify/php-persistence' => '^1.2',
             ] + $extraDirect],
             'maatify/php-persistence' => ['version' => $persistenceVersion, 'require' => ['php' => '^8.2', 'ext-pdo' => '*', 'maatify/exceptions' => '^1.0'] + $extraPersistence],
         ];
@@ -84,15 +84,15 @@ final class ConsumerChecksTest extends TestCase
 
     public function testUnsupportedPersistenceVersionsAreRefused(): void
     {
-        foreach (['v1.0.0-rc.2', 'v1.0.0', 'v1.1.0-rc.1', 'dev-main', 'v2.0.0'] as $version) {
+        foreach (['v1.0.0-rc.2', 'v1.0.0', 'v1.1.0', 'v1.2.0-rc.1', 'dev-main', 'v2.0.0'] as $version) {
             $problems = implode("\n", ConsumerChecks::closureProblems(self::closure(persistenceVersion: $version)));
-            self::assertStringContainsString('outside the supported Stable ^1.1 range', $problems, $version);
+            self::assertStringContainsString('outside the supported Stable ^1.2 range', $problems, $version);
         }
     }
 
     public function testCompatibleStablePersistenceVersionsAreAccepted(): void
     {
-        foreach (['v1.1.0', '1.1.1', 'v1.2.0', '1.99.0'] as $version) {
+        foreach (['v1.2.0', '1.2.1', '1.99.0'] as $version) {
             self::assertSame([], ConsumerChecks::closureProblems(self::closure(persistenceVersion: $version)), $version);
         }
     }

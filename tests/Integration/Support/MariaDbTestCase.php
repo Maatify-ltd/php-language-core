@@ -30,7 +30,7 @@ abstract class MariaDbTestCase extends TestCase
         $this->pdo = IntegrationDatabase::connect();
         IntegrationDatabase::assertEmpty($this->pdo);
         $this->ownsSchema = true;
-        $this->pdo->exec(self::schemaSql());
+        IntegrationDatabase::installSchema(self::schemaSql());
     }
 
     protected function tearDown(): void

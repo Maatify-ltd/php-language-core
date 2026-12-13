@@ -32,7 +32,8 @@ Framework-agnostic PHP library for the language registry: language identity, pre
 
 - PHP `^8.4` with `ext-mbstring`, `ext-pdo` and `ext-pdo_mysql`. This is Composer eligibility; current CI covers Stable PHP 8.4, 8.5 and 8.6, while future eligible minors require their own verification
 - A MySQL-protocol database through PDO, verified by this repository's gates on MariaDB 11.8 and MySQL 8.4; other versions are not verified. Use a connection in `PDO::ERRMODE_EXCEPTION`: it is the mode the failure contract is written for (the connection's own `PDOException` reaches you unchanged); the other PDO error modes are supported and raise `LanguageStorageException` (in `ERRMODE_WARNING`, a Host error handler that turns the `E_WARNING` of `ERRMODE_WARNING` into an exception replaces it, see the Package Reference).
-- `maatify/exceptions` `^1.0` and `maatify/php-persistence` `^1.1` (Stable 1.1.0 or later within 1.x; see [DEC-011](docs/decisions/DEC-011-php-persistence-stable-floor.md))
+- `maatify/exceptions` `^1.0` and `maatify/php-persistence` `^1.2` (Stable 1.2.0 or later within 1.x; see [DEC-014](docs/decisions/DEC-014-bound-matched-mutation-owner.md))
+- A qualified database connection for the update operations: an exact native non-persistent `PDO` (or `Pdo\Mysql`) with the default statement class and **multi-statements disabled at construction** (`new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false])`). A grouped business unit opens the shared owner's root, `LanguageCoreMatchedMutations::for($pdo)->owner()->newTransaction()`, instead of a raw `beginTransaction()`, which the update operations refuse; see the [Package Reference](LANGUAGE_CORE_PACKAGE_REFERENCE.md#matched-updates-and-connection-qualification).
 
 ## Installation
 
@@ -87,7 +88,7 @@ The complete inventory and the stable behavioral contract are in the [Package Re
 ## Critical Runtime Behavior
 
 - A language `code` is its identity, stored exactly as supplied and unique under a case-insensitive collation; the Commands and the service accept letters and digits in groups separated by single hyphens (`en`, `ar-EG`) and nothing else. A `fallback_language_id` is only a stored link: the service rejects a language that is its own fallback and a link that would close a cycle of any length, and the package never applies the link.
-- The service opens no transaction of its own. A Host that needs several mutations to succeed together owns the transaction on the shared connection; a sort-order move joins an open transaction and opens its own only when none is open.
+- The service opens no transaction of its own. A Host that needs several mutations to succeed together retains the shared owner's root on a qualified connection (the matched updates join it and a raw `beginTransaction()` is refused for them; see the Usage Guide, *Own the transaction*). `create`, `upsert` and the Ordering move (`updateLanguageSortOrder`) are not matched updates: they keep their own behavior (the move joins a raw open transaction and opens its own only when none is open), and the move is refused on a service composed with the root's trusted work.
 - Every operation raises on failure; none hides a failure as `null`, `false`, `0` or an empty result. `null` from a lookup means no row matches that lookup: a Consumer lookup can exclude an inactive language, and the default lookup requires an active root. An empty list means no rows match its filters, not necessarily that the registry is empty.
 - The package deletes nothing: there is no delete operation. Deactivating a language is `setLanguageActive`.
 

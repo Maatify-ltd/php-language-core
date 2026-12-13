@@ -190,8 +190,8 @@ final class SchemaAppliedToDatabaseIntegrationTest extends MariaDbTestCase
         $this->addSettings($id);
         $before = $this->metaRows('SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE FROM COLUMNS WHERE TABLE_SCHEMA = :schema ORDER BY TABLE_NAME, ORDINAL_POSITION');
 
-        $this->pdo->exec(self::schemaSql());
-        $this->pdo->exec(self::schemaSql());
+        IntegrationDatabase::installSchema(self::schemaSql());
+        IntegrationDatabase::installSchema(self::schemaSql());
 
         self::assertSame($before, $this->metaRows('SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE FROM COLUMNS WHERE TABLE_SCHEMA = :schema ORDER BY TABLE_NAME, ORDINAL_POSITION'));
         self::assertSame(0, IntegrationDatabase::integer($this->pdo, 'SELECT COUNT(*) FROM maa_language_core_languages'), 'the file is destructive by design: it drops the tables first');
