@@ -12,6 +12,7 @@ use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
+use Maatify\LanguageCore\Tests\Integration\Support\RetainedRootGuard;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
 use PDO;
 use Pdo\Mysql;
@@ -49,6 +50,7 @@ final class MatchedMutationRuntimeIntegrationTest extends MariaDbTestCase
         $other = $this->addLanguage('Other', 'ot');
         $this->addSettings($id);
         $pdo = $this->connection($foundRows, $mode, $sqlMode);
+        $this->guard->register($pdo);
         $languages = new PdoLanguageRepository($pdo);
         $settings = new PdoLanguageSettingsRepository($pdo);
 
@@ -92,11 +94,15 @@ final class MatchedMutationRuntimeIntegrationTest extends MariaDbTestCase
             $work();
         } else {
             $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL ' . $context);
-            LanguageCoreMatchedMutations::for($pdo)->owner()->newTransaction()->run(function () use ($work, $observer, $id): void {
+            $root = LanguageCoreMatchedMutations::for($pdo)->owner()->newTransaction();
+            $this->guard->run($root, function () use ($work, $observer, $id): void {
                 $work();
                 // pending inside the root: another connection does not see it before the root's commit
                 self::assertSame(0, IntegrationDatabase::integer($observer, 'SELECT sort_order FROM maa_language_core_language_settings WHERE language_id = ' . $id));
             });
+            $handback = $root->settlement();
+            self::assertSame(TransactionAttemptHostActionEnum::None, $handback?->hostAction, 'the retained root handed the connection back');
+            self::assertSame(TransactionAttemptTransactionOutcomeEnum::Committed, $handback->transactionOutcome);
         }
 
         self::assertSame(7, IntegrationDatabase::integer($observer, 'SELECT sort_order FROM maa_language_core_language_settings WHERE language_id = ' . $id));
@@ -116,12 +122,13 @@ final class MatchedMutationRuntimeIntegrationTest extends MariaDbTestCase
         $id = $this->addLanguage('Target', 'tg');
         $this->addSettings($id, sortOrder: 3);
         $pdo = $this->connection(false, $mode, 'STRICT_ALL_TABLES');
+        $this->guard->register($pdo);
         $settings = new PdoLanguageSettingsRepository($pdo);
         $failure = new \RuntimeException('business rule');
 
         $root = LanguageCoreMatchedMutations::for($pdo)->owner()->newTransaction();
         try {
-            $root->run(static function () use ($settings, $id, $failure): void {
+            $this->guard->run($root, static function () use ($settings, $id, $failure): void {
                 self::assertTrue($settings->updateSortOrder($id, 9), 'the matched update is performed before the failure');
 
                 throw $failure;
@@ -155,13 +162,13 @@ final class MatchedMutationRuntimeIntegrationTest extends MariaDbTestCase
         $settings = new PdoLanguageSettingsRepository($pdo);
 
         $pdo->beginTransaction();
-        $sent = $this->statementCount();
+        $sent = $this->statementCount($pdo);
         try {
             $settings->updateSortOrder($id, 9);
             self::fail('A matched update must not join or take over a raw caller transaction.');
         } catch (InvalidTransactionConfigurationException) {
             self::assertTrue($pdo->inTransaction(), 'the transaction is untouched and still the caller\'s');
-            self::assertLessThanOrEqual($sent + 3, $this->statementCount(), 'on a cold connection nothing but the persistence library\'s own admission probes (two statements) plus this counter read reached the server: no discovery, lookup or write of this package');
+            self::assertLessThanOrEqual($sent + 3, $this->statementCount($pdo), 'on a cold connection nothing but the persistence library\'s own admission probes (two statements) plus this counter read reached the server: no discovery, lookup or write of this package');
         }
         $pdo->rollBack();
 
@@ -169,14 +176,34 @@ final class MatchedMutationRuntimeIntegrationTest extends MariaDbTestCase
     }
 
     /** The server's count of received statements; reading it adds exactly one. */
-    private function statementCount(): int
+    /** The statements sent by ONE session (its own counter, not the server-wide one that other sessions can move). */
+    private function statementCount(PDO $session): int
     {
-        $statement = $this->pdo->query("SHOW GLOBAL STATUS LIKE 'Questions'");
+        $statement = $session->query("SHOW SESSION STATUS LIKE 'Questions'");
         self::assertNotFalse($statement);
         $row = $statement->fetch(PDO::FETCH_NUM);
         self::assertIsArray($row);
 
         return is_scalar($row[1]) ? (int) $row[1] : 0;
+    }
+
+    private RetainedRootGuard $guard;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->guard = new RetainedRootGuard();
+    }
+
+    protected function tearDown(): void
+    {
+        // The retained roots' authentic receipts decide: after an unconfirmed handback the workload sessions are ended and
+        // confirmed gone before the destructive cleanup, else it is skipped (left to the disposable-instance orchestration).
+        if ($this->ownsSchema() && !$this->guard->cleanupPermitted()) {
+            return;
+        }
+
+        parent::tearDown();
     }
 
     private function connection(bool $foundRows, int $mode, string $sqlMode): PDO

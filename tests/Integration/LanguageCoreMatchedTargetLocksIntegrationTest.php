@@ -10,6 +10,9 @@ use PDO;
 use PDOException;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
+use Maatify\LanguageCore\Tests\Integration\Support\RetainedRootGuard;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
 
 /**
  * What the matched-target proof locks, with two real connections, inside the Host's root. An existing target keeps only
@@ -27,6 +30,7 @@ final class LanguageCoreMatchedTargetLocksIntegrationTest extends MariaDbTestCas
     private PDO $setup;
     private PDO $transactional;
     private PDO $competitor;
+    private RetainedRootGuard $guard;
 
     protected function setUp(): void
     {
@@ -35,6 +39,8 @@ final class LanguageCoreMatchedTargetLocksIntegrationTest extends MariaDbTestCas
         $this->removeFixture();
         $this->setup->exec('INSERT INTO maa_language_core_languages (id, name, code, is_active) VALUES (' . self::EXISTING_ID . ", 'ZX Lock A', 'zxl', 1), (" . self::OTHER_EXISTING_ID . ", 'ZX Lock B', 'zxm', 1)");
         $this->transactional = $this->connection();
+        $this->guard = new RetainedRootGuard();
+        $this->guard->register($this->transactional);
         $this->transactional->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         $this->competitor = $this->connection();
         $this->competitor->exec('SET SESSION innodb_lock_wait_timeout = 1');
@@ -46,8 +52,10 @@ final class LanguageCoreMatchedTargetLocksIntegrationTest extends MariaDbTestCas
             return;
         }
 
-        if (isset($this->transactional) && $this->transactional->inTransaction()) {
-            $this->transactional->rollBack();
+        // The root's authentic receipt decides (no raw rollback, no `inTransaction()` evidence): after an unconfirmed
+        // handback the workload session is ended and confirmed gone before any destructive cleanup, else it is skipped.
+        if (isset($this->guard) && !$this->guard->cleanupPermitted()) {
+            return;
         }
         if (isset($this->setup)) {
             $this->removeFixture();
@@ -58,7 +66,7 @@ final class LanguageCoreMatchedTargetLocksIntegrationTest extends MariaDbTestCas
 
     public function test_a_missing_target_is_settled_without_holding_the_gap_inside_the_root(): void
     {
-        LanguageCoreMatchedMutations::for($this->transactional)->owner()->newTransaction()->run(function (): void {
+        $this->inRoot(function (): void {
             self::assertFalse((new PdoLanguageRepository($this->transactional))->updateName(self::MISSING_ID, 'Nobody'));
             // The persistence lookup undoes its own savepoint on a missing target and sends no UPDATE: no gap stays locked, a later insert is a legitimate new row.
             self::assertNull($this->insertOnCompetitor(), 'a missing target no longer holds the gap until the root ends');
@@ -67,12 +75,23 @@ final class LanguageCoreMatchedTargetLocksIntegrationTest extends MariaDbTestCas
 
     public function test_an_existing_unchanged_target_locks_only_its_row_not_the_gap(): void
     {
-        LanguageCoreMatchedMutations::for($this->transactional)->owner()->newTransaction()->run(function (): void {
+        $this->inRoot(function (): void {
             self::assertTrue((new PdoLanguageRepository($this->transactional))->updateName(self::EXISTING_ID, 'ZX Lock A'));
             self::assertNull($this->insertOnCompetitor(), 'a new row far from the locked one is not blocked');
             self::assertSame(1205, $this->updateOnCompetitor(self::EXISTING_ID), 'the matched row itself stays locked');
             self::assertNull($this->updateOnCompetitor(self::OTHER_EXISTING_ID), 'a different existing row is not locked');
         });
+    }
+
+    /** The Host's retained root: its receipt is recorded on return and on throw, and a normal run must have handed the connection back committed. */
+    private function inRoot(callable $work): void
+    {
+        $root = LanguageCoreMatchedMutations::for($this->transactional)->owner()->newTransaction();
+        $this->guard->run($root, $work);
+
+        $receipt = $root->settlement();
+        self::assertSame(TransactionAttemptHostActionEnum::None, $receipt?->hostAction, 'the root must hand the connection back');
+        self::assertSame(TransactionAttemptTransactionOutcomeEnum::Committed, $receipt->transactionOutcome);
     }
 
     /** @return int|null the driver error code, or null when the statement succeeded */

@@ -20,6 +20,7 @@ use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
+use Maatify\LanguageCore\Tests\Integration\Support\RetainedRootGuard;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -34,6 +35,19 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
     private LanguageManagementService $service;
     private PdoLanguageRepository $languages;
     private PdoLanguageSettingsRepository $settings;
+
+    private ?RetainedRootGuard $rootGuard = null;
+
+    protected function tearDown(): void
+    {
+        // A retained root's authentic receipt decides: after an unconfirmed handback the workload session is ended and
+        // confirmed gone before the destructive cleanup, else it is skipped (left to the disposable-instance orchestration).
+        if ($this->rootGuard !== null && $this->ownsSchema() && !$this->rootGuard->cleanupPermitted()) {
+            return;
+        }
+
+        parent::tearDown();
+    }
 
     protected function setUp(): void
     {
@@ -457,7 +471,12 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         $other = IntegrationDatabase::another();
         $other->exec('SET SESSION innodb_lock_wait_timeout = 1');
         $other->exec('SET SESSION TRANSACTION ISOLATION LEVEL ' . $isolation);
-        $this->pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL ' . $isolation);
+        // The Host's root runs on its OWN workload connection, never on the fixture PDO that the inherited teardown uses for
+        // DROP and the residue check: an unexpected stop can then never hand a stopped workload PDO to that teardown.
+        $workload = IntegrationDatabase::another();
+        $workload->exec('SET SESSION TRANSACTION ISOLATION LEVEL ' . $isolation);
+        $this->rootGuard = new RetainedRootGuard();
+        $this->rootGuard->register($workload);
         $otherService = new LanguageManagementService(new PdoLanguageRepository($other), new PdoLanguageSettingsRepository($other));
         $failedConnection = $other;
         $failedService = $otherService;
@@ -468,10 +487,10 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         // The first link is uncommitted inside the Host's root (the approved Professional composition).
         // The first (root) service is the Professional composition: the SAME exact owner's hostWork is its trusted-work
         // boundary, so its existence pre-reads are trusted work. The competitor stays the ordinary Basic service.
-        $owner = LanguageCoreMatchedMutations::for($this->pdo)->owner();
-        $professional = new LanguageManagementService($this->languages, $this->settings, static fn(callable $work): mixed => $owner->hostWork($work));
+        $owner = LanguageCoreMatchedMutations::for($workload)->owner();
+        $professional = new LanguageManagementService(new PdoLanguageRepository($workload), new PdoLanguageSettingsRepository($workload), static fn(callable $work): mixed => $owner->hostWork($work));
         $root = $owner->newTransaction();
-        $root->run(function () use ($a, $c, $b, $d, $held, $professional): void {
+        $this->rootGuard->run($root, function () use ($a, $c, $b, $d, $held, $professional): void {
             [$otherService, $failedConnection] = $held->getArrayCopy();
             self::assertInstanceOf(LanguageManagementService::class, $otherService);
             self::assertInstanceOf(PDO::class, $failedConnection);
@@ -496,7 +515,6 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         $handback = $root->settlement();
         self::assertSame(TransactionAttemptHostActionEnum::None, $handback?->hostAction, 'the root must hand the connection back before it is used again');
         self::assertSame(TransactionAttemptTransactionOutcomeEnum::Committed, $handback->transactionOutcome);
-        $this->pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
 
         // The 1205 failure stopped the second connection. The Host disposes of it through its real owner (here the server
         // session is ended, which releases its named lock) and performs a new call on a fresh connection, not a retry.

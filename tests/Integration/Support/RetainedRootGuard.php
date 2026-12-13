@@ -1,0 +1,101 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Maatify\LanguageCore\Tests\Integration\Support;
+
+use Maatify\LanguageCore\Tests\Consumer\Lib\WorkloadDisposal;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
+use Maatify\PhpPersistence\Transaction\Repository\PdoBoundMatchedMutationTransaction;
+use PDO;
+
+/**
+ * Test-owned cleanup decision for a test that runs a retained bound root on its own workload connection.
+ *
+ * The root's AUTHENTIC receipt (read on return and on throw, the primary failure always kept) decides whether the
+ * connection was handed back. `PDO::inTransaction()` is never the evidence. When the handback is not confirmed, no raw
+ * rollback or reuse follows: the workload sessions are disposed of through an independent connection and the
+ * destructive fixture cleanup is permitted only after the end of every registered session is affirmatively confirmed
+ * (the harness' own `WorkloadDisposal` decision); otherwise the cleanup is skipped and the disposable instance is left
+ * to the existing orchestration. No production session management is involved.
+ */
+final class RetainedRootGuard
+{
+    /** @var array<int, mixed> */
+    private array $sessions = [];
+
+    private bool $handbackUnconfirmed = false;
+
+    /**
+     * @param (callable(int): void)|null $dispose asks the server to end one session; default: `KILL` on an independent connection
+     * @param (callable(int): mixed)|null $liveCount live sessions with that identity; default: the process list of an independent connection
+     */
+    public function __construct(private readonly mixed $dispose = null, private readonly mixed $liveCount = null) {}
+
+    /** Accounts for a workload connection (its identity stays unknown, and forbids the cleanup, when it cannot be read). */
+    public function register(PDO $workload): void
+    {
+        WorkloadDisposal::register(
+            $this->sessions,
+            static fn(): PDO => $workload,
+            static fn(PDO $connection): int => IntegrationDatabase::integer($connection, 'SELECT CONNECTION_ID()'),
+        );
+    }
+
+    /** Accounts for a workload session by identity (an unknown identity forbids the destructive cleanup). */
+    public function registerIdentity(mixed $identity): void
+    {
+        $this->sessions[] = $identity;
+    }
+
+    /** Runs the retained root, records its terminal handback on return AND on throw, and rethrows the primary failure. */
+    public function run(PdoBoundMatchedMutationTransaction $root, callable $unit): void
+    {
+        try {
+            $root->run($unit);
+        } catch (\Throwable $primary) {
+            $receipt = $root->failureOf($primary);
+            $this->noteHandback($receipt?->hostAction === TransactionAttemptHostActionEnum::None);
+
+            throw $primary;
+        }
+
+        $receipt = $root->settlement();
+        $this->noteHandback($receipt?->hostAction === TransactionAttemptHostActionEnum::None && $receipt->transactionOutcome === TransactionAttemptTransactionOutcomeEnum::Committed);
+    }
+
+    public function noteHandback(bool $confirmed): void
+    {
+        if (!$confirmed) {
+            $this->handbackUnconfirmed = true;
+        }
+    }
+
+    /**
+     * Whether the destructive fixture cleanup may run: always after a confirmed handback; after an unconfirmed one only once
+     * every registered workload session is affirmatively gone.
+     */
+    public function cleanupPermitted(): bool
+    {
+        if (!$this->handbackUnconfirmed) {
+            return true;
+        }
+
+        $observer = null;
+        $dispose = $this->dispose ?? static function (int $session) use (&$observer): void {
+            $observer ??= IntegrationDatabase::another();
+            $observer->exec('KILL ' . $session);
+        };
+        $liveCount = $this->liveCount ?? static function (int $session) use (&$observer): ?int {
+            $observer ??= IntegrationDatabase::another();
+            $count = IntegrationDatabase::scalar($observer, 'SELECT COUNT(*) FROM information_schema.processlist WHERE id = ' . $session);
+
+            return is_int($count) ? $count : (is_string($count) && preg_match('/^(0|[1-9][0-9]*)$/', $count) === 1 ? (int) $count : null);
+        };
+
+        return WorkloadDisposal::endConfirmed($this->sessions, $dispose, $liveCount, 100, static function (): void {
+            usleep(50_000);
+        });
+    }
+}

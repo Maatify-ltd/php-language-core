@@ -13,6 +13,7 @@ use Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner;
 use PDO;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
+use Maatify\LanguageCore\Tests\Integration\Support\RetainedRootGuard;
 
 /**
  * Matched-target proof under a `REPEATABLE READ` snapshot, with two real connections. Connection A opens a
@@ -28,14 +29,15 @@ final class LanguageCoreMatchedTargetConcurrencyIntegrationTest extends MariaDbT
 
     private PDO $connectionA;
     private PDO $connectionB;
-    private int $sessionA = 0;
+    private RetainedRootGuard $guard;
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->connectionB = $this->pdo;
         $this->connectionA = IntegrationDatabase::another();
-        $this->sessionA = IntegrationDatabase::integer($this->connectionA, 'SELECT CONNECTION_ID()');
+        $this->guard = new RetainedRootGuard();
+        $this->guard->register($this->connectionA);
         $this->connectionA->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         try {
             // MariaDB 11.8 raises error 1020 instead of reading a changed row; the stale-read case needs it off.
@@ -55,10 +57,11 @@ final class LanguageCoreMatchedTargetConcurrencyIntegrationTest extends MariaDbT
             return;
         }
 
-        // No raw rollback on the root's connection: every test reads the root's receipt, and a root that did not hand the
-        // connection back is disposed of (its session ended) instead of being rolled back by hand.
-        if (isset($this->connectionA, $this->connectionB) && $this->connectionA->inTransaction()) {
-            $this->connectionB->exec('KILL ' . $this->sessionA);
+        // The decision comes from the root's authentic receipt (recorded on return and on throw), never from
+        // `inTransaction()`: with an unconfirmed handback the workload session is disposed of and its end confirmed before
+        // any destructive cleanup, else the cleanup is skipped (the disposable instance is left to the orchestration).
+        if (isset($this->guard) && !$this->guard->cleanupPermitted()) {
+            return;
         }
         if (isset($this->connectionB)) {
             $this->removeFixture();
@@ -101,7 +104,7 @@ final class LanguageCoreMatchedTargetConcurrencyIntegrationTest extends MariaDbT
     private function inRoot(callable $work): void
     {
         $root = $this->owner()->newTransaction();
-        $root->run($work);
+        $this->guard->run($root, $work);
 
         $receipt = $root->settlement();
         self::assertSame(TransactionAttemptHostActionEnum::None, $receipt?->hostAction, 'the root must hand the connection back before it is used again');
