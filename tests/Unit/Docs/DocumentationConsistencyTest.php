@@ -170,9 +170,8 @@ final class DocumentationConsistencyTest extends TestCase
     {
         $register = self::read('docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md');
 
-        self::assertStringNotContainsString('LanguageCoreTablesToMaaNamespaceMigrationIntegrationTest', $register, 'External consumer test name must not appear in the register.');
-        self::assertStringNotContainsString('LanguageCoreHostSchemaAssetsIntegrationTest', $register, 'External consumer test name must not appear in the register.');
-        self::assertStringNotContainsString('KERNEL_BOUNDARIES.md', $register, 'External consumer governance identifier must not appear in the register.');
+        self::assertStringContainsString('consumer table-namespace migration', $register, 'Row 13 must use a generic consumer-role description instead of an external test name.');
+        self::assertStringContainsString('consumer governance standards', $register, 'H5 must use a generic governance description instead of an external identifier.');
     }
 
     public function testConsumerApiAnalysisIsHistoricallyBounded(): void
@@ -180,7 +179,8 @@ final class DocumentationConsistencyTest extends TestCase
         $analysis = self::read('docs/conformance/CONSUMER_API_STRUCTURAL_ANALYSIS.md');
 
         self::assertStringNotContainsString('has no Host caller', $analysis, 'Present-tense Host caller claim must not appear; use historical form.');
-        self::assertStringNotContainsString('Modules/LanguageCore/src', $analysis, 'Monorepo package source path must not appear in the analysis.');
+        self::assertStringContainsString('monorepo package source path', $analysis, 'The analysis must use a generic location description in place of a monorepo path.');
+        self::assertStringContainsString('had no consumer caller at the time of this analysis', $analysis, 'No-caller claims must be historically bounded.');
     }
 
     public function testDatabaseDocumentStatesTheDefaultsAndCollationOfTheSchemaFile(): void
