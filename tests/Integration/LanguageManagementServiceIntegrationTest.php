@@ -477,6 +477,10 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         $workload->exec('SET SESSION TRANSACTION ISOLATION LEVEL ' . $isolation);
         $this->rootGuard = new RetainedRootGuard();
         $this->rootGuard->register($workload);
+        // The competitor is intentionally failed and retired: it belongs to the same teardown decision, so an exceptional
+        // path can never skip its disposal and confirmation before the destructive cleanup.
+        $this->rootGuard->register($other);
+        $this->rootGuard->noteHandback(false);
         $otherService = new LanguageManagementService(new PdoLanguageRepository($other), new PdoLanguageSettingsRepository($other));
         $failedConnection = $other;
         $failedService = $otherService;
@@ -552,8 +556,7 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         $other = IntegrationDatabase::another();
         $name = "CONCAT('maatify_language_core_fallback:', MD5(COALESCE(DATABASE(), '')))";
         self::assertSame(1, IntegrationDatabase::integer($other, 'SELECT GET_LOCK(' . $name . ', 0)'));
-        $failedConnection = $this->pdo;
-        $failedService = $this->service;
+        $failedSession = IntegrationDatabase::integer($this->pdo, 'SELECT CONNECTION_ID()');
 
         $failure = null;
         try {
@@ -567,14 +570,13 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         self::assertSame('Language storage operation failed (fallback lock).', $failure->getMessage());
         // No acquisition was proven, so no release was attempted; the observer still proves the failed connection
         // holds no named lock before that connection is discarded.
-        $this->assertFallbackLockFreeFromIndependentConnection($failedConnection, 'the timed-out connection holds no fallback lock while still open');
+        $this->assertFallbackLockFreeFromIndependentConnection($failedSession, 'the timed-out connection holds no fallback lock while still open');
         $this->replaceFixtureConnectionAfterFailure();
-        unset($failedService, $failedConnection);
 
         self::assertNull($this->stored($a)->fallbackLanguageId, 'nothing was written');
         $this->service->setFallbackLanguage($a, $b);
         self::assertSame($b, $this->stored($a)->fallbackLanguageId);
-        $this->assertFallbackLockFreeFromIndependentConnection($this->pdo, 'the new call on a fresh connection released its lock');
+        $this->assertFallbackLockFreeFromIndependentConnection(IntegrationDatabase::integer($this->pdo, 'SELECT CONNECTION_ID()'), 'the new call on a fresh connection released its lock');
     }
 
     public function test_a_missing_fallback_language_is_a_not_found_and_nothing_changes(): void
@@ -784,12 +786,13 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         return IntegrationDatabase::integer($observer, 'SELECT IS_FREE_LOCK(' . $name . ')');
     }
 
-    private function assertFallbackLockFreeFromIndependentConnection(PDO $work, string $message): void
+    /** The session identity is known beforehand; nothing is sent on the operation connection (it may be retired). */
+    private function assertFallbackLockFreeFromIndependentConnection(int $workSession, string $message): void
     {
-        self::assertSame(1, IntegrationDatabase::integer($work, 'SELECT 1'), 'the operation connection is still open during the observation');
         $name = "CONCAT('maatify_language_core_fallback:', MD5(COALESCE(DATABASE(), '')))";
         $observer = IntegrationDatabase::another();
         try {
+            self::assertSame(1, IntegrationDatabase::integer($observer, 'SELECT COUNT(*) FROM information_schema.processlist WHERE id = ' . $workSession), 'the operation session is still open during the observation');
             self::assertSame(1, IntegrationDatabase::integer($observer, 'SELECT IS_FREE_LOCK(' . $name . ')'), $message);
         } finally {
             unset($observer);

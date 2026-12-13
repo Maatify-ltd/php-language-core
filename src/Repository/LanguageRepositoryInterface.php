@@ -21,7 +21,11 @@ use Maatify\LanguageCore\DTO\LanguageDTO;
  * Failures are raised, never returned. With the connection in `ERRMODE_EXCEPTION` a database error is the connection's
  * own `PDOException`, unchanged; in `ERRMODE_SILENT` or `ERRMODE_WARNING` it is a `LanguageStorageException` (for a failed
  * statement with the driver's error as its previous exception; in `ERRMODE_WARNING` a Host error handler that turns the
- * `E_WARNING` into an exception supplies the exception itself). A stored row that cannot be read as a language raises
+ * `E_WARNING` into an exception supplies the exception itself). The matched updates (`setActive`, `updateName`,
+ * `updateCode`, `clearFallbackLanguage`, the fallback write) keep the genuine first failure and decide from the
+ * persistence evidence instead: a library-detected or driver-returned failure is a `LanguageStorageException` whose
+ * previous exception is the real `maatify/php-persistence` exception (no driver `PDOException` is invented), an external
+ * or unattributed Throwable escapes unchanged. A stored row that cannot be read as a language raises
  * `LanguageStorageException` in every mode. Exact table: the Package Reference, Failure Handling.
  *
  * Every mutator reports whether a target row matched: `true` when the language exists, also when the values did not
@@ -98,7 +102,7 @@ interface LanguageRepositoryInterface
     public function updateName(int $id, string $name): bool;
 
     /**
-     * Sets the code without the service checks (only the column limit and the literal-empty guard: an empty code or over 16 characters, or a code not valid UTF-8, raises `LanguageCoreInvalidArgumentException` before any statement, in every `sql_mode`); a code that is already taken raises `LanguageAlreadyExistsException` (previous exception: the driver error) in every error mode. `false`: no such language.
+     * Sets the code without the service checks (only the column limit and the literal-empty guard: an empty code or over 16 characters, or a code not valid UTF-8, raises `LanguageCoreInvalidArgumentException` before any statement, in every `sql_mode`); a code that is already taken raises `LanguageAlreadyExistsException` only when the persistence evidence verifies a duplicate key of the intended UPDATE execute (its previous exception is that same first failure: the original `PDOException` in exception mode, the persistence execution exception in silent/warning mode; never a driver fact that was not reported). Any other failure, a foreign-key error included, is never a duplicate. `false`: no such language.
      */
     public function updateCode(int $id, string $code): bool;
 }

@@ -125,4 +125,27 @@ final class RetainedRootGuardTest extends TestCase
     {
         self::assertSame($expected, RetainedRootGuard::handbackConfirmed($receipt));
     }
+
+    public function test_an_unknown_identity_blocks_the_cleanup_even_when_no_unconfirmed_handback_was_recorded(): void
+    {
+        $guard = new RetainedRootGuard(static function (int $s): void {}, static fn(int $s): int => 0);
+        $guard->registerIdentity(41);
+        $guard->registerIdentity(null);
+
+        self::assertFalse($guard->cleanupPermitted(), 'a workload whose registration did not resolve is never implicitly cleared');
+    }
+
+    public function test_a_known_registry_with_a_confirmed_handback_and_an_empty_registry_permit_the_cleanup(): void
+    {
+        $probed = 0;
+        $guard = new RetainedRootGuard(static function (int $s): void {}, static function (int $s) use (&$probed): int {
+            ++$probed;
+
+            return 0;
+        });
+        self::assertTrue($guard->cleanupPermitted(), 'no workload ever started');
+        $guard->registerIdentity(41);
+        self::assertTrue($guard->cleanupPermitted());
+        self::assertSame(0, $probed);
+    }
 }

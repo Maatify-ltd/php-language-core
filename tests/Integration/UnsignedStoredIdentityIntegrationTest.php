@@ -207,6 +207,37 @@ final class UnsignedStoredIdentityIntegrationTest extends MariaDbTestCase
         self::assertFalse($languages->linkFallbackUnlessCycle($missing, $largest), 'WHERE target absence is not a stored-value range error');
     }
 
+    /**
+     * The matched lookup of an EXISTING row at both ends of the unsigned INT domain (zero and the maximum), not only the
+     * absent target: every matched update finds it, reports `true`, and stores the value.
+     */
+    #[DataProvider('validModes')]
+    public function test_the_matched_updates_find_an_existing_row_at_zero_and_at_the_maximum(string $mode): void
+    {
+        $this->seedZero();
+        $maximum = PHP_INT_SIZE === 8 ? 4294967295 : PHP_INT_MAX;
+        $this->pdo->exec('INSERT INTO maa_language_core_languages (id, name, code, is_active) VALUES (' . $maximum . ", 'Largest', 'lg', 1)");
+        $this->pdo->exec('INSERT INTO maa_language_core_language_settings (language_id, direction, icon, sort_order) VALUES (0, \'ltr\', NULL, 1), (' . $maximum . ", 'ltr', NULL, 2)");
+        $this->mode($mode);
+        $languages = new PdoLanguageRepository($this->pdo);
+        $settings = new PdoLanguageSettingsRepository($this->pdo);
+
+        foreach ([0 => 'z', $maximum => 'm'] as $id => $tag) {
+            self::assertTrue($languages->updateName($id, 'Name ' . $tag), 'updateName at ' . $id);
+            self::assertTrue($languages->setActive($id, false), 'setActive at ' . $id);
+            self::assertTrue($languages->updateCode($id, 'c' . $tag), 'updateCode at ' . $id);
+            self::assertTrue($settings->updateDirection($id, TextDirectionEnum::Rtl), 'updateDirection at ' . $id);
+            self::assertTrue($settings->updateIcon($id, $tag . '.svg'), 'updateIcon at ' . $id);
+            self::assertTrue($settings->updateSortOrder($id, 9), 'updateSortOrder at ' . $id);
+            self::assertSame('Name ' . $tag, IntegrationDatabase::scalar($this->pdo, 'SELECT name FROM maa_language_core_languages WHERE id = ' . $id));
+            self::assertSame(0, IntegrationDatabase::integer($this->pdo, 'SELECT is_active FROM maa_language_core_languages WHERE id = ' . $id));
+            self::assertSame('c' . $tag, IntegrationDatabase::scalar($this->pdo, 'SELECT code FROM maa_language_core_languages WHERE id = ' . $id));
+            self::assertSame('rtl', IntegrationDatabase::scalar($this->pdo, 'SELECT direction FROM maa_language_core_language_settings WHERE language_id = ' . $id));
+            self::assertSame($tag . '.svg', IntegrationDatabase::scalar($this->pdo, 'SELECT icon FROM maa_language_core_language_settings WHERE language_id = ' . $id));
+            self::assertSame(9, IntegrationDatabase::integer($this->pdo, 'SELECT sort_order FROM maa_language_core_language_settings WHERE language_id = ' . $id));
+        }
+    }
+
     /** @return array<string, array{string, string}> */
     public static function missingForeignKeys(): array
     {

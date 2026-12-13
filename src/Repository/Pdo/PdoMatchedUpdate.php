@@ -9,6 +9,7 @@ use Maatify\PhpPersistence\Transaction\Criteria\SafeMatchedIdentityMutationPlan;
 use Maatify\PhpPersistence\Transaction\DTO\MatchedMutationFailureEvidenceDTO;
 use Maatify\PhpPersistence\Transaction\Enum\MatchedMutationFailureSourceEnum;
 use Maatify\PhpPersistence\Transaction\Exception\MatchedMutationExecutionException;
+use Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException;
 use Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner;
 use PDO;
 
@@ -119,12 +120,15 @@ final class PdoMatchedUpdate
     /**
      * The package's failure for a throwable: only this operation's own first failure that the persistence evidence
      * attributes to the library or to a driver-returned failure becomes a `LanguageStorageException` whose previous
-     * cause is that real exception. An external Throwable (a warning handler's, a driver's), an unattributed failure,
+     * cause is that real exception. The library raises two types for such failures: `MatchedMutationExecutionException`
+     * (the engine's own) and `TransactionExecutionException` (its attempt's detected paths, such as an admission
+     * contradiction or a missing terminal handoff); both are mapped only on the evidence of this operation's own first
+     * failure, never by type alone. An external Throwable (a warning handler's, a driver's), an unattributed failure,
      * a configuration or lifecycle refusal and anything of the trusted Host work escape unchanged.
      */
     public function translate(\Throwable $failure): \Throwable
     {
-        if ($this->failure !== $failure || !$failure instanceof MatchedMutationExecutionException) {
+        if ($this->failure !== $failure || !($failure instanceof MatchedMutationExecutionException || $failure instanceof TransactionExecutionException)) {
             return $failure;
         }
 

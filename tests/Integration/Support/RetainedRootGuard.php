@@ -93,7 +93,15 @@ final class RetainedRootGuard
      */
     public function cleanupPermitted(): bool
     {
-        if (!$this->handbackUnconfirmed) {
+        // A registered session whose identity is unknown is a resource whose end cannot be proven: it takes the same path as
+        // an unconfirmed handback (an empty registry with a confirmed handback proves no workload ever started).
+        $unknownIdentity = false;
+        foreach ($this->sessions as $session) {
+            if (!is_int($session) || $session < 1) {
+                $unknownIdentity = true;
+            }
+        }
+        if (!$this->handbackUnconfirmed && !$unknownIdentity) {
             return true;
         }
 

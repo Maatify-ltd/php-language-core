@@ -32,10 +32,13 @@ $password = (string) getenv('LANGUAGE_CORE_EXAMPLE_PASSWORD');
 $pdo = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]);
 
 $rows = $pdo->query('SELECT (SELECT COUNT(*) FROM `maa_language_core_languages`) + (SELECT COUNT(*) FROM `maa_language_core_language_settings`)');
-if ($rows === false || (int) $rows->fetchColumn() !== 0) {
+$existing = $rows === false ? false : $rows->fetchColumn();
+// Only an affirmative zero (native `0` or `'0'`) with the cursor confirmed closed is an empty registry.
+if ($rows === false || $rows->closeCursor() !== true || !($existing === 0 || $existing === '0')) {
     fwrite(STDERR, 'Example 04 requires an empty language registry; use a fresh development database.' . PHP_EOL);
     exit(1);
 }
+unset($rows);
 
 $service = new LanguageManagementService(new PdoLanguageRepository($pdo), new PdoLanguageSettingsRepository($pdo));
 $english = $service->createLanguage(new CreateLanguageCommand('English', 'en', TextDirectionEnum::Ltr, null));

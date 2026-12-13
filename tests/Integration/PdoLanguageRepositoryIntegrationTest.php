@@ -19,10 +19,14 @@ final class PdoLanguageRepositoryIntegrationTest extends MariaDbTestCase
 {
     private PdoLanguageRepository $repository;
 
+    /** The server-side identity of the operation connection, known while it is healthy (never re-read from a failed one). */
+    private int $workloadSession = 0;
+
     protected function setUp(): void
     {
         parent::setUp();
         $this->repository = new PdoLanguageRepository($this->pdo);
+        $this->workloadSession = IntegrationDatabase::integer($this->pdo, 'SELECT CONNECTION_ID()');
     }
 
     public function test_create_returns_the_new_id_and_the_row_reads_back_with_database_timestamps(): void
@@ -179,8 +183,7 @@ final class PdoLanguageRepositoryIntegrationTest extends MariaDbTestCase
     public function test_pointing_a_fallback_at_a_missing_language_is_the_foreign_key_error(): void
     {
         $id = $this->repository->create('English', 'en', true, null);
-        $failedConnection = $this->pdo;
-        $failedRepository = $this->repository;
+        $failedSession = $this->workloadSession;
 
         try {
             $this->repository->linkFallbackUnlessCycle($id, 999);
@@ -188,11 +191,12 @@ final class PdoLanguageRepositoryIntegrationTest extends MariaDbTestCase
         } catch (PDOException $e) {
             self::assertSame(1452, IntegrationDatabase::driverCode($e));
         }
-        // The failed operation's connection is still open: an independent observer proves the named lock is free
-        // before it is discarded, so the proof cannot be an artefact of disconnecting it.
-        $this->assertFallbackLockIsFreeFromIndependentConnection($failedConnection, 'a failed write still released the named lock while its connection was open');
+        // The failed operation's connection is retired: nothing is sent on it. An independent observer proves, with the
+        // session identity known beforehand, that the session is still open and that the named lock is free, so the proof
+        // cannot be an artefact of disconnecting it.
+        $this->assertFallbackLockIsFreeFromIndependentConnection($failedSession, 'a failed write still released the named lock while its connection was open');
         $this->repository = new PdoLanguageRepository($this->pdo = IntegrationDatabase::another());
-        unset($failedRepository, $failedConnection);
+        $this->workloadSession = IntegrationDatabase::integer($this->pdo, 'SELECT CONNECTION_ID()');
 
         $base = $this->repository->create('Base', 'base', true, null);
         self::assertTrue($this->repository->linkFallbackUnlessCycle($id, $base), 'a fresh connection performs the next write; the uncertain one is not reused');
@@ -224,17 +228,15 @@ final class PdoLanguageRepositoryIntegrationTest extends MariaDbTestCase
         $name = "CONCAT('maatify_language_core_fallback:', MD5(COALESCE(DATABASE(), '')))";
         self::assertSame(1, IntegrationDatabase::integer($this->pdo, 'SELECT GET_LOCK(' . $name . ', 0)'));
 
-        try {
-            self::assertTrue($this->repository->linkFallbackUnlessCycle($id, $base));
-            self::assertSame($base, $this->repository->getById($id)?->fallbackLanguageId);
+        // No try/finally with a blind release on the workload connection: the assertions prove the lock's disposition, and if
+        // one fails the session's end (teardown) frees whatever it still held.
+        self::assertTrue($this->repository->linkFallbackUnlessCycle($id, $base));
+        self::assertSame($base, $this->repository->getById($id)?->fallbackLanguageId);
 
-            $other = IntegrationDatabase::another();
-            self::assertSame(0, IntegrationDatabase::integer($other, 'SELECT IS_FREE_LOCK(' . $name . ')'), 'the caller still owns its earlier acquisition');
-            self::assertSame(1, IntegrationDatabase::integer($this->pdo, 'SELECT RELEASE_LOCK(' . $name . ')'), 'only the acquisition of the call was released');
-            self::assertSame(1, IntegrationDatabase::integer($other, 'SELECT IS_FREE_LOCK(' . $name . ')'));
-        } finally {
-            $this->pdo->query('SELECT RELEASE_LOCK(' . $name . ')');
-        }
+        $other = IntegrationDatabase::another();
+        self::assertSame(0, IntegrationDatabase::integer($other, 'SELECT IS_FREE_LOCK(' . $name . ')'), 'the caller still owns its earlier acquisition');
+        self::assertSame(1, IntegrationDatabase::integer($this->pdo, 'SELECT RELEASE_LOCK(' . $name . ')'), 'only the acquisition of the call was released');
+        self::assertSame(1, IntegrationDatabase::integer($other, 'SELECT IS_FREE_LOCK(' . $name . ')'));
     }
 
     public function test_deleting_a_language_clears_the_fallback_of_the_languages_that_pointed_at_it(): void
@@ -251,19 +253,19 @@ final class PdoLanguageRepositoryIntegrationTest extends MariaDbTestCase
 
     private function assertFallbackLockIsFree(string $message): void
     {
-        $this->assertFallbackLockIsFreeFromIndependentConnection($this->pdo, $message);
+        $this->assertFallbackLockIsFreeFromIndependentConnection($this->workloadSession, $message);
     }
 
     /**
      * Observe the named lock from a second connection while the connection used by the operation is still alive, so
      * `IS_FREE_LOCK` cannot pass merely because that connection was closed. The observer is then discarded.
      */
-    private function assertFallbackLockIsFreeFromIndependentConnection(PDO $work, string $message): void
+    private function assertFallbackLockIsFreeFromIndependentConnection(int $workSession, string $message): void
     {
-        self::assertSame(1, IntegrationDatabase::integer($work, 'SELECT 1'), 'the operation connection is still open during the observation');
         $name = "CONCAT('maatify_language_core_fallback:', MD5(COALESCE(DATABASE(), '')))";
         $observer = IntegrationDatabase::another();
         try {
+            self::assertSame(1, IntegrationDatabase::integer($observer, 'SELECT COUNT(*) FROM information_schema.processlist WHERE id = ' . $workSession), 'the operation session is still open during the observation (read by the observer, nothing is sent on the operation connection)');
             self::assertSame(1, IntegrationDatabase::integer($observer, 'SELECT IS_FREE_LOCK(' . $name . ')'), $message);
         } finally {
             unset($observer);

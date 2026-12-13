@@ -40,6 +40,25 @@ $dropTables = static function () use ($pdo): void {
     $pdo->exec('DROP TABLE IF EXISTS `maa_language_core_languages`');
 };
 
+/** Affirmative evidence only: the process list of an independent probe shows no other session of this user (a bounded wait). */
+$otherSessionsGone = static function (): bool {
+    $probe = IntegrationDatabase::another();
+    for ($attempt = 0; $attempt < 100; ++$attempt) {
+        try {
+            $count = IntegrationDatabase::scalar($probe, 'SELECT COUNT(*) FROM information_schema.processlist WHERE user = SUBSTRING_INDEX(USER(), \'@\', 1) AND id <> CONNECTION_ID()');
+        } catch (\Throwable) {
+            return false;
+        }
+        // The first connection of this script is one of the user's sessions: only the child's sessions beyond it count.
+        if (is_numeric($count) && (int) $count <= 1) {
+            return true;
+        }
+        usleep(50_000);
+    }
+
+    return false;
+};
+
 $failed = false;
 foreach ($examples as $example) {
     $dropTables();
@@ -50,6 +69,13 @@ foreach ($examples as $example) {
     if ($result['status'] !== 0) {
         $failed = true;
         fwrite(STDERR, 'FAILED ' . $name . ' (exit ' . $result['status'] . ')' . PHP_EOL . $result['stdout'] . $result['stderr']);
+        // The example process has ended, but a destructive fixture replacement needs AFFIRMATIVE evidence that no other
+        // session of the example user is left (its pending work could hold locks). Not confirmed: nothing more is dropped
+        // or run, and the disposable instance is left to the orchestration.
+        if (!$otherSessionsGone()) {
+            fwrite(STDERR, 'The end of the example workload session is NOT confirmed; the fixture cleanup is skipped and the disposable instance is left to the orchestration.' . PHP_EOL);
+            exit(1);
+        }
         continue;
     }
     echo 'ok     ' . $name . PHP_EOL;

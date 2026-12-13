@@ -6,6 +6,7 @@ namespace Maatify\LanguageCore\Tests\Integration;
 
 use Maatify\LanguageCore\Enum\TextDirectionEnum;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
+use Maatify\LanguageCore\Management\Command\UpdateLanguageSettingsCommand;
 use Maatify\LanguageCore\Management\Service\LanguageManagementService;
 use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
@@ -52,6 +53,38 @@ final class ProfessionalServiceCompositionIntegrationTest extends MariaDbTestCas
         self::assertSame(TransactionAttemptTransactionOutcomeEnum::Committed, $receipt->transactionOutcome);
         self::assertSame(1, IntegrationDatabase::integer($this->pdo, "SELECT COUNT(*) FROM maa_language_core_languages WHERE code = 'ita' AND name = 'Italiano' AND is_active = 0"));
         self::assertSame(1, IntegrationDatabase::integer($pdo, 'SELECT 1'), 'the cursor of every step was closed: the connection answers a plain statement');
+    }
+
+    /**
+     * `updateLanguageSettings` inside the root after its trusted pre-reads, next position and upsert were added: for a
+     * language with existing settings (position kept) and for one without (it joins the end of the sequence), buffered and
+     * unbuffered, with the persisted values and the root's settlement.
+     */
+    #[DataProvider('buffering')]
+    public function test_update_language_settings_runs_in_the_root_for_existing_and_missing_settings(bool $buffered): void
+    {
+        $withSettings = $this->addLanguage('With', 'ws');
+        $this->addSettings($withSettings, 'ltr', null, 4);
+        $withoutSettings = $this->addLanguage('Without', 'wo');
+        $pdo = $this->connection($buffered);
+        $owner = LanguageCoreMatchedMutations::for($pdo)->owner();
+        $service = new LanguageManagementService(new PdoLanguageRepository($pdo), new PdoLanguageSettingsRepository($pdo), static fn(callable $work): mixed => $owner->hostWork($work));
+
+        $root = $owner->newTransaction();
+        $root->run(static function () use ($service, $withSettings, $withoutSettings): void {
+            $service->updateLanguageSettings(new UpdateLanguageSettingsCommand($withSettings, TextDirectionEnum::Rtl, 'with.svg'));
+            $service->updateLanguageSettings(new UpdateLanguageSettingsCommand($withoutSettings, TextDirectionEnum::Ltr, null));
+        });
+
+        $receipt = $root->settlement();
+        self::assertSame(TransactionAttemptHostActionEnum::None, $receipt?->hostAction);
+        self::assertSame(TransactionAttemptTransactionOutcomeEnum::Committed, $receipt->transactionOutcome);
+        self::assertSame('rtl', IntegrationDatabase::scalar($this->pdo, 'SELECT direction FROM maa_language_core_language_settings WHERE language_id = ' . $withSettings));
+        self::assertSame('with.svg', IntegrationDatabase::scalar($this->pdo, 'SELECT icon FROM maa_language_core_language_settings WHERE language_id = ' . $withSettings));
+        self::assertSame(4, IntegrationDatabase::integer($this->pdo, 'SELECT sort_order FROM maa_language_core_language_settings WHERE language_id = ' . $withSettings), 'existing settings keep their position');
+        self::assertSame('ltr', IntegrationDatabase::scalar($this->pdo, 'SELECT direction FROM maa_language_core_language_settings WHERE language_id = ' . $withoutSettings));
+        self::assertSame(5, IntegrationDatabase::integer($this->pdo, 'SELECT sort_order FROM maa_language_core_language_settings WHERE language_id = ' . $withoutSettings), 'a language without settings joins the end of the sequence');
+        self::assertSame(1, IntegrationDatabase::integer($pdo, 'SELECT 1'), 'every cursor of the settings path was closed');
     }
 
     public function test_a_sort_order_move_is_refused_by_a_trusted_work_service_before_any_sql(): void

@@ -23,7 +23,10 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
  * an exception supplies the exception itself) and for a stored row that cannot be read.
  * `moveSortOrder()` and `getNextSortOrder()` follow the same rule: a statement that fails on a connection that does not
  * throw raises `LanguageStorageException` whose previous exception is the `maatify/php-persistence` execution exception
- * (the library does not expose the driver's error, so none is invented). A move that fails after one of its statements
+ * (the library does not expose the driver's error, so none is invented). The matched updates of the settings row keep
+ * the genuine first failure and decide from the persistence evidence (a library-detected or driver-returned failure is a
+ * `LanguageStorageException` with the real library exception as previous; an external or unattributed Throwable escapes
+ * unchanged). A move that fails after one of its statements
  * ran is undone on a best-effort basis (its own transaction is rolled back, or the savepoint inside the caller's transaction
  * is rolled back to). Stable Persistence preserves the original throwable when secondary cleanup fails;
  * this does not prove rollback succeeded or the connection is reusable.

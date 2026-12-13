@@ -12,6 +12,7 @@ use Maatify\LanguageCore\Repository\Pdo\PdoMatchedUpdate;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
+use Maatify\LanguageCore\Tests\Integration\Support\RetainedRootGuard;
 use Maatify\PhpPersistence\Transaction\Enum\MatchedMutationDispositionEnum;
 use Maatify\PhpPersistence\Transaction\Enum\MatchedMutationFailureSourceEnum;
 use Maatify\PhpPersistence\Transaction\Enum\MatchedMutationFailureStageEnum;
@@ -32,6 +33,36 @@ use PHPUnit\Framework\Attributes\DataProvider;
 final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
 {
     private const LOCK = "CONCAT('maatify_language_core_fallback:', MD5(COALESCE(DATABASE(), '')))";
+
+    private RetainedRootGuard $guard;
+
+    protected function setUp(): void
+    {
+        // Before the parent setup: a throw after it claimed schema ownership must still find an initialized guard.
+        $this->guard = new RetainedRootGuard();
+        parent::setUp();
+    }
+
+    protected function tearDown(): void
+    {
+        // This class stops and retires workload connections on purpose and keeps holders and competitors with locks. Every
+        // workload session is therefore disposed of and its end affirmatively confirmed before the destructive inherited
+        // teardown; if that cannot be confirmed the cleanup is skipped (the disposable instance is left to the orchestration).
+        $this->guard->noteHandback(false);
+        if ($this->ownsSchema() && !$this->guard->cleanupPermitted()) {
+            return;
+        }
+
+        parent::tearDown();
+    }
+
+    /** Accounts for a workload connection of this test (holders and competitors included). */
+    private function registered(PDO $workload): PDO
+    {
+        $this->guard->register($workload);
+
+        return $workload;
+    }
 
     /** @return iterable<string, array{int}> */
     public static function modes(): iterable
@@ -197,7 +228,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         $pdo = $this->connection(PDO::ERRMODE_EXCEPTION);
         $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL ' . $isolation);
         $repository = new PdoLanguageRepository($pdo);
-        $competitor = IntegrationDatabase::another();
+        $competitor = $this->registered(IntegrationDatabase::another());
         $competitor->exec('SET SESSION innodb_lock_wait_timeout = 1');
         $missing = 9999999;
 
@@ -265,7 +296,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
     public function test_updateCode_translates_a_verified_non_duplicate_library_or_driver_failure_with_the_real_cause(int $mode): void
     {
         $id = $this->addLanguage('Target', 'tg');
-        $holder = IntegrationDatabase::another();
+        $holder = $this->registered(IntegrationDatabase::another());
         $holder->beginTransaction();
         IntegrationDatabase::rows($holder, 'SELECT * FROM maa_language_core_languages WHERE id = ' . $id . ' FOR UPDATE');
         $pdo = $this->connection($mode);
@@ -289,7 +320,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
     public function test_a_same_class_external_throwable_escapes_unchanged_on_a_path_that_invokes_translate(): void
     {
         $id = $this->addLanguage('Target', 'tg');
-        $holder = IntegrationDatabase::another();
+        $holder = $this->registered(IntegrationDatabase::another());
         $holder->beginTransaction();
         IntegrationDatabase::rows($holder, 'SELECT * FROM maa_language_core_languages WHERE id = ' . $id . ' FOR UPDATE');
         $pdo = $this->connection(PDO::ERRMODE_WARNING);
@@ -365,7 +396,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
     {
         $id = $this->addLanguage('Target', 'tg');
         $other = $this->addLanguage('Other', 'ot');
-        $holder = IntegrationDatabase::another();
+        $holder = $this->registered(IntegrationDatabase::another());
         self::assertSame(1, IntegrationDatabase::integer($holder, 'SELECT GET_LOCK(' . self::LOCK . ', 0)'));
         $pdo = $this->connection(PDO::ERRMODE_EXCEPTION);
         $repository = new PdoLanguageRepository($pdo);
@@ -398,7 +429,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         self::assertNull(IntegrationDatabase::scalar($this->pdo, 'SELECT fallback_language_id FROM maa_language_core_languages WHERE id = ' . $id), 'no UPDATE could be sent');
     }
 
-    public function test_a_failed_release_after_a_natural_result_is_a_failure_of_the_scope_and_retires_the_connection(): void
+    public function test_helper_level_a_failed_release_after_a_natural_result_is_a_failure_of_the_scope_and_retires_the_connection(): void
     {
         $id = $this->addLanguage('Target', 'tg');
         $pdo = $this->connection(PDO::ERRMODE_EXCEPTION);
@@ -498,7 +529,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
     public function test_a_lock_wait_failure_of_the_fallbacks_own_read_in_a_root_keeps_the_named_lock_with_the_retired_connection_until_it_is_disposed(): void
     {
         $id = $this->addLanguage('Target', 'tg');
-        $holder = IntegrationDatabase::another();
+        $holder = $this->registered(IntegrationDatabase::another());
         $holder->beginTransaction();
         IntegrationDatabase::rows($holder, 'SELECT * FROM maa_language_core_languages WHERE id = ' . $id . ' FOR UPDATE');
         $pdo = $this->connection(PDO::ERRMODE_EXCEPTION);
@@ -643,11 +674,11 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
 
     private function connection(int $mode): PDO
     {
-        return new PDO(
+        return $this->registered(new PDO(
             (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_DSN'),
             (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_USER'),
             (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'),
             [PDO::ATTR_ERRMODE => $mode, Mysql::ATTR_MULTI_STATEMENTS => false],
-        );
+        ));
     }
 }

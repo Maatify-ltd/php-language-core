@@ -30,10 +30,13 @@ $pdo = new PDO(
 );
 
 $rows = $pdo->query('SELECT (SELECT COUNT(*) FROM `maa_language_core_languages`) + (SELECT COUNT(*) FROM `maa_language_core_language_settings`)');
-if ($rows === false || (int) $rows->fetchColumn() !== 0) {
+$existing = $rows === false ? false : $rows->fetchColumn();
+// Only an affirmative zero (native `0` or `'0'`) with the cursor confirmed closed is an empty registry.
+if ($rows === false || $rows->closeCursor() !== true || !($existing === 0 || $existing === '0')) {
     fwrite(STDERR, 'Example 02 requires an empty language registry; use a fresh development database.' . PHP_EOL);
     exit(1);
 }
+unset($rows);
 
 $service = new LanguageManagementService(new PdoLanguageRepository($pdo), new PdoLanguageSettingsRepository($pdo));
 $search = new PdoLanguageSearchReader($pdo);
