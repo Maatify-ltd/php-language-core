@@ -148,4 +148,21 @@ final class RetainedRootGuardTest extends TestCase
         self::assertTrue($guard->cleanupPermitted());
         self::assertSame(0, $probed);
     }
+
+    public function test_requiring_end_evidence_demands_the_proof_only_when_a_workload_was_registered(): void
+    {
+        $none = new RetainedRootGuard(static function (int $s): void {}, static fn(int $s): int => 1);
+        $none->requireEndEvidence();
+        self::assertTrue($none->cleanupPermitted(), 'nothing registered: no workload ever started');
+
+        $alive = new RetainedRootGuard(static function (int $s): void {}, static fn(int $s): int => 1);
+        $alive->registerIdentity(41);
+        $alive->requireEndEvidence();
+        self::assertFalse($alive->cleanupPermitted(), 'a registered session that is still alive blocks the cleanup');
+
+        $gone = new RetainedRootGuard(static function (int $s): void {}, static fn(int $s): int => 0);
+        $gone->registerIdentity(41);
+        $gone->requireEndEvidence();
+        self::assertTrue($gone->cleanupPermitted(), 'a registered session affirmatively gone permits it');
+    }
 }

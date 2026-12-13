@@ -40,17 +40,20 @@ $dropTables = static function () use ($pdo): void {
     $pdo->exec('DROP TABLE IF EXISTS `maa_language_core_languages`');
 };
 
-/** Affirmative evidence only: the process list of an independent probe shows no other session of this user (a bounded wait). */
-$otherSessionsGone = static function (): bool {
+/** Affirmative evidence only: the process list of an independent probe shows no session of this user besides the fixture connection (excluded by identity) and the probe itself; bounded, nothing coerced. */
+$fixtureSession = IntegrationDatabase::integer($pdo, 'SELECT CONNECTION_ID()');
+// The sessions of this user that exist before any example ran belong to their own owners and are excluded by identity.
+$baseline = array_map(IntegrationDatabase::toInt(...), array_column(IntegrationDatabase::rows($pdo, 'SELECT id FROM information_schema.processlist WHERE user = SUBSTRING_INDEX(USER(), \'@\', 1)'), 'id'));
+$baseline[] = $fixtureSession;
+$otherSessionsGone = static function () use ($baseline): bool {
     $probe = IntegrationDatabase::another();
     for ($attempt = 0; $attempt < 100; ++$attempt) {
         try {
-            $count = IntegrationDatabase::scalar($probe, 'SELECT COUNT(*) FROM information_schema.processlist WHERE user = SUBSTRING_INDEX(USER(), \'@\', 1) AND id <> CONNECTION_ID()');
+            $count = IntegrationDatabase::scalar($probe, 'SELECT COUNT(*) FROM information_schema.processlist WHERE user = SUBSTRING_INDEX(USER(), \'@\', 1) AND id NOT IN (' . implode(', ', $baseline) . ', CONNECTION_ID())');
         } catch (\Throwable) {
             return false;
         }
-        // The first connection of this script is one of the user's sessions: only the child's sessions beyond it count.
-        if (is_numeric($count) && (int) $count <= 1) {
+        if ($count === 0 || $count === '0') {
             return true;
         }
         usleep(50_000);

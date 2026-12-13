@@ -8,6 +8,7 @@ use Maatify\LanguageCore\Exception\LanguageAlreadyExistsException;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
+use Maatify\LanguageCore\Tests\Integration\Support\RetainedRootGuard;
 use PDO;
 use PDOException;
 
@@ -22,11 +23,37 @@ final class PdoLanguageRepositoryIntegrationTest extends MariaDbTestCase
     /** The server-side identity of the operation connection, known while it is healthy (never re-read from a failed one). */
     private int $workloadSession = 0;
 
+    private RetainedRootGuard $guard;
+
     protected function setUp(): void
     {
+        // Before the parent setup: a throw after it claimed schema ownership must still find an initialized guard.
+        $this->guard = new RetainedRootGuard();
         parent::setUp();
         $this->repository = new PdoLanguageRepository($this->pdo);
         $this->workloadSession = IntegrationDatabase::integer($this->pdo, 'SELECT CONNECTION_ID()');
+    }
+
+    protected function tearDown(): void
+    {
+        // Conservative policy for the workloads of this class, success or failure: every registered session is disposed of
+        // and its end affirmatively confirmed before the destructive inherited cleanup (which only ever uses the fixture
+        // connection); if that cannot be established the cleanup is skipped and the instance is left to the orchestration.
+        $this->guard->requireEndEvidence();
+        if ($this->ownsSchema() && !$this->guard->cleanupPermitted()) {
+            return;
+        }
+
+        parent::tearDown();
+    }
+
+    /** A dedicated workload connection (never the fixture connection), accounted for before it is used. */
+    private function workload(): PDO
+    {
+        $pdo = IntegrationDatabase::another();
+        $this->guard->register($pdo);
+
+        return $pdo;
     }
 
     public function test_create_returns_the_new_id_and_the_row_reads_back_with_database_timestamps(): void
@@ -183,23 +210,24 @@ final class PdoLanguageRepositoryIntegrationTest extends MariaDbTestCase
     public function test_pointing_a_fallback_at_a_missing_language_is_the_foreign_key_error(): void
     {
         $id = $this->repository->create('English', 'en', true, null);
-        $failedSession = $this->workloadSession;
+        // The failing operation runs on its own accounted workload connection: the fixture connection used by the inherited
+        // cleanup is never exposed to it, whatever happens in this test.
+        $failing = $this->workload();
+        $failedSession = IntegrationDatabase::integer($failing, 'SELECT CONNECTION_ID()');
 
         try {
-            $this->repository->linkFallbackUnlessCycle($id, 999);
+            (new PdoLanguageRepository($failing))->linkFallbackUnlessCycle($id, 999);
             self::fail('Expected a foreign key PDOException.');
         } catch (PDOException $e) {
             self::assertSame(1452, IntegrationDatabase::driverCode($e));
         }
-        // The failed operation's connection is retired: nothing is sent on it. An independent observer proves, with the
-        // session identity known beforehand, that the session is still open and that the named lock is free, so the proof
-        // cannot be an artefact of disconnecting it.
+        // Nothing is sent on the failed connection. An independent observer proves, with the session identity known
+        // beforehand, that the session is still open and that the named lock is free.
         $this->assertFallbackLockIsFreeFromIndependentConnection($failedSession, 'a failed write still released the named lock while its connection was open');
-        $this->repository = new PdoLanguageRepository($this->pdo = IntegrationDatabase::another());
-        $this->workloadSession = IntegrationDatabase::integer($this->pdo, 'SELECT CONNECTION_ID()');
 
         $base = $this->repository->create('Base', 'base', true, null);
-        self::assertTrue($this->repository->linkFallbackUnlessCycle($id, $base), 'a fresh connection performs the next write; the uncertain one is not reused');
+        $fresh = new PdoLanguageRepository($this->workload());
+        self::assertTrue($fresh->linkFallbackUnlessCycle($id, $base), 'a fresh connection performs the next write; the uncertain one is not reused');
         self::assertSame($base, $this->repository->getById($id)?->fallbackLanguageId);
     }
 
@@ -226,16 +254,18 @@ final class PdoLanguageRepositoryIntegrationTest extends MariaDbTestCase
         $base = $this->repository->create('Base', 'base', true, null);
         $id = $this->repository->create('Child', 'child', true, null);
         $name = "CONCAT('maatify_language_core_fallback:', MD5(COALESCE(DATABASE(), '')))";
-        self::assertSame(1, IntegrationDatabase::integer($this->pdo, 'SELECT GET_LOCK(' . $name . ', 0)'));
+        // The lock holder is an accounted workload connection: if an assertion fails, its session is disposed of and its end
+        // confirmed before any destructive cleanup (no blind release in a finally).
+        $holder = $this->workload();
+        $repository = new PdoLanguageRepository($holder);
+        self::assertSame(1, IntegrationDatabase::integer($holder, 'SELECT GET_LOCK(' . $name . ', 0)'));
 
-        // No try/finally with a blind release on the workload connection: the assertions prove the lock's disposition, and if
-        // one fails the session's end (teardown) frees whatever it still held.
-        self::assertTrue($this->repository->linkFallbackUnlessCycle($id, $base));
+        self::assertTrue($repository->linkFallbackUnlessCycle($id, $base));
         self::assertSame($base, $this->repository->getById($id)?->fallbackLanguageId);
 
         $other = IntegrationDatabase::another();
         self::assertSame(0, IntegrationDatabase::integer($other, 'SELECT IS_FREE_LOCK(' . $name . ')'), 'the caller still owns its earlier acquisition');
-        self::assertSame(1, IntegrationDatabase::integer($this->pdo, 'SELECT RELEASE_LOCK(' . $name . ')'), 'only the acquisition of the call was released');
+        self::assertSame(1, IntegrationDatabase::integer($holder, 'SELECT RELEASE_LOCK(' . $name . ')'), 'only the acquisition of the call was released');
         self::assertSame(1, IntegrationDatabase::integer($other, 'SELECT IS_FREE_LOCK(' . $name . ')'));
     }
 

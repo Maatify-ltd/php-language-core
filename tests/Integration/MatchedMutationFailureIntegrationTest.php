@@ -48,7 +48,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         // This class stops and retires workload connections on purpose and keeps holders and competitors with locks. Every
         // workload session is therefore disposed of and its end affirmatively confirmed before the destructive inherited
         // teardown; if that cannot be confirmed the cleanup is skipped (the disposable instance is left to the orchestration).
-        $this->guard->noteHandback(false);
+        $this->guard->requireEndEvidence();
         if ($this->ownsSchema() && !$this->guard->cleanupPermitted()) {
             return;
         }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Tests\Integration;
 
+use Maatify\LanguageCore\Exception\LanguageAlreadyExistsException;
 use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
@@ -12,7 +13,6 @@ use Maatify\LanguageCore\Tests\Integration\Support\RetainedRootGuard;
 use Maatify\PhpPersistence\Transaction\DTO\MatchedMutationSettlementDTO;
 use Maatify\PhpPersistence\Transaction\Enum\MatchedMutationDispositionEnum;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
-use Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner;
 use PDO;
 use Pdo\Mysql;
 
@@ -34,6 +34,9 @@ final class BasicHandbackConsumptionIntegrationTest extends MariaDbTestCase
 
     protected function tearDown(): void
     {
+        // Conservative policy for every workload and holder of this class, success or failure: disposed of and confirmed gone
+        // before the destructive cleanup, else the cleanup is skipped (left to the disposable-instance orchestration).
+        $this->guard->requireEndEvidence();
         if ($this->ownsSchema() && !$this->guard->cleanupPermitted()) {
             return;
         }
@@ -90,62 +93,53 @@ final class BasicHandbackConsumptionIntegrationTest extends MariaDbTestCase
         self::assertSame('First', IntegrationDatabase::scalar($this->pdo, 'SELECT name FROM maa_language_core_languages WHERE id = ' . $id), 'nothing was written by the refused call');
     }
 
-    public function test_a_failed_attempt_produces_a_new_receipt_that_decides_between_confirmed_idle_and_stop(): void
+    /** Native: a duplicate code. The attempt has its own receipt with a confirmed idle end, the owner is live, the PDO is reusable. */
+    public function test_a_duplicate_code_gives_a_new_confirmed_idle_receipt_and_the_connection_is_reused(): void
+    {
+        $this->addLanguage('First', 'aa');
+        $second = $this->addLanguage('Second', 'bb');
+        $pdo = $this->workload();
+        $gate = LanguageCoreMatchedMutations::for($pdo);
+        $repository = new PdoLanguageRepository($pdo);
+        $before = $gate->lastAttemptSettlement();
+
+        try {
+            $repository->updateCode($second, 'aa');
+            self::fail('A taken code is a duplicate.');
+        } catch (LanguageAlreadyExistsException) {
+            // The verified duplicate of this attempt.
+        }
+
+        self::assertNotNull($gate->lastAttemptSettlement());
+        self::assertNotSame($before, $gate->lastAttemptSettlement(), 'the attempt that ran has its own receipt');
+        self::assertSame('confirmed-idle', self::decide($before, $gate->lastAttemptSettlement(), $gate->isRetired()));
+        self::assertTrue($repository->updateCode($second, 'cc'), 'only after that decision is the connection reused');
+    }
+
+    /**
+     * Native: a failed fallback write. The package performs its qualified cleanup (a new receipt exists, with a confirmed idle
+     * end) and retires the owner: retirement wins over that receipt, the connection goes to the real owner for disposal.
+     */
+    public function test_a_retired_owner_is_a_stop_even_when_the_failed_attempt_has_a_confirmed_idle_receipt(): void
     {
         $id = $this->addLanguage('Target', 'tg');
-        $holder = IntegrationDatabase::another();
-        $holder->beginTransaction();
-        IntegrationDatabase::rows($holder, 'SELECT * FROM maa_language_core_languages WHERE id = ' . $id . ' FOR UPDATE');
         $pdo = $this->workload();
-        $pdo->exec('SET SESSION innodb_lock_wait_timeout = 1');
         $gate = LanguageCoreMatchedMutations::for($pdo);
-
         $before = $gate->lastAttemptSettlement();
+
         try {
-            (new PdoLanguageRepository($pdo))->updateName($id, 'Blocked');
-            self::fail('The competing row lock must make the update fail.');
+            (new PdoLanguageRepository($pdo))->linkFallbackUnlessCycle($id, 5000000);
+            self::fail('A fallback to a missing language fails.');
         } catch (\PDOException) {
             // The genuine first failure of the attempt.
-        } finally {
-            $holder->rollBack();
         }
 
         $after = $gate->lastAttemptSettlement();
-        self::assertNotNull($after);
-        self::assertNotSame($before, $after, 'a failed attempt that ran has its own receipt');
-        $decision = self::decide($before, $after, $gate->isRetired());
-        self::assertContains($decision, ['confirmed-idle', 'stop-and-reconcile']);
-        self::assertSame($after->disposition === MatchedMutationDispositionEnum::IdleConfirmed && !$gate->isRetired() ? 'confirmed-idle' : 'stop-and-reconcile', $decision);
-        if ($decision === 'stop-and-reconcile') {
-            $this->guard->noteHandback(false);
-        }
-    }
-
-    public function test_a_connection_stopped_outside_an_attempt_is_a_stop_even_though_no_new_receipt_exists(): void
-    {
-        $id = $this->addLanguage('Target', 'tg');
-        $pdo = $this->workload();
-        $gate = LanguageCoreMatchedMutations::for($pdo);
-        $owner = $gate->owner();
-        $before = $gate->lastAttemptSettlement();
-        $failure = new \RuntimeException('trusted Host work failed');
-
-        try {
-            $owner->newTransaction()->run(static function () use ($owner, $failure): void {
-                $owner->scope(static function (PdoMatchedMutationOwner $scope) use ($failure): void {
-                    $scope->hostWork(static function () use ($failure): never {
-                        throw $failure;
-                    });
-                });
-            });
-        } catch (\RuntimeException $caught) {
-            self::assertSame($failure, $caught);
-        }
-        $this->guard->noteHandback(false);
-
-        self::assertTrue($gate->isRetired());
-        self::assertSame('stop-and-reconcile', self::decide($before, $gate->lastAttemptSettlement(), $gate->isRetired()), 'a retired owner is a stop, whatever the receipts say');
-        self::assertSame(1, IntegrationDatabase::integer($this->pdo, 'SELECT is_active FROM maa_language_core_languages WHERE id = ' . $id), 'nothing was written');
+        self::assertNotNull($after, 'the failed attempt that ran has its own receipt');
+        self::assertNotSame($before, $after);
+        self::assertSame(MatchedMutationDispositionEnum::IdleConfirmed, $after->disposition, 'the child attempt itself ended confirmed idle');
+        self::assertTrue($gate->isRetired(), 'the composite stop retired the owner');
+        self::assertSame('stop-and-reconcile', self::decide($before, $after, $gate->isRetired()), 'retirement wins over the child receipt');
     }
 
     public function test_without_any_receipt_or_retirement_the_handback_is_unproven_and_not_assumed_clear(): void

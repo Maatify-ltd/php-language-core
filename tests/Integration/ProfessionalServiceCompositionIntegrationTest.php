@@ -13,6 +13,7 @@ use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
+use Maatify\LanguageCore\Tests\Integration\Support\RetainedRootGuard;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
@@ -26,6 +27,28 @@ use PHPUnit\Framework\Attributes\DataProvider;
  */
 final class ProfessionalServiceCompositionIntegrationTest extends MariaDbTestCase
 {
+    private RetainedRootGuard $guard;
+
+    protected function setUp(): void
+    {
+        // Before the parent setup: a throw after it claimed schema ownership must still find an initialized guard.
+        $this->guard = new RetainedRootGuard();
+        parent::setUp();
+    }
+
+    protected function tearDown(): void
+    {
+        // Every root of this class runs on an accounted workload connection. Whatever way a test exits, its session is
+        // disposed of and its end confirmed before the destructive cleanup (the fixture connection is never a workload);
+        // if that cannot be established the cleanup is skipped and the instance is left to the orchestration.
+        $this->guard->requireEndEvidence();
+        if ($this->ownsSchema() && !$this->guard->cleanupPermitted()) {
+            return;
+        }
+
+        parent::tearDown();
+    }
+
     /** @return iterable<string, array{bool}> */
     public static function buffering(): iterable
     {
@@ -121,10 +144,13 @@ final class ProfessionalServiceCompositionIntegrationTest extends MariaDbTestCas
 
     private function connection(bool $buffered): PDO
     {
-        return new PDO((string) getenv('LANGUAGE_CORE_INTEGRATION_DB_DSN'), (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_USER'), (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [
+        $pdo = new PDO((string) getenv('LANGUAGE_CORE_INTEGRATION_DB_DSN'), (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_USER'), (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             Mysql::ATTR_MULTI_STATEMENTS => false,
             Mysql::ATTR_USE_BUFFERED_QUERY => $buffered,
         ]);
+        $this->guard->register($pdo);
+
+        return $pdo;
     }
 }

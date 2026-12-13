@@ -209,7 +209,9 @@ final class UnsignedStoredIdentityIntegrationTest extends MariaDbTestCase
 
     /**
      * The matched lookup of an EXISTING row at both ends of the unsigned INT domain (zero and the maximum), not only the
-     * absent target: every matched update finds it, reports `true`, and stores the value.
+     * absent target, for the SIX single-row matched updates (name, active flag, code, direction, icon, sort position): each
+     * finds the row, reports `true` and stores the value. The two fallback-link operations at zero and at the maximum are
+     * covered by `test_zero_null_valid_ids_and_the_representable_upper_boundary_keep_their_storage_contracts`.
      */
     #[DataProvider('validModes')]
     public function test_the_matched_updates_find_an_existing_row_at_zero_and_at_the_maximum(string $mode): void

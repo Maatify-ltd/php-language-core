@@ -36,13 +36,15 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
     private PdoLanguageRepository $languages;
     private PdoLanguageSettingsRepository $settings;
 
-    private ?RetainedRootGuard $rootGuard = null;
+    private RetainedRootGuard $rootGuard;
 
     protected function tearDown(): void
     {
-        // A retained root's authentic receipt decides: after an unconfirmed handback the workload session is ended and
-        // confirmed gone before the destructive cleanup, else it is skipped (left to the disposable-instance orchestration).
-        if ($this->rootGuard !== null && $this->ownsSchema() && !$this->rootGuard->cleanupPermitted()) {
+        // Conservative policy for every workload of this class that is intentionally failed, retired or retained: its session
+        // is disposed of and its end affirmatively confirmed before the destructive cleanup (which only uses the fixture
+        // connection), else the cleanup is skipped and the instance is left to the disposable-instance orchestration.
+        $this->rootGuard->requireEndEvidence();
+        if ($this->ownsSchema() && !$this->rootGuard->cleanupPermitted()) {
             return;
         }
 
@@ -51,6 +53,7 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
 
     protected function setUp(): void
     {
+        $this->rootGuard = new RetainedRootGuard();
         parent::setUp();
         $this->languages = new PdoLanguageRepository($this->pdo);
         $this->settings = new PdoLanguageSettingsRepository($this->pdo);
@@ -475,12 +478,10 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         // DROP and the residue check: an unexpected stop can then never hand a stopped workload PDO to that teardown.
         $workload = IntegrationDatabase::another();
         $workload->exec('SET SESSION TRANSACTION ISOLATION LEVEL ' . $isolation);
-        $this->rootGuard = new RetainedRootGuard();
         $this->rootGuard->register($workload);
         // The competitor is intentionally failed and retired: it belongs to the same teardown decision, so an exceptional
         // path can never skip its disposal and confirmation before the destructive cleanup.
         $this->rootGuard->register($other);
-        $this->rootGuard->noteHandback(false);
         $otherService = new LanguageManagementService(new PdoLanguageRepository($other), new PdoLanguageSettingsRepository($other));
         $failedConnection = $other;
         $failedService = $otherService;
@@ -554,29 +555,34 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         $a = $this->addLanguage('A', 'a');
         $b = $this->addLanguage('B', 'b');
         $other = IntegrationDatabase::another();
+        $this->rootGuard->register($other);
         $name = "CONCAT('maatify_language_core_fallback:', MD5(COALESCE(DATABASE(), '')))";
         self::assertSame(1, IntegrationDatabase::integer($other, 'SELECT GET_LOCK(' . $name . ', 0)'));
-        $failedSession = IntegrationDatabase::integer($this->pdo, 'SELECT CONNECTION_ID()');
+        // The failing operation runs on its own accounted workload connection, never on the fixture connection.
+        $failing = IntegrationDatabase::another();
+        $this->rootGuard->register($failing);
+        $failedSession = IntegrationDatabase::integer($failing, 'SELECT CONNECTION_ID()');
+        $failingService = new LanguageManagementService(new PdoLanguageRepository($failing), new PdoLanguageSettingsRepository($failing));
 
         $failure = null;
         try {
-            $this->service->setFallbackLanguage($a, $b);
+            $failingService->setFallbackLanguage($a, $b);
         } catch (\Throwable $caught) {
             $failure = $caught;
-        } finally {
-            IntegrationDatabase::integer($other, 'SELECT RELEASE_LOCK(' . $name . ')');
         }
+        self::assertSame(1, IntegrationDatabase::integer($other, 'SELECT RELEASE_LOCK(' . $name . ')'), 'the competing holder releases its own lock');
         self::assertInstanceOf(LanguageStorageException::class, $failure, 'The change must not run while another connection holds the fallback lock.');
         self::assertSame('Language storage operation failed (fallback lock).', $failure->getMessage());
         // No acquisition was proven, so no release was attempted; the observer still proves the failed connection
-        // holds no named lock before that connection is discarded.
+        // holds no named lock while it is open (nothing is sent on it).
         $this->assertFallbackLockFreeFromIndependentConnection($failedSession, 'the timed-out connection holds no fallback lock while still open');
-        $this->replaceFixtureConnectionAfterFailure();
 
         self::assertNull($this->stored($a)->fallbackLanguageId, 'nothing was written');
-        $this->service->setFallbackLanguage($a, $b);
+        $fresh = IntegrationDatabase::another();
+        $this->rootGuard->register($fresh);
+        (new LanguageManagementService(new PdoLanguageRepository($fresh), new PdoLanguageSettingsRepository($fresh)))->setFallbackLanguage($a, $b);
         self::assertSame($b, $this->stored($a)->fallbackLanguageId);
-        $this->assertFallbackLockFreeFromIndependentConnection(IntegrationDatabase::integer($this->pdo, 'SELECT CONNECTION_ID()'), 'the new call on a fresh connection released its lock');
+        $this->assertFallbackLockFreeFromIndependentConnection(IntegrationDatabase::integer($fresh, 'SELECT CONNECTION_ID()'), 'the new call on a fresh connection released its lock');
     }
 
     public function test_a_missing_fallback_language_is_a_not_found_and_nothing_changes(): void
@@ -797,15 +803,6 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         } finally {
             unset($observer);
         }
-    }
-
-    /** Drop the failed fixture connection and rebuild the fixture on a new one; no automatic retry is made. */
-    private function replaceFixtureConnectionAfterFailure(): void
-    {
-        $this->pdo = IntegrationDatabase::another();
-        $this->languages = new PdoLanguageRepository($this->pdo);
-        $this->settings = new PdoLanguageSettingsRepository($this->pdo);
-        $this->service = new LanguageManagementService($this->languages, $this->settings);
     }
 
     private function stored(int $id): LanguageDTO

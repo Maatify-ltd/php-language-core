@@ -18,35 +18,26 @@ use PHPUnit\Framework\TestCase;
  */
 final class ConsumerHarnessProtectionTest extends TestCase
 {
+    private const SESSIONS_OF_USER = 'SELECT id FROM information_schema.processlist WHERE user = SUBSTRING_INDEX(USER(), \'@\', 1)';
+
     private PDO $pdo;
 
     private bool $ownsSchema = false;
+
+    private int $fixtureSession = 0;
+
+    /** @var list<int> the sessions of the integration user that existed before any child ran (kept by their own owners) */
+    private array $baselineSessions = [];
 
     protected function setUp(): void
     {
         $this->pdo = IntegrationDatabase::connect();
         IntegrationDatabase::assertEmpty($this->pdo);
         $this->ownsSchema = true;
+        $this->fixtureSession = IntegrationDatabase::integer($this->pdo, 'SELECT CONNECTION_ID()');
+        $this->baselineSessions = array_map(IntegrationDatabase::toInt(...), array_column(IntegrationDatabase::rows($this->pdo, self::SESSIONS_OF_USER), 'id'));
         $this->pdo->exec('CREATE TABLE `maa_language_core_languages` (`id` INT PRIMARY KEY)');
         $this->pdo->exec('INSERT INTO `maa_language_core_languages` (`id`) VALUES (7)');
-    }
-
-    /** Set when a harness run reported that the end of its workload sessions was NOT confirmed. */
-    private bool $unconfirmedEnd = false;
-
-    /**
-     * @param list<string> $command
-     * @param array<string, string> $environment
-     * @return array{status: int, stdout: string, stderr: string}
-     */
-    private function runChild(array $command, string $cwd, array $environment): array
-    {
-        $result = ProcessRunner::run($command, $cwd, $environment);
-        if (str_contains($result['stderr'], 'end of the workload sessions is NOT confirmed')) {
-            $this->unconfirmedEnd = true;
-        }
-
-        return $result;
     }
 
     protected function tearDown(): void
@@ -55,14 +46,44 @@ final class ConsumerHarnessProtectionTest extends TestCase
             return;
         }
 
-        // The harness refused its own destructive cleanup because the end of its workload was not confirmed: this fixture
-        // must not re-permit it. Skipped, the disposable instance is left to the orchestration.
-        if ($this->unconfirmedEnd) {
+        // A log line is not evidence about a child's workload. The destructive cleanup of this fixture needs its own
+        // affirmative proof that no session of the integration user that did not exist before the children ran remains (the
+        // baseline and this fixture connection excluded by identity, bounded, no coercion of an invalid answer); a child that did not prove its end leaves the instance to
+        // the orchestration.
+        if (!$this->noOtherSessionRemains()) {
             return;
         }
 
         $this->dropTables();
         IntegrationDatabase::assertEmpty($this->pdo);
+    }
+
+    private function noOtherSessionRemains(int $attempts = 100): bool
+    {
+        $probe = IntegrationDatabase::another();
+        for ($attempt = 0; $attempt < $attempts; ++$attempt) {
+            try {
+                $count = IntegrationDatabase::scalar($probe, 'SELECT COUNT(*) FROM information_schema.processlist WHERE user = SUBSTRING_INDEX(USER(), \'@\', 1) AND id NOT IN (' . implode(', ', [...$this->baselineSessions, $this->fixtureSession]) . ', CONNECTION_ID())');
+            } catch (\Throwable) {
+                return false;
+            }
+            if ($count === 0 || $count === '0') {
+                return true;
+            }
+            usleep(50_000);
+        }
+
+        return false;
+    }
+
+    /** The cleanup decision itself, controlled: a session that appeared after the baseline blocks it, its end permits it. */
+    public function testALingeringSessionBlocksTheFixtureCleanupUntilItsEndIsObserved(): void
+    {
+        $lingering = IntegrationDatabase::another();
+        self::assertFalse($this->noOtherSessionRemains(3), 'a live session of the user outside the baseline is not an end');
+
+        unset($lingering);
+        self::assertTrue($this->noOtherSessionRemains(), 'once that session is gone the affirmative zero permits the cleanup');
     }
 
     /** @return array<string, array{array<string, string>, string}> */
@@ -82,7 +103,7 @@ final class ConsumerHarnessProtectionTest extends TestCase
     #[DataProvider('foreignIdentities')]
     public function testTheHarnessRefusesAndLeavesTheDatabaseUntouched(array $override, string $expectedReason): void
     {
-        $result = $this->runChild([PHP_BINARY, dirname(__DIR__) . '/Consumer/consumer.php'], dirname(__DIR__, 2), $override + self::environment());
+        $result = ProcessRunner::run([PHP_BINARY, dirname(__DIR__) . '/Consumer/consumer.php'], dirname(__DIR__, 2), $override + self::environment());
 
         self::assertSame(2, $result['status'], $result['stderr']);
         self::assertStringContainsString($expectedReason, $result['stderr']);
@@ -94,7 +115,7 @@ final class ConsumerHarnessProtectionTest extends TestCase
         $environment = self::environment();
         unset($environment['LANGUAGE_CORE_INTEGRATION_RUN_TOKEN']);
 
-        $result = $this->runChild(['bash', dirname(__DIR__, 2) . '/scripts/verify-consumer.sh'], dirname(__DIR__, 2), $environment);
+        $result = ProcessRunner::run(['bash', dirname(__DIR__, 2) . '/scripts/verify-consumer.sh'], dirname(__DIR__, 2), $environment);
 
         self::assertSame(64, $result['status'], $result['stderr']);
         self::assertStringContainsString('LANGUAGE_CORE_INTEGRATION_RUN_TOKEN is not set', $result['stderr']);
@@ -102,7 +123,7 @@ final class ConsumerHarnessProtectionTest extends TestCase
 
     public function testAPlantedUndeclaredDependencyMakesTheHarnessFail(): void
     {
-        $result = $this->runChild(
+        $result = ProcessRunner::run(
             ['bash', dirname(__DIR__, 2) . '/scripts/verify-consumer.sh'],
             dirname(__DIR__, 2),
             ['CONSUMER_VERIFY_PLANT_REQUIRE' => 'psr/log'] + self::environment(),
@@ -115,7 +136,7 @@ final class ConsumerHarnessProtectionTest extends TestCase
 
     public function testAMissingSchemaInTheArtifactMakesTheHarnessFail(): void
     {
-        $result = $this->runChild(
+        $result = ProcessRunner::run(
             ['bash', dirname(__DIR__, 2) . '/scripts/verify-consumer.sh'],
             dirname(__DIR__, 2),
             ['CONSUMER_VERIFY_DROP_SCHEMA' => '1'] + self::environment(),
@@ -128,7 +149,7 @@ final class ConsumerHarnessProtectionTest extends TestCase
 
     public function testASchemaWithoutTheUniqueCodeMakesTheConcurrencyScenarioFail(): void
     {
-        $result = $this->runChild(
+        $result = ProcessRunner::run(
             ['bash', dirname(__DIR__, 2) . '/scripts/verify-consumer.sh'],
             dirname(__DIR__, 2),
             ['CONSUMER_VERIFY_DROP_CODE_UNIQUE' => '1'] + self::environment(),
@@ -150,7 +171,7 @@ final class ConsumerHarnessProtectionTest extends TestCase
     #[DataProvider('mutations')]
     public function testAPlausibleWrongReaderBehaviourMakesTheHarnessFail(string $mutation, string $expectedMessage): void
     {
-        $result = $this->runChild(
+        $result = ProcessRunner::run(
             ['bash', dirname(__DIR__, 2) . '/scripts/verify-consumer.sh'],
             dirname(__DIR__, 2),
             ['CONSUMER_VERIFY_MUTATION' => $mutation] + self::environment(),
@@ -162,7 +183,7 @@ final class ConsumerHarnessProtectionTest extends TestCase
 
     public function testAnUnexpectedThrowAfterAnUpdateFailsClosedAndLeavesNoTablesBehind(): void
     {
-        $result = $this->runChild(
+        $result = ProcessRunner::run(
             ['bash', dirname(__DIR__, 2) . '/scripts/verify-consumer.sh'],
             dirname(__DIR__, 2),
             ['CONSUMER_VERIFY_MUTATION' => 'throw-after-update'] + self::environment(),
@@ -180,7 +201,7 @@ final class ConsumerHarnessProtectionTest extends TestCase
      */
     public function testAnUnexpectedThrowInTheRetainedRootReportsItsReceiptAndDisposesBeforeTheCleanup(): void
     {
-        $result = $this->runChild(
+        $result = ProcessRunner::run(
             ['bash', dirname(__DIR__, 2) . '/scripts/verify-consumer.sh'],
             dirname(__DIR__, 2),
             ['CONSUMER_VERIFY_MUTATION' => 'throw-in-root'] + self::environment(),

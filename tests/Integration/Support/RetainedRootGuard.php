@@ -80,6 +80,18 @@ final class RetainedRootGuard
                 || $receipt->transactionOutcome === TransactionAttemptTransactionOutcomeEnum::RolledBack);
     }
 
+    /**
+     * The conservative teardown policy, whether the test exits by success or by failure: every REGISTERED workload session
+     * must be disposed of and its end confirmed before the destructive cleanup. With nothing registered no workload ever
+     * started, so there is nothing to prove.
+     */
+    public function requireEndEvidence(): void
+    {
+        if ($this->sessions !== []) {
+            $this->handbackUnconfirmed = true;
+        }
+    }
+
     public function noteHandback(bool $confirmed): void
     {
         if (!$confirmed) {
