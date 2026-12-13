@@ -191,8 +191,9 @@ final class MatchedMutationRuntimeIntegrationTest extends MariaDbTestCase
 
     protected function setUp(): void
     {
-        parent::setUp();
+        // Before the parent setup: a throw after it claimed schema ownership must still find an initialized guard.
         $this->guard = new RetainedRootGuard();
+        parent::setUp();
     }
 
     protected function tearDown(): void

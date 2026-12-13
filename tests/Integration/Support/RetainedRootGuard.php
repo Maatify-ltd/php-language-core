@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Maatify\LanguageCore\Tests\Integration\Support;
 
 use Maatify\LanguageCore\Tests\Consumer\Lib\WorkloadDisposal;
+use Maatify\PhpPersistence\Transaction\DTO\TransactionAttemptSettlementDTO;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptOwnershipEnum;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
 use Maatify\PhpPersistence\Transaction\Repository\PdoBoundMatchedMutationTransaction;
 use PDO;
@@ -55,14 +57,27 @@ final class RetainedRootGuard
         try {
             $root->run($unit);
         } catch (\Throwable $primary) {
-            $receipt = $root->failureOf($primary);
-            $this->noteHandback($receipt?->hostAction === TransactionAttemptHostActionEnum::None);
+            $this->noteHandback(self::handbackConfirmed($root->failureOf($primary)));
 
             throw $primary;
         }
 
-        $receipt = $root->settlement();
-        $this->noteHandback($receipt?->hostAction === TransactionAttemptHostActionEnum::None && $receipt->transactionOutcome === TransactionAttemptTransactionOutcomeEnum::Committed);
+        $this->noteHandback(self::handbackConfirmed($root->settlement()));
+    }
+
+    /**
+     * The one affirmative rule, the same on return and on throw: only a receipt of an ADMITTED root that ended its own
+     * transaction (committed or rolled back) with host action `None` is a confirmed handback. A missing receipt, a known
+     * refusal (`None` with `NotAdmitted` / `NotStarted`, which settles nothing and does not take over an existing raw
+     * transaction), a pending, lost or unknown outcome and any host action other than `None` are not.
+     */
+    public static function handbackConfirmed(?TransactionAttemptSettlementDTO $receipt): bool
+    {
+        return $receipt !== null
+            && $receipt->hostAction === TransactionAttemptHostActionEnum::None
+            && $receipt->ownership !== TransactionAttemptOwnershipEnum::NotAdmitted
+            && ($receipt->transactionOutcome === TransactionAttemptTransactionOutcomeEnum::Committed
+                || $receipt->transactionOutcome === TransactionAttemptTransactionOutcomeEnum::RolledBack);
     }
 
     public function noteHandback(bool $confirmed): void

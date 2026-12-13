@@ -5,6 +5,14 @@ declare(strict_types=1);
 namespace Maatify\LanguageCore\Tests\Unit\Integration;
 
 use Maatify\LanguageCore\Tests\Integration\Support\RetainedRootGuard;
+use Maatify\PhpPersistence\Transaction\DTO\TransactionAttemptSettlementDTO;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptCleanupStatusEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptConnectionObservationEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptOperationOutcomeEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptOwnershipEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -72,5 +80,49 @@ final class RetainedRootGuardTest extends TestCase
         $guard->noteHandback(false);
 
         self::assertFalse($guard->cleanupPermitted());
+    }
+
+    private static function receipt(TransactionAttemptOwnershipEnum $ownership, TransactionAttemptTransactionOutcomeEnum $outcome, TransactionAttemptHostActionEnum $action): TransactionAttemptSettlementDTO
+    {
+        return new TransactionAttemptSettlementDTO(
+            $ownership,
+            TransactionAttemptOperationOutcomeEnum::NotRun,
+            $outcome,
+            TransactionAttemptConnectionObservationEnum::NotObserved,
+            $action,
+            null,
+            TransactionAttemptCleanupStatusEnum::NotNeeded,
+            null,
+            null,
+            null,
+            null,
+            null,
+        );
+    }
+
+    /** @return array<string, array{TransactionAttemptSettlementDTO|null, bool}> */
+    public static function receipts(): array
+    {
+        $none = TransactionAttemptHostActionEnum::None;
+        $owned = TransactionAttemptOwnershipEnum::Owned;
+
+        return [
+            'committed, None' => [self::receipt($owned, TransactionAttemptTransactionOutcomeEnum::Committed, $none), true],
+            'rolled back, None' => [self::receipt($owned, TransactionAttemptTransactionOutcomeEnum::RolledBack, $none), true],
+            'a known refusal: None with NotAdmitted / NotStarted (settles nothing, takes over no raw transaction)' => [self::receipt(TransactionAttemptOwnershipEnum::NotAdmitted, TransactionAttemptTransactionOutcomeEnum::NotStarted, $none), false],
+            'NotStarted outcome, None' => [self::receipt($owned, TransactionAttemptTransactionOutcomeEnum::NotStarted, $none), false],
+            'not owned pending, None' => [self::receipt($owned, TransactionAttemptTransactionOutcomeEnum::NotOwnedPending, $none), false],
+            'unknown, StopAndReconcile' => [self::receipt($owned, TransactionAttemptTransactionOutcomeEnum::Unknown, TransactionAttemptHostActionEnum::StopAndReconcileConnection), false],
+            'lost, StopAndReconcile' => [self::receipt($owned, TransactionAttemptTransactionOutcomeEnum::Lost, TransactionAttemptHostActionEnum::StopAndReconcileConnection), false],
+            'rolled back but a host action is required' => [self::receipt($owned, TransactionAttemptTransactionOutcomeEnum::RolledBack, TransactionAttemptHostActionEnum::ResolveHostScope), false],
+            'no receipt' => [null, false],
+        ];
+    }
+
+    /** The receipt-to-decision boundary, with controlled (constructed, not native) receipts: used on return and on throw. */
+    #[DataProvider('receipts')]
+    public function test_only_an_admitted_owned_end_with_host_action_none_is_a_confirmed_handback(?TransactionAttemptSettlementDTO $receipt, bool $expected): void
+    {
+        self::assertSame($expected, RetainedRootGuard::handbackConfirmed($receipt));
     }
 }
