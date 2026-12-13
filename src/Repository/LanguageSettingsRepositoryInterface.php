@@ -33,8 +33,8 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
  * A server that ended the caller's transaction (deadlock, lock timeout) cannot be undone. The update
  * operations report whether a target settings row matched (`true` also when nothing changed, `false` when the language
  * has no settings row). They run through the shared `maatify/php-persistence`
- * matched-mutation owner (a settled locking lookup, then one UPDATE only when the row exists), which removes the former
- * zero-row-update window of F07 (acceptance of #1 is pending); a raw caller-owned transaction is refused, the Host's
+ * matched-mutation owner (a settled locking lookup, then one UPDATE only when the row exists), which closes the former
+ * zero-row-update window of F07 (PR #9 merged, #1 closed); a raw caller-owned transaction is refused, the Host's
  * root is used instead (Package Reference, Matched updates and connection qualification).
  */
 interface LanguageSettingsRepositoryInterface

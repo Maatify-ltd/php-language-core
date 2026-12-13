@@ -460,7 +460,7 @@ final class DocumentationConsistencyTest extends TestCase
     /** @return array<int, array{int}> */
     public static function openRows(): array
     {
-        return [10 => [10], 18 => [18], 19 => [19], 23 => [23], 38 => [38]];
+        return [18 => [18], 19 => [19], 23 => [23], 38 => [38]];
     }
 
     /** A row that stays open says in its own text what blocks it and who or what closes it. */
@@ -473,11 +473,11 @@ final class DocumentationConsistencyTest extends TestCase
         self::assertMatchesRegularExpression('/Open because:/', $row['line'], 'Row ' . $number . ' must state why it is open.');
     }
 
-    public function testRowTenRecordsTheMatchedTargetFixAndKeepsAcceptanceOpen(): void
+    public function testRowTenRecordsTheMatchedTargetFixAndAcceptance(): void
     {
         $row = self::registerRows()[10];
-        self::assertSame('PARTIAL', $row['status']);
-        foreach (['F07', 'DEC-014', 'settled locking lookup', 'GREEN', 'MariaDB 11.8', 'MySQL 8.4', 'Owner acceptance'] as $evidence) {
+        self::assertSame('OK', $row['status']);
+        foreach (['F07', 'DEC-014', 'settled locking lookup', 'GREEN', 'MariaDB 11.8', 'MySQL 8.4', '0b21c0b'] as $evidence) {
             self::assertStringContainsString($evidence, $row['line']);
         }
         self::assertStringContainsString('F07', $row['wave']);

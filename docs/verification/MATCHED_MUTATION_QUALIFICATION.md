@@ -95,7 +95,7 @@ Out-of-domain identity: `runByIdentity()` refuses a value outside `0..4294967295
 
 ## Implementation under the approved Direction A (DEC-014)
 
-**Status: implemented on Draft PR #9 and awaiting Lead review and Owner acceptance. F07 stays open until then; CI success is not acceptance.** The exact BASE, HEAD, tree, cumulative inventory and CI runs are in the PR description.
+**Status: implemented and accepted. PR #9 merged into main as `0b21c0b` (Fix F07 matched mutations via Persistence 1.2 (DEC-014)). F07 is closed. Post-merge CI: 14/14 PASS.** The exact BASE, HEAD, tree, cumulative inventory and CI runs are in the PR description.
 
 The Owner approved Direction A (PR comment `7656274945`; decision [DEC-014](../decisions/DEC-014-bound-matched-mutation-owner.md)), not the historical proposals above verbatim: the integration boundary is the shared root with raw-transaction refusal. The eight paths run through one shared `PdoMatchedMutationOwner::guardedNonStrictIdentity($pdo)` per qualified connection (`LanguageCoreMatchedMutations::for($pdo)->owner()`), with reusable UINT32 plans and a fresh `runByIntegerLookup()` per update; the floor is `^1.2` (v1.2.0, `2b8c10cd4d969d104c424d87b6f5a9cb4425285c`).
 
