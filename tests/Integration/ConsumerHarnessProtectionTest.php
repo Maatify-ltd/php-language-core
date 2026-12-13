@@ -164,11 +164,12 @@ final class ConsumerHarnessProtectionTest extends TestCase
 
         self::assertSame(1, $result['status'], $result['stderr']);
         $stderr = $result['stderr'];
-        $origin = strpos($stderr, 'the root raised ' . \Maatify\LanguageCore\Exception\LanguageStorageException::class . ' (Language storage operation failed (injected in the retained root).); receipt: ');
+        // A normal callback throw after a pending update: the root's receipt is the confirmed rollback, host action None
+        // (the receipt is native; only the throw is injected, and no native unknown-outcome fault is claimed).
+        $origin = strpos($stderr, 'the root raised ' . \Maatify\LanguageCore\Exception\LanguageStorageException::class . ' (Language storage operation failed (injected in the retained root).); receipt: None/RolledBack' . PHP_EOL);
         $confirmed = strpos($stderr, 'the end of every workload session is confirmed');
         $removed = strpos($stderr, 'the fixture tables are removed');
         self::assertNotFalse($origin, 'the failure originates in the retained root and its receipt is reported: ' . $stderr);
-        self::assertStringNotContainsString('receipt: none', $stderr);
         self::assertNotFalse($confirmed, $stderr);
         self::assertNotFalse($removed, $stderr);
         self::assertTrue($origin < $confirmed && $confirmed < $removed, 'the root failure, then the confirmed end, then the cleanup: ' . $stderr);

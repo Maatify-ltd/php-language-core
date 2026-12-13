@@ -69,6 +69,9 @@ $fixture = new PDO(
     (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'),
     [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION],
 );
+// Every workload connection is accounted for from the moment it is about to exist (see WorkloadDisposal::register): an
+// identity that could not be read stays unknown and forbids the destructive cleanup.
+$workloadSessions = [null];
 $pdo = new PDO(
     $dsn,
     $user,
@@ -88,9 +91,7 @@ require __DIR__ . '/Lib/ConsumerChecks.php';
 require __DIR__ . '/Lib/WorkloadDisposal.php';
 require __DIR__ . '/Lib/RacingLanguageRepository.php';
 
-// Every workload connection of the run is registered by its server-side identity as soon as it exists, so the fail-closed exit
-// can account for all of them.
-$workloadSessions = [count_of($pdo, 'SELECT CONNECTION_ID()')];
+$workloadSessions[0] = count_of($pdo, 'SELECT CONNECTION_ID()');
 
 /**
  * The one fail-closed exit: every workload session of the run (whose root or locks may be in an unknown state) is disposed
@@ -147,13 +148,19 @@ function failClosed(string $message): never
     exit(1);
 }
 
+/**
+ * A failed harness assertion. It is THROWN, never exited from: inside a retained root the root's own handler then owns the
+ * failure (it reads the receipt), and every exit still reaches the one confirmed-disposal path of failClosed.
+ */
+final class HarnessFailure extends RuntimeException {}
+
 function fail(string $message): never
 {
-    failClosed($message);
+    throw new HarnessFailure($message);
 }
 
 set_exception_handler(static function (Throwable $unexpected): never {
-    failClosed('unexpected ' . $unexpected::class . ': ' . $unexpected->getMessage());
+    failClosed($unexpected instanceof HarnessFailure ? $unexpected->getMessage() : 'unexpected ' . $unexpected::class . ': ' . $unexpected->getMessage());
 });
 
 /**
@@ -231,6 +238,8 @@ function throws(string $expected, callable $action, string $message): Throwable
 {
     try {
         $action();
+    } catch (HarnessFailure $failure) {
+        throw $failure;
     } catch (Throwable $caught) {
         check($caught instanceof $expected, $message . ' (expected ' . $expected . ', got ' . $caught::class . ')');
 
@@ -397,7 +406,7 @@ dropTables($fixture);
     // A language without a settings row (written directly: the service always creates the settings row): it never
     // matches a direction, is dropped by requireSettings, has no settings in the entry and sorts last.
     $pdo->exec("INSERT INTO maa_language_core_languages (name, code, is_active) VALUES ('Bare', 'bare', 1)");
-    try {
+    {
         $bare = ($directory->findActiveByCode('bare') ?? fail('the settings-less language is missing'));
         check(!$bare->hasSettings() && $bare->direction === null && $bare->sortOrder === null, 'a language without settings has no direction and no sort position');
         check(!in_array('bare', codes_of($directory->listActiveForSelect()->items), true) && codes_of($directory->listActiveForSelect()->items) === ['de', 'en', 'ar'], 'listActiveForSelect leaves out an active language without a settings row');
@@ -408,9 +417,9 @@ dropTables($fixture);
         $activeSorted = array_map(static fn($language) => $language->code, $context->listActiveWithContext()->items);
         check($activeSorted === ['de', 'en', 'ar', 'bare'], 'listActiveWithContext is the active languages by sort position, settings-less last: ' . implode(',', $activeSorted));
         check(codes_of($search->search(new LanguageSearchCriteria(isActive: true, order: LanguageSearchOrderEnum::BySortOrderThenId))) === ['de', 'en', 'ar', 'bare'], 'BySortOrderThenId puts languages without settings last');
-    } finally {
-        $fixture->exec("DELETE FROM maa_language_core_languages WHERE code = 'bare'");
     }
+    // Only on success: an exceptional exit takes the single confirmed-disposal path of failClosed, never a local cleanup.
+    $fixture->exec("DELETE FROM maa_language_core_languages WHERE code = 'bare'");
 
     check($context->getByCodeWithContext('en')?->icon === 'flags/en.svg', 'context query returns the settings icon');
     check($context->getByCodeWithContext('en')?->fallbackLanguageId === $ar, 'context query returns the stored fallback');
@@ -480,8 +489,11 @@ dropTables($fixture);
 
     // Concurrency, with two real connections and the installed public API only (no sleeps, no timing).
     $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false];
-    $other = new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), $options);
-    $workloadSessions[] = count_of($other, 'SELECT CONNECTION_ID()');
+    $other = WorkloadDisposal::register(
+        $workloadSessions,
+        static fn(): PDO => new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), $options),
+        static fn(PDO $connection): int => count_of($connection, 'SELECT CONNECTION_ID()'),
+    );
     $otherService = new LanguageManagementService(new PdoLanguageRepository($other), new PdoLanguageSettingsRepository($other));
 
     // (a) Same-code race: both writers pass the existence check; the other writer commits first; the late insert is
@@ -522,8 +534,11 @@ dropTables($fixture);
     $other = null;
 
     // A connection that does not throw runs the sort-order operations (H11): a move succeeds and leaves the error mode alone.
-    $silent = new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]);
-    $workloadSessions[] = count_of($silent, 'SELECT CONNECTION_ID()');
+    $silent = WorkloadDisposal::register(
+        $workloadSessions,
+        static fn(): PDO => new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]),
+        static fn(PDO $connection): int => count_of($connection, 'SELECT CONNECTION_ID()'),
+    );
     $silentService = new LanguageManagementService(new PdoLanguageRepository($silent), new PdoLanguageSettingsRepository($silent));
     $silentService->updateLanguageSortOrder($en, 1);
     check(entry($search, $en)->sortOrder === 1 && entry($search, $mover)->sortOrder === 2, 'a sort-order move on a silent connection did not take effect');

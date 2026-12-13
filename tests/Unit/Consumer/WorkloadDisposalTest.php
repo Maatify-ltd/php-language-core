@@ -108,4 +108,56 @@ final class WorkloadDisposalTest extends TestCase
 
         self::assertTrue($confirmed, 'a session that is already gone is confirmed by the probe, not by the request');
     }
+
+    /** @return array<string, array{callable(): object, callable(object): mixed}> */
+    public static function uncertainRegistrations(): array
+    {
+        return [
+            'the connection cannot be opened' => [static function (): object {
+                throw new \RuntimeException('connect failed');
+            }, static fn(object $c): int => 21],
+            'the identity read fails' => [static fn(): object => new \stdClass(), static function (object $c): int {
+                throw new \RuntimeException('identity read failed');
+            }],
+            'the identity is not an affirmative integer' => [static fn(): object => new \stdClass(), static fn(object $c): mixed => null],
+        ];
+    }
+
+    /**
+     * The registration/cleanup boundary of the production call site: an additional connection whose registration did not
+     * resolve leaves an unknown slot, and the cleanup then never runs even though every earlier session is gone.
+     *
+     * @param callable(): object $open
+     * @param callable(object): mixed $identityOf
+     */
+    #[DataProvider('uncertainRegistrations')]
+    public function test_an_uncertain_registration_of_an_additional_connection_forbids_the_cleanup(callable $open, callable $identityOf): void
+    {
+        $sessions = [11];
+        $cleanups = 0;
+
+        try {
+            WorkloadDisposal::register($sessions, $open, $identityOf);
+        } catch (\Throwable) {
+            // The exception handler of the harness would now run the fail-closed exit with this registry.
+        }
+
+        self::assertCount(2, $sessions, 'the slot is recorded before the connection is opened');
+        $ran = WorkloadDisposal::cleanUpAfterConfirmedEnd($sessions, static function (int $s): void {}, static fn(int $s): int => 0, 3, static function (): void {}, static function () use (&$cleanups): void {
+            ++$cleanups;
+        });
+
+        self::assertFalse($ran);
+        self::assertSame(0, $cleanups);
+    }
+
+    public function test_a_resolved_registration_is_accounted_for_and_allows_the_confirmed_cleanup(): void
+    {
+        $sessions = [11];
+        $connection = WorkloadDisposal::register($sessions, static fn(): object => new \stdClass(), static fn(object $c): int => 12);
+
+        self::assertInstanceOf(\stdClass::class, $connection);
+        self::assertSame([11, 12], $sessions);
+        self::assertTrue(WorkloadDisposal::endConfirmed($sessions, static function (int $s): void {}, static fn(int $s): int => 0, 2, static function (): void {}));
+    }
 }

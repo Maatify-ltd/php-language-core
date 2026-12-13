@@ -43,6 +43,12 @@ function thrownBy(callable $work): ?Throwable
     return null;
 }
 
+/** The registry count counts as empty only when it is affirmatively zero in a native representation (never `false`, `null` or text). */
+function isEmptyRegistry(mixed $count): bool
+{
+    return $count === 0 || $count === '0';
+}
+
 /** Fail closed: nothing else runs on the connection (the process ends, which disposes of its session). */
 function stop(string $reason): never
 {
@@ -64,7 +70,7 @@ $existing = $rows === false ? false : $rows->fetchColumn();
 if ($rows === false || $rows->closeCursor() !== true) {
     stop('the registry check could not be completed and its cursor closed');
 }
-if ((int) $existing !== 0) {
+if (!isEmptyRegistry($existing)) {
     fwrite(STDERR, 'Example 05 requires an empty language registry; use a fresh development database.' . PHP_EOL);
     exit(1);
 }

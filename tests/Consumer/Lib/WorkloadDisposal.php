@@ -16,7 +16,7 @@ namespace Maatify\LanguageCore\Tests\Consumer\Lib;
 final class WorkloadDisposal
 {
     /**
-     * @param list<mixed> $sessions the server-side identities of every workload connection of the run
+     * @param array<array-key, mixed> $sessions the server-side identities of every workload connection of the run
      * @param callable(int): void $dispose asks the server to end one session (a failure is not an end, and not a proof of one)
      * @param callable(int): mixed $liveCount the number of live sessions with that identity: only the integer 0 is an end
      * @param callable(): void $pause the wait between two probes
@@ -35,7 +35,29 @@ final class WorkloadDisposal
     }
 
     /**
-     * @param list<mixed> $sessions
+     * Opens one more workload connection with its identity ACCOUNTED FOR FROM THE START: the slot is recorded as unknown
+     * before the connection is opened and resolved only by an affirmative identity, so a failure while opening or while
+     * reading the identity leaves an unknown session that forbids the destructive cleanup.
+     *
+     * @template T of object
+     * @param array<int, mixed> $sessions the registry of workload session identities (by reference)
+     * @param callable(): T $open opens the connection
+     * @param callable(T): mixed $identityOf reads the server-side identity of that connection (throws on failure)
+     * @return T
+     */
+    public static function register(array &$sessions, callable $open, callable $identityOf): object
+    {
+        $sessions[] = null;
+        $slot = array_key_last($sessions);
+
+        $connection = $open();
+        $sessions[$slot] = $identityOf($connection);
+
+        return $connection;
+    }
+
+    /**
+     * @param array<array-key, mixed> $sessions
      * @param callable(int): void $dispose
      * @param callable(int): mixed $liveCount
      * @param callable(): void $pause
