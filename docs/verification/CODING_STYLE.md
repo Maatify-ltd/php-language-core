@@ -165,7 +165,7 @@ guards it (`tests/Unit/Tooling/PerCs31VerifierTest.php`, `PerCs31VerifierClassif
   chain inside another expression.
 - Findings carry the RFC 2119 level of the PER rule: MUST rules fail the gate, SHOULD
   recommendations (§4.7 `clone()`) are advisories only.
-- The package verifier is a copy of the `Modules/Settings` one that has since gained the §6.4 ternary, §8 and §9 rules; the Settings copy is not changed by this package (its own enums `BOOL`/`INT`/`STRING` would fail the strict §9 reading, which is why the rules are not backported here).
+- The package verifier is a copy of the verifier from a sibling consumer settings module that has since gained the §6.4 ternary, §8 and §9 rules; the sibling copy is not changed by this package (its own enums would fail the strict §9 reading, which is why the rules are not backported here).
 - The composite fixtures prove the rules the fixtures exercise; they are representative, not an
   exhaustive proof of every PER Coding Style 3.1 sentence.
 - When php-cs-fixer adds a PER Coding Style 3.1 rule set, replace `@PER-CS3x0` with it and

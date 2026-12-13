@@ -6,7 +6,7 @@
 - **Date:** `2026-11-23`
 - **Decision Authority / Deciders:** Owner (directed in the working session of 2026-11-23 that the package relies on the newer `maatify/php-persistence` per the Package Building Standard; the Owner's verbatim wording is not reproduced here)
 - **Scope / Concern:** Dependency pin
-- **Canonical Contract / Current Owner:** `require.maatify/php-persistence` in both `composer.json` files, the package's (`Modules/LanguageCore/composer.json`) and the root's (`composer.json`), which carry the same constraint
+- **Canonical Contract / Current Owner:** `require.maatify/php-persistence` in both `composer.json` files, the package's (then at `Modules/LanguageCore/composer.json` in the monorepo) and the monorepo root's, which carried the same constraint
 - **Supersedes:** `DEC-006`
 - **Superseded By:** DEC-011
 
