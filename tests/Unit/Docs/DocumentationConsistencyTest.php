@@ -160,8 +160,27 @@ final class DocumentationConsistencyTest extends TestCase
     {
         $architecture = self::read('ARCHITECTURE.md');
 
-        self::assertStringContainsString('(docs/decisions/DEC-011-php-persistence-stable-floor.md)', $architecture);
+        self::assertStringContainsString('(docs/decisions/DEC-014-bound-matched-mutation-owner.md)', $architecture, 'ARCHITECTURE.md must reference DEC-014 as the current floor decision.');
+        self::assertStringContainsString('(docs/decisions/DEC-011-php-persistence-stable-floor.md)', $architecture, 'ARCHITECTURE.md must still reference DEC-011 as the superseded floor.');
+        self::assertStringContainsString('^1.2', $architecture, 'ARCHITECTURE.md must state the current ^1.2 requirement.');
         self::assertStringNotContainsString('34c3b874525d36ae064c162cdd553bc75d18772b', $architecture, 'The revision is recorded in the register and DEC-010.');
+    }
+
+    public function testConformanceRegisterIsConsumerNeutral(): void
+    {
+        $register = self::read('docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md');
+
+        self::assertStringNotContainsString('LanguageCoreTablesToMaaNamespaceMigrationIntegrationTest', $register, 'External consumer test name must not appear in the register.');
+        self::assertStringNotContainsString('LanguageCoreHostSchemaAssetsIntegrationTest', $register, 'External consumer test name must not appear in the register.');
+        self::assertStringNotContainsString('KERNEL_BOUNDARIES.md', $register, 'External consumer governance identifier must not appear in the register.');
+    }
+
+    public function testConsumerApiAnalysisIsHistoricallyBounded(): void
+    {
+        $analysis = self::read('docs/conformance/CONSUMER_API_STRUCTURAL_ANALYSIS.md');
+
+        self::assertStringNotContainsString('has no Host caller', $analysis, 'Present-tense Host caller claim must not appear; use historical form.');
+        self::assertStringNotContainsString('Modules/LanguageCore/src', $analysis, 'Monorepo package source path must not appear in the analysis.');
     }
 
     public function testDatabaseDocumentStatesTheDefaultsAndCollationOfTheSchemaFile(): void

@@ -43,7 +43,7 @@ Read results are returned as DTOs, all `JsonSerializable`.
 ## 6. Dependencies
 
 *   **Internal:** None. This is an independent Composer package.
-*   **External:** PDO (database), `maatify/exceptions`, and `maatify/php-persistence` for sort-order management (`Maatify\PhpPersistence\Ordering`) and for the paged search (`Maatify\PhpPersistence\Pagination`: `PdoPaginator`, called only by the package; the Host builds the `PageRequest` it passes to `searchPage`). The package requires the Stable `^1.1` range: [DEC-011](docs/decisions/DEC-011-php-persistence-stable-floor.md) supersedes the RC.2 trial pin. This does not authorize a stable release of this package.
+*   **External:** PDO (database), `maatify/exceptions`, and `maatify/php-persistence` for sort-order management (`Maatify\PhpPersistence\Ordering`) and for the paged search (`Maatify\PhpPersistence\Pagination`: `PdoPaginator`, called only by the package; a consumer host builds the `PageRequest` it passes to `searchPage`). The package requires the Stable `^1.2` range: [DEC-014](docs/decisions/DEC-014-bound-matched-mutation-owner.md) supersedes the `^1.1` floor of [DEC-011](docs/decisions/DEC-011-php-persistence-stable-floor.md). This does not authorize a stable release of this package.
 
 ## 7. Tests
 

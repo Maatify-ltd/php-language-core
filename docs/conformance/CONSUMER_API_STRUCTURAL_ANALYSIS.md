@@ -2,7 +2,7 @@
 
 Analysis and plan only. No file is moved and no `src/` behaviour changes in the change that adds this document. It is the durable owner of the reasoning behind [register](STANDARDS_CONFORMANCE_REGISTER.md) row 9; the register keeps the status and the wave, this document keeps the evidence and the plan.
 
-Evidence base: `main` at `44455c04`. Every statement about the standard cites the pinned text in [PACKAGE_BUILDING_STANDARD.md](../php-engineering-standards/standards/packages/PACKAGE_BUILDING_STANDARD.md); every statement about code names the file or a `git grep` that reproduces it.
+Evidence base: `main` at `44455c04`. Every statement about the standard cites the pinned text in [PACKAGE_BUILDING_STANDARD.md](../php-engineering-standards/standards/packages/PACKAGE_BUILDING_STANDARD.md); every statement about code named the file or a `git grep` at the time; source details and git commands are historical and not reproducible from this repository.
 
 ## Outcome (the structural change)
 
@@ -13,7 +13,7 @@ The change that implements this analysis settled the four points of section 3 as
 3. `getById` moved to the Management side as a new single-id method, `LanguageSearchReaderInterface::getById`, with the exact semantics pinned here (the second alternative of point 3: an id below 1 is `null` without a query, an inactive language is returned, a language without settings has `hasSettings()` false). The criteria-based reuse was not chosen. The tests that pinned it moved with it and run unchanged against `PdoLanguageSearchReader::getById`.
 4. The consumer contract keeps its name, `LanguageDirectoryReaderInterface`; only the namespace changed.
 
-Three consumer admin readers that called `getById` on the directory now call it on the search reader they already held or build; the directory is no longer injected into the two that received it. The two reads left out of scope in section 3 were then placed by the rule recorded there (active-only and consumer-shaped with a real caller): `listActiveForSelect`, called by consumer admin code, moved to the Consumer contract with its semantics unchanged (active languages that have a settings row, by `sort_order` then `id`; `LanguageRepositoryInterface` no longer has it); `listActiveWithContext` has no Host caller, so it stays in the `LanguageContextQueryInterface` read model (any-state context reads, `LEFT JOIN`) and does not join the Consumer contract.
+Three consumer admin readers that called `getById` on the directory now call it on the search reader they already held or build; the directory is no longer injected into the two that received it. The two reads left out of scope in section 3 were then placed by the rule recorded there (active-only and consumer-shaped with a real caller): `listActiveForSelect`, called by consumer admin code, moved to the Consumer contract with its semantics unchanged (active languages that have a settings row, by `sort_order` then `id`; `LanguageRepositoryInterface` no longer has it); `listActiveWithContext` had no consumer caller at the time of this analysis, so it stays in the `LanguageContextQueryInterface` read model (any-state context reads, `LEFT JOIN`) and does not join the Consumer contract.
 
 ## 1. What the standard decides (not an Owner decision)
 
@@ -42,11 +42,11 @@ The visibility invariant of the domain is "a language is available to consumers 
 | `LanguageRepositoryInterface` | `listActiveForSelect` | Active languages **that have a settings row**, by `sort_order` then id | Consumer-shaped (select list), see below |
 | `LanguageRepositoryInterface`, `LanguageSettingsRepositoryInterface`, `LanguageManagementService` | writes, `getById*`, `listAll` | Any | Management (persistence and mutation) |
 
-The Host confirms the split. Reproduce with the commands in section 6.
+The consumer inventory at that time confirmed the split. Historical source details are in section 6; they cannot be reproduced from this package.
 
-- Active-only calls come from consumer storefront and runtime code (four files: storefront read models using `findActiveByCode`, `listActive`, `findDefaultActive`). The runtime container factory builds the language configuration from `LanguageRepositoryInterface::getById` and `listActiveForSelect`, so a consumer-facing path depends on the management persistence contract.
-- `getById` calls come from consumer admin code only: three admin readers (a language lookup, a plan translation reader and a currency query reader) resolve a language by a stored id; they rely on the any-state semantics and have no active condition.
-- Search and Context are used by consumer admin controllers, admin infrastructure and translation-matrix readers; a module reader outside an admin path calls the search reader for the same kind of list. Nine consumer files reproduce the visibility invariant through the generic filter `new LanguageSearchCriteria(isActive: true)` (`git grep -l`). That is the very pattern §15 forbids for a Consumer API; it is acceptable only because those are Management reads.
+- Active-only calls came from consumer storefront and runtime code (four consumer callers at the time). A consumer-facing runtime path depended on the management persistence contract through `LanguageRepositoryInterface::getById` and `listActiveForSelect`.
+- `getById` calls came from consumer admin code only: three consumer admin callers that resolved a language by a stored id; they relied on the any-state semantics.
+- Search and Context were used by consumer admin controllers, admin infrastructure and translation-matrix readers; a module reader outside an admin path called the search reader for the same kind of list. Nine consumer files at that time used the generic filter `new LanguageSearchCriteria(isActive: true)`. That is the very pattern §15 forbids for a Consumer API; it is acceptable only because those are Management reads.
 
 Conclusion: management (any state, caller filters, inactive languages visible) and consumption (active languages, and the default language chosen among them) are meaningfully distinct, so §15 applies and the duplicate-API exception does not. The current `LanguageDirectoryReaderInterface` **mixes** one management method with three consumer methods in one contract; that mixing is the actual non-conformance.
 
@@ -82,12 +82,12 @@ Counted for the types whose FQCN changes under the target above.
 | `LanguageDirectoryReaderInterface` + `PdoLanguageDirectoryReader` (namespace change) | `src` 2 (+3 referencing), tests 3, examples 3, `scripts/verify-consumer.sh`, `tests/Consumer`, docs 6 | 13 | 11 | 4 consumer docs |
 | `LanguageSearchCriteria` (if it moves to `Management/Criteria`) | `src` 4, tests 3, examples 1, docs 6 | 15 consumer code files in eight consumer modules (the count also includes `LanguageSearchOrderEnum`, which would stay) | 6 | 0 |
 
-Consumer code touched by the Directory move (13 files): a language lookup, two admin bootstrap files, a plan translation reader, a website bootstrap, a plan snapshot service, an adapter binding, a currency binding, a currency DTO, a currency reader, the runtime container factory, a cart read model, a shipping enricher and a shipping method reader. Consumer tests (11): two host language-core guard test files, four admin integration files and five user integration files (the list is the output of the command in section 6).
+Consumer code touched by the Directory move (13 files); consumer tests (11). The source details are historical and not reproducible from this package.
 
-- **Protected files.** The language lookup reader is in a protected consumer kernel module; the implementing change needed the Owner's per-file authorization for it and for two related consumer readers if the criteria moved.
-- **Published contracts.** No published contract is broken: the package is unpublished and has no tag. The Host's dependence on the current FQCNs is the Host's own coupling, updated in the same change; there is no deprecation alias to keep and none may be created (§5: no compatibility exception from an unpublished structure).
-- **Composer, autoload, DI.** `composer.json` maps the prefix `Maatify\LanguageCore\` to `Modules/LanguageCore/src` (PSR-4), and the package's own `composer.json` does the same, so a new subdirectory needs no autoload change. `scripts/verify-package-boundary.php` already allows a top-level `Consumer` directory. The consumer binding module changes the key and the `new` of the directory reader (two FQCNs), and the container keys in the five consumer binding files above change with it; the consumer adapter bindings test pins them.
-- **Package inventories that a move must update in the same change.** `DocumentationConsistencyTest` inventories `src/Repository` and `Repository/Pdo` (lines around 237 to 290); `LANGUAGE_CORE_PACKAGE_REFERENCE.md` (the `src/` description and the Operational Read section), `ARCHITECTURE.md`, `README.md`, `CHANGELOG.md` (`[Unreleased]`), `USAGE_GUIDE.md`, three examples, `verify-consumer.sh` and `tests/Consumer/consumer.php` name the FQCN. The Consumer Verification Harness (row 17) builds from the installed package, so it proves the move through the public API, but its recorded rehearsal runs (rows 17, 18, 20) describe the old tree and must be re-run on the real extracted repository anyway (W7).
+- **Protected files.** One of the thirteen consumer callers was in a protected consumer module; the implementing change needed the Owner's per-file authorization for it and for related callers if the criteria moved.
+- **Published contracts.** No published contract is broken: the package is unpublished and has no tag. The consumer's dependence on the current FQCNs is the consumer's own coupling, updated in the same change; there is no deprecation alias to keep and none may be created (§5: no compatibility exception from an unpublished structure).
+- **Composer, autoload, DI.** `composer.json` mapped the prefix `Maatify\LanguageCore\` to the monorepo package source path (PSR-4), and the package's own `composer.json` does the same, so a new subdirectory needs no autoload change. `scripts/verify-package-boundary.php` already allows a top-level `Consumer` directory. The consumer binding module changes the key and the `new` of the directory reader (two FQCNs), and the container keys in the five consumer binding files above change with it; the consumer adapter bindings test pins them.
+- **Package inventories that a move must update in the same change.** `DocumentationConsistencyTest` inventories `src/Repository` and `Repository/Pdo` (lines around 237 to 290); `LANGUAGE_CORE_PACKAGE_REFERENCE.md` (the `src/` description and the Operational Read section), `ARCHITECTURE.md`, `README.md`, `CHANGELOG.md` (`[Unreleased]`), `USAGE_GUIDE.md`, three examples, `verify-consumer.sh` and `tests/Consumer/consumer.php` name the FQCN. The Consumer Verification Harness (row 17) builds from the installed package, so it proves the move through the public API, but its recorded rehearsal runs (rows 17, 18, 20) described the old tree; the first run on the real extracted repository is recorded in row 18.
 
 ## 5. Timing recommendation
 
@@ -109,21 +109,10 @@ Verification the implementing change must show (RED then GREEN where a behaviour
   - an active language **with** a fallback is returned by `listActive` and `findActiveByCode` and excluded from `findDefaultActive`, and its presence does not change which language is the default;
   - an active language **without** a fallback appears in all three and is the one eligible as default (the smallest id).
   Existing coverage, read from `LanguageDirectoryReaderIntegrationTest`: `test_find_active_by_code_returns_only_an_active_language` and `test_list_active_returns_the_active_languages_ordered_by_id` cover inactive exclusion with languages that have no fallback; `test_the_default_language_is_the_smallest_active_one_without_a_fallback` and `test_there_is_no_default_language_when_no_active_language_is_a_root` cover the default choice with an active child present. `LanguageDirectoryReaderIntegrationTest` (the package file, and the consumer copy in the consumer integration suite) has no assertion that an active language with a fallback is **returned** by `listActive` or `findActiveByCode`. The Consumer Verification Harness does assert it through the public API: `tests/Consumer/consumer.php` creates `fr` with `fallbackLanguageId: $en` (line 194), activates it and finds it by code (lines 219 to 220); and after `setFallbackLanguage($en, $ar)` it asserts that `listActive()` still lists `en`, that `findDefaultActive()` is `ar`, and that after `clearFallbackLanguage($en)` the default is `en` again (lines 246 to 252). The implementing change keeps the harness coverage and adds the named cases to `LanguageDirectoryReaderIntegrationTest` at package level, the layer closest to the contract and repeatable without the harness.
-- Consumer: the consumer language-core access guard test, the consumer adapter bindings test, the eleven consumer tests above, a `git grep` that no old FQCN remains outside `CHANGELOG.md`, and `composer check:all` at the consumer head with consumer CI result reported as observed.
+- Consumer: a consumer access guard test, the consumer adapter bindings test, the eleven consumer tests above, a check that no old FQCN remains outside `CHANGELOG.md`, and `composer check:all` at the consumer head with consumer CI result reported as observed.
 
-## 6. How to reproduce the evidence
+## 6. Historical evidence note
 
-The commands below were run in the monorepo context against consumer code directories not present in this repository. The evidence was collected at monorepo main commit `44455c04`.
-
-```bash
-# Who calls which directory method in consumer code outside the package
-# git grep -nE "(getById|findActiveByCode|listActive|findDefaultActive)\(" -- <consumer_app> <consumer_modules> ':!<LanguageCore>' ':!*.md' | grep -i "language"
-# Files naming the directory contract or implementation in consumer code
-# git grep -lE 'LanguageDirectoryReaderInterface|PdoLanguageDirectoryReader' -- <consumer_app> <consumer_modules> public scripts tests config bin ':!<LanguageCore>'
-# The generic active filter reproduced in consumer admin readers
-# git grep -n "LanguageSearchCriteria(isActive: true)" -- <consumer_app> <consumer_modules> ':!<LanguageCore>'
-# Criteria users in consumer code
-# git grep -lE 'LanguageSearchCriteria|LanguageSearchOrderEnum' -- <consumer_app> <consumer_modules> public scripts tests ':!<LanguageCore>' ':!*.md'
-```
+The evidence in sections 1 to 5 was collected in the monorepo context against consumer code directories not present in this repository, at monorepo main commit `44455c04`. The specific commands and their outputs are not reproducible from this package repository; they are retained privately as historical evidence.
 
 Limits of this evidence: counts are of files naming a type, not of call sites, and were taken at `44455c04`; the implementing change recounts at its own base. The target path in section 3, point 2, and the `getById` choice are the two readings the implementing change must settle against the pinned text.
