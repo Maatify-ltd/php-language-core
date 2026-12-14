@@ -20,6 +20,12 @@ use Maatify\LanguageCore\Exception\LanguageCoreInvalidArgumentException;
  *   this predicate; returned entries keep the stored code and casing. `codeContains`, `nameContains`: a literal fragment of the code or name; `%` and `_` in the
  *   fragment are ordinary characters, not wildcards. `text`: a literal fragment found in the name OR the code. Case
  *   and accent sensitivity follow the column collation, as for any comparison in the database.
+ * - `codes`: the language codes to keep (a list of non-empty, valid UTF-8 strings, with no declared count cap): a
+ *   language matches when its code equals any of them under the column collation, as `code` does. Values are kept as
+ *   supplied (no trimming, case folding, format check, numeric conversion or truncation). Duplicates do not multiply
+ *   results. The list is combined with AND with every other filter, `ids` and `code` included. An empty list omits
+ *   this filter. Like `ids`, a list beyond the native parameter budget is bound as one JSON array of strings, compared
+ *   under the same collation; server packet and resource limits still apply.
  * - `isActive`, `direction`: the stored flag and the settings direction (a language without settings never matches a
  *   direction).
  * - `requireSettings`: keep only languages that have a settings row.
@@ -33,8 +39,12 @@ final readonly class LanguageSearchCriteria
     /** @var list<int> */
     public array $ids;
 
+    /** @var list<string> */
+    public array $codes;
+
     /**
      * @param array<mixed> $ids the language ids to keep; the constructor refuses anything but a list of positive integers
+     * @param array<mixed> $codes the language codes to keep; the constructor refuses anything but a list of non-empty, valid UTF-8 strings
      */
     public function __construct(
         array $ids = [],
@@ -46,6 +56,7 @@ final readonly class LanguageSearchCriteria
         public ?TextDirectionEnum $direction = null,
         public bool $requireSettings = false,
         public LanguageSearchOrderEnum $order = LanguageSearchOrderEnum::ById,
+        array $codes = [],
     ) {
         if (!array_is_list($ids)) {
             throw new LanguageCoreInvalidArgumentException('ids', 'must be a list of ids');
@@ -59,6 +70,19 @@ final readonly class LanguageSearchCriteria
             $validated[] = $id;
         }
         $this->ids = $validated;
+
+        if (!array_is_list($codes)) {
+            throw new LanguageCoreInvalidArgumentException('codes', 'must be a list of codes');
+        }
+
+        $validatedCodes = [];
+        foreach ($codes as $listed) {
+            if (!is_string($listed) || $listed === '' || !mb_check_encoding($listed, 'UTF-8')) {
+                throw new LanguageCoreInvalidArgumentException('codes', 'every code must be a non-empty valid UTF-8 string');
+            }
+            $validatedCodes[] = $listed;
+        }
+        $this->codes = $validatedCodes;
 
         self::requireNonEmpty($code, 'code');
         self::requireNonEmpty($codeContains, 'code fragment');
