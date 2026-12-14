@@ -386,7 +386,7 @@ final class ConsumerDocumentationTest extends TestCase
         }
         $reference = self::read('LANGUAGE_CORE_PACKAGE_REFERENCE.md');
         self::assertStringContainsString('There is no subsequent sort-position write', $reference);
-        self::assertStringContainsString('a failure at the settings upsert leaves no identity row through `fromPdo`', $reference);
+        self::assertStringContainsString('a failure at the settings upsert leaves no committed identity through `fromPdo` when its rollback is confirmed', $reference);
     }
 
     public function testTheGuideDistinguishesTheServiceIdFailureFromTheSettingsCommandFailure(): void
@@ -545,7 +545,7 @@ final class ConsumerDocumentationTest extends TestCase
         self::assertStringNotContainsString('above 100 languages', $guide);
         self::assertStringNotContainsString('more than 100', $guide);
 
-        self::assertStringContainsString('`createLanguage` is atomic through `LanguageManagementService::fromPdo($pdo)`', $guide);
+        self::assertStringContainsString('`createLanguage` runs in one transaction through `LanguageManagementService::fromPdo($pdo)`', $guide);
         self::assertStringContainsString('The sort-order move joins an open transaction (with a savepoint) and opens its own only when none is open', $guide);
         self::assertStringNotContainsString('- No transaction of its own:', $guide, 'The non-goal is not absolute: the sort-order move may open one.');
     }

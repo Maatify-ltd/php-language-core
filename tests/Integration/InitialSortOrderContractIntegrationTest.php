@@ -146,14 +146,14 @@ final class InitialSortOrderContractIntegrationTest extends MariaDbTestCase
         $seam->expects(self::once())->method('getNextSortOrder')->willReturnCallback($real->getNextSortOrder(...));
         $seam->expects(self::once())->method('upsert')->with(self::anything(), TextDirectionEnum::Ltr, null, 1)->willReturnCallback($real->upsert(...));
         $seam->expects(self::never())->method('updateSortOrder');
-        // A real settings SQL failure after the identity INSERT succeeded.
-        $this->pdo->exec("CREATE TRIGGER refuse_settings BEFORE INSERT ON maa_language_core_language_settings FOR EACH ROW SIGNAL SQLSTATE '45000'");
+        // A real settings constraint failure after the identity INSERT succeeded (installed before the registration opens).
+        $this->refuseFirstSortPosition();
         try {
             (new LanguageManagementService(new PdoLanguageRepository($this->pdo), $seam, createBoundary: fn(callable $work): mixed => (new PdoTransactionRunner($this->pdo))->run($work)))
                 ->createLanguage(new CreateLanguageCommand('Partial', 'pa', TextDirectionEnum::Ltr, null));
             self::fail('Expected the real settings SQL failure');
         } catch (PDOException $failure) {
-            self::assertSame(1644, IntegrationDatabase::driverCode($failure));
+            self::assertRefusedFirstSortPosition($failure);
             self::assertNull((new PdoLanguageRepository($this->pdo))->getByCode('pa'), 'the identity INSERT was rolled back');
             self::assertFalse($this->pdo->inTransaction());
         }

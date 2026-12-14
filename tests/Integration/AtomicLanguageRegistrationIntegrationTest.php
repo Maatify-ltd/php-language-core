@@ -11,11 +11,13 @@ use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
 use Maatify\LanguageCore\Management\Service\LanguageManagementService;
 use Maatify\LanguageCore\Repository\LanguageSettingsRepositoryInterface;
+use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
 use Maatify\LanguageCore\Tests\Integration\Support\RecordingLanguageRepository;
+use Maatify\LanguageCore\Tests\Integration\Support\RetainedRootGuard;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
 use Maatify\PhpPersistence\Transaction\Repository\PdoTransactionRunner;
 use PDO;
@@ -29,6 +31,25 @@ use PHPUnit\Framework\Attributes\DataProvider;
  */
 final class AtomicLanguageRegistrationIntegrationTest extends MariaDbTestCase
 {
+    private RetainedRootGuard $guard;
+
+    protected function setUp(): void
+    {
+        $this->guard = new RetainedRootGuard();
+        parent::setUp();
+    }
+
+    protected function tearDown(): void
+    {
+        // A stopped workload connection is disposed of and its end confirmed before the destructive cleanup, else the cleanup is skipped.
+        $this->guard->requireEndEvidence();
+        if ($this->ownsSchema() && !$this->guard->cleanupPermitted()) {
+            return;
+        }
+
+        parent::tearDown();
+    }
+
     /** @return iterable<string, array{bool}> */
     public static function buffering(): iterable
     {
@@ -81,21 +102,69 @@ final class AtomicLanguageRegistrationIntegrationTest extends MariaDbTestCase
     #[DataProvider('buffering')]
     public function test_a_real_settings_statement_failure_after_the_identity_insert_leaves_nothing(bool $buffered): void
     {
-        // A real SQL failure of the settings INSERT, which only runs after the identity INSERT succeeded.
-        $this->pdo->exec("CREATE TRIGGER refuse_settings BEFORE INSERT ON maa_language_core_language_settings FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'settings refused'");
+        // A real constraint failure of the settings INSERT, which only runs after the identity INSERT succeeded.
+        $this->refuseFirstSortPosition();
         $pdo = $this->connection($buffered);
 
         try {
             LanguageManagementService::fromPdo($pdo)->createLanguage(new CreateLanguageCommand('English', 'en', TextDirectionEnum::Ltr));
             self::fail('Expected the settings failure.');
         } catch (PDOException $failure) {
-            self::assertStringContainsString('settings refused', $failure->getMessage());
+            self::assertRefusedFirstSortPosition($failure);
         }
 
         self::assertSame(0, $this->languageCount(), 'the identity row was rolled back');
         self::assertSame(0, $this->settingsCount());
         self::assertFalse($pdo->inTransaction());
-        self::assertSame(1, IntegrationDatabase::integer($pdo, 'SELECT 1'));
+        self::assertSame(1, IntegrationDatabase::integer($pdo, 'SELECT 1'), 'normal handback on the healthy connection');
+    }
+
+    public function test_the_settings_failure_inside_an_outer_raw_transaction_stays_with_its_owner(): void
+    {
+        $this->refuseFirstSortPosition();
+        $service = LanguageManagementService::fromPdo($this->pdo);
+        $observer = IntegrationDatabase::another();
+
+        $this->pdo->beginTransaction();
+        $this->addLanguage('Caller', 'ca');
+        try {
+            $service->createLanguage(new CreateLanguageCommand('English', 'en', TextDirectionEnum::Ltr));
+            self::fail('Expected the settings constraint failure.');
+        } catch (PDOException $failure) {
+            self::assertRefusedFirstSortPosition($failure);
+        }
+
+        self::assertTrue($this->pdo->inTransaction(), 'the transaction stays caller-owned: the service neither committed nor rolled it back');
+        self::assertSame(2, $this->languageCount(), 'the caller work and the identity are pending in the caller transaction');
+        self::assertSame(0, IntegrationDatabase::integer($observer, 'SELECT COUNT(*) FROM maa_language_core_languages'), 'nothing is visible to another connection: no independent commit');
+        $this->pdo->rollBack();
+        self::assertSame([0, 0], [$this->languageCount(), $this->settingsCount()], 'the caller rollback removed its own work and the identity');
+        self::assertSame(0, IntegrationDatabase::integer($observer, 'SELECT COUNT(*) FROM maa_language_core_languages'));
+    }
+
+    public function test_a_connection_stopped_by_a_failed_matched_mutation_is_refused_before_transaction_control(): void
+    {
+        $workload = new PDO((string) getenv('LANGUAGE_CORE_INTEGRATION_DB_DSN'), (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_USER'), (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            Mysql::ATTR_MULTI_STATEMENTS => false,
+        ]);
+        $this->guard->register($workload);
+        $id = $this->addLanguage('Target', 'tg');
+        try {
+            (new PdoLanguageRepository($workload))->linkFallbackUnlessCycle($id, 5000000);
+            self::fail('A fallback to a missing language fails and stops the connection.');
+        } catch (PDOException) {
+        }
+        self::assertTrue(LanguageCoreMatchedMutations::for($workload)->isRetired());
+
+        try {
+            LanguageManagementService::fromPdo($workload)->createLanguage(new CreateLanguageCommand('English', 'en', TextDirectionEnum::Ltr));
+            self::fail('Expected the retirement fence.');
+        } catch (InvalidTransactionConfigurationException) {
+        }
+
+        self::assertFalse($workload->inTransaction(), 'no transaction was begun');
+        self::assertSame([1, 0], [$this->languageCount(), $this->settingsCount()], 'only the fixture language exists; nothing was registered');
     }
 
     public function test_a_settings_upsert_returning_false_rolls_the_identity_back_and_keeps_the_exact_error(): void

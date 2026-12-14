@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Maatify\LanguageCore\Tests\Unit\Management;
 
 use Maatify\LanguageCore\Enum\TextDirectionEnum;
+use Maatify\LanguageCore\Exception\LanguageCreateFailedException;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
 use Maatify\LanguageCore\Management\Service\LanguageManagementService;
 use Maatify\LanguageCore\Repository\LanguageRepositoryInterface;
@@ -47,6 +48,54 @@ final class LanguageServiceCreationBoundaryTest extends TestCase
 
         self::assertSame(7, $id);
         self::assertSame(1, $calls);
+    }
+
+    public function test_a_failure_after_the_work_is_raised_unchanged_and_never_replaced_by_an_id(): void
+    {
+        $languages = $this->createStub(LanguageRepositoryInterface::class);
+        $languages->method('create')->willReturn(7);
+        $settings = $this->createStub(LanguageSettingsRepositoryInterface::class);
+        $settings->method('upsert')->willReturn(true);
+        $failure = new \RuntimeException('COMMIT failed after the work ran');
+
+        $service = new LanguageManagementService($languages, $settings, createBoundary: static function (callable $work) use ($failure): never {
+            $work();
+
+            throw $failure;
+        });
+
+        try {
+            $service->createLanguage(new CreateLanguageCommand('English', 'en', TextDirectionEnum::Ltr));
+            self::fail('Expected the boundary failure.');
+        } catch (\RuntimeException $caught) {
+            self::assertSame($failure, $caught);
+        }
+    }
+
+    public function test_a_boundary_result_that_is_not_a_positive_int_is_no_id(): void
+    {
+        $languages = $this->createStub(LanguageRepositoryInterface::class);
+        $languages->method('create')->willReturn(7);
+        $settings = $this->createStub(LanguageSettingsRepositoryInterface::class);
+        $settings->method('upsert')->willReturn(true);
+
+        $refused = 0;
+        foreach ([null, '7', 0, false] as $result) {
+            $service = new LanguageManagementService($languages, $settings, createBoundary: static function (callable $work) use ($result): mixed {
+                $work();
+
+                return $result;
+            });
+
+            try {
+                $service->createLanguage(new CreateLanguageCommand('English', 'en', TextDirectionEnum::Ltr));
+                self::fail('Expected LanguageCreateFailedException.');
+            } catch (LanguageCreateFailedException) {
+                ++$refused;
+            }
+        }
+
+        self::assertSame(4, $refused);
     }
 
     public function test_trusted_work_and_a_creation_boundary_are_exclusive(): void
