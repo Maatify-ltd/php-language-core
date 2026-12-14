@@ -22,7 +22,7 @@ use Pdo\Mysql;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
- * The supported Professional composition (DEC-014): the service built with the root owner's `hostWork` as its trusted-work
+ * The supported Professional composition: the service built with the root owner's `hostWork` as its trusted-work
  * boundary, on qualified connections with buffered and unbuffered results.
  */
 final class ProfessionalServiceCompositionIntegrationTest extends MariaDbTestCase

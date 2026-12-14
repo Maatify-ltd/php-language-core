@@ -250,7 +250,7 @@ function throws(string $expected, callable $action, string $message): Throwable
 
 // ---- No hidden Host dependency -------------------------------------------------------------------------------------
 
-// The installed set equals the declared closure (php-persistence in the Stable ^1.2 range, DEC-014).
+// The installed set equals the declared closure (php-persistence in the Stable ^1.2 range).
 $installed = ConsumerChecks::installedFromJson((string) file_get_contents(getcwd() . '/vendor/composer/installed.json'));
 $problems = ConsumerChecks::closureProblems($installed);
 check($problems === [], 'the installed closure is not the declared one: ' . implode(' | ', $problems));
@@ -437,7 +437,7 @@ dropTables($fixture);
     check($directory->findActiveByCode('es') !== null, 'the caller commit keeps the creation');
     check(!$pdo->inTransaction(), 'no transaction is left open');
 
-    // Professional composition (DEC-014): the Host retains the root and passes its hostWork boundary to the service, so
+    // Professional composition: the Host retains the root and passes its hostWork boundary to the service, so
     // every management rule and pre-read of the service stays, the raw work (pre-reads, creation, dependent reads) runs
     // as trusted work and the matched updates run outside hostWork in the same root. The root's own settlement is read
     // on return and on throw, and nothing else runs on the connection until the handback is confirmed.
@@ -546,7 +546,7 @@ dropTables($fixture);
     check(entry($search, $en)->sortOrder === $total && entry($search, $mover)->sortOrder === 1, 'the move back on a silent connection did not restore the positions');
     check($silent->getAttribute(PDO::ATTR_ERRMODE) === PDO::ERRMODE_SILENT && !$silent->inTransaction(), 'the silent connection was changed or left in a transaction');
 
-    // No registry maximum (DEC-009). Creation never refuses a language because the registry is "full", and every read
+    // No registry maximum. Creation never refuses a language because the registry is "full", and every read
     // returns the whole set: a registry of thousands of languages (far past the old maximum of 100) is created through the service and read back whole.
     $active = static fn(): int => count_of($pdo, 'SELECT COUNT(*) FROM maa_language_core_languages WHERE is_active = 1');
     $everyLanguage = static fn(): int => count_of($pdo, 'SELECT COUNT(*) FROM maa_language_core_languages');

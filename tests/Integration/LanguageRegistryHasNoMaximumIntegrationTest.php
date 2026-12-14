@@ -12,7 +12,7 @@ use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
 
 /**
- * DEC-009: the registry has no declared maximum, so every repository read that returns it whole returns all of it,
+ * The registry has no declared maximum, so every repository read that returns it whole returns all of it,
  * however many languages it holds (here 100, the old maximum, 101, one past it, and 2500, a registry of thousands). The four whole-set reads are
  * checked; the search and directory reads have their own tests.
  *

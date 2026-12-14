@@ -15,7 +15,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The read contracts' value types (no database): a criteria object refuses an invalid filter at construction,
- * the number of ids is not limited (the registry has no declared maximum, DEC-009), and the entry DTO has a stable shape.
+ * the number of ids is not limited (the registry has no declared maximum), and the entry DTO has a stable shape.
  */
 final class LanguageSearchCriteriaTest extends TestCase
 {

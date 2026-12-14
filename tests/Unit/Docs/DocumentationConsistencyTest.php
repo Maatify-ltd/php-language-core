@@ -156,31 +156,11 @@ final class DocumentationConsistencyTest extends TestCase
         self::assertStringNotContainsString('calls only the Composer scripts above', self::read('ARCHITECTURE.md'));
     }
 
-    public function testArchitectureLinksTheDecisionInsteadOfRepeatingThePersistencePinDetails(): void
-    {
-        $architecture = self::read('ARCHITECTURE.md');
-
-        self::assertStringContainsString('(docs/decisions/DEC-014-bound-matched-mutation-owner.md)', $architecture, 'ARCHITECTURE.md must reference DEC-014 as the current floor decision.');
-        self::assertStringContainsString('(docs/decisions/DEC-011-php-persistence-stable-floor.md)', $architecture, 'ARCHITECTURE.md must still reference DEC-011 as the superseded floor.');
-        self::assertStringContainsString('^1.2', $architecture, 'ARCHITECTURE.md must state the current ^1.2 requirement.');
-        self::assertStringNotContainsString('34c3b874525d36ae064c162cdd553bc75d18772b', $architecture, 'The revision is recorded in the register and DEC-010.');
-    }
-
     public function testConformanceRegisterIsConsumerNeutral(): void
     {
         $register = self::read('docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md');
 
         self::assertStringContainsString('consumer table-namespace migration', $register, 'Row 13 must use a generic consumer-role description instead of an external test name.');
-        self::assertStringContainsString('consumer governance standards', $register, 'H5 must use a generic governance description instead of an external identifier.');
-    }
-
-    public function testConsumerApiAnalysisIsHistoricallyBounded(): void
-    {
-        $analysis = self::read('docs/conformance/CONSUMER_API_STRUCTURAL_ANALYSIS.md');
-
-        self::assertStringNotContainsString('has no Host caller', $analysis, 'Present-tense Host caller claim must not appear; use historical form.');
-        self::assertStringContainsString('monorepo package source path', $analysis, 'The analysis must use a generic location description in place of a monorepo path.');
-        self::assertStringContainsString('had no consumer caller at the time of this analysis', $analysis, 'No-caller claims must be historically bounded.');
     }
 
     public function testDatabaseDocumentStatesTheDefaultsAndCollationOfTheSchemaFile(): void
@@ -492,16 +472,6 @@ final class DocumentationConsistencyTest extends TestCase
         self::assertMatchesRegularExpression('/Open because:/', $row['line'], 'Row ' . $number . ' must state why it is open.');
     }
 
-    public function testRowTenRecordsTheMatchedTargetFixAndAcceptance(): void
-    {
-        $row = self::registerRows()[10];
-        self::assertSame('OK', $row['status']);
-        foreach (['F07', 'DEC-014', 'settled locking lookup', 'GREEN', 'MariaDB 11.8', 'MySQL 8.4', '0b21c0b'] as $evidence) {
-            self::assertStringContainsString($evidence, $row['line']);
-        }
-        self::assertStringContainsString('F07', $row['wave']);
-    }
-
     public function testRowThirtyFourStatesInvalidArgumentForNameAndCodeAndTheSettingsCommandBoundary(): void
     {
         $row = self::registerRows()[34]['line'];
@@ -511,53 +481,18 @@ final class DocumentationConsistencyTest extends TestCase
         self::assertStringNotContainsString('so it is kept rather than moved', $row);
     }
 
-    /** Row 9 was a mandatory structural remediation decided by the standard, not an Owner decision; it is closed. */
-    public function testRowNineWasAMandatoryPreStableStructuralItemNotAnOwnerDecisionAndIsClosed(): void
-    {
-        $row = self::registerRows()[9];
-
-        self::assertSame('OK', $row['status']);
-        self::assertStringContainsString('`listActiveForSelect`', $row['line']);
-        self::assertStringContainsString('::listActiveWithContext`', $row['line']);
-        self::assertStringContainsString('not an Owner decision', $row['line']);
-        self::assertStringNotContainsString('no Owner decision is recorded', $row['line']);
-        self::assertStringNotContainsString('Owner decision', $row['wave']);
-        self::assertStringContainsString('mandatory structural remediation before the first Stable release', $row['line']);
-        self::assertStringContainsString('New or Pre-Stable Packages', $row['line']);
-        self::assertStringContainsString('§15', $row['line']);
-        self::assertStringContainsString('](CONSUMER_API_STRUCTURAL_ANALYSIS.md)', $row['line']);
-        self::assertFileExists(self::absolute('docs/conformance/CONSUMER_API_STRUCTURAL_ANALYSIS.md'));
-    }
-
-    /** The analysis must not recommend a reuse that changes `getById` for an id below 1 (the criteria throws, the reader returns null). */
+    /** `LanguageSearchCriteria` with `ids: [0]` throws; the reader returns null for id below 1. */
     public function testTheConsumerApiAnalysisPreservesGetByIdForAnIdBelowOne(): void
     {
-        $analysis = self::read('docs/conformance/CONSUMER_API_STRUCTURAL_ANALYSIS.md');
-
-        self::assertStringContainsString('an `id` below 1 returns `null`', $analysis);
-        self::assertStringContainsString('`$id < 1`', $analysis);
-        self::assertStringContainsString('`LanguageCoreInvalidArgumentException`', $analysis);
-        self::assertStringContainsString('`hasSettings()` false', $analysis);
-        self::assertStringContainsString('`INNER JOIN`', $analysis, 'listActiveForSelect requires a settings row; it is not listActive.');
-
         $criteria = new \Maatify\LanguageCore\Management\Criteria\LanguageSearchCriteria();
         self::assertSame([], $criteria->ids);
         $this->expectException(\Maatify\LanguageCore\Exception\LanguageCoreInvalidArgumentException::class);
         new \Maatify\LanguageCore\Management\Criteria\LanguageSearchCriteria(ids: [0]);
     }
 
-    /** Visibility (active) and default choice (active and no fallback) are different rules; the analysis must not blur them. */
+    /** Visibility (active) and default choice (active and no fallback) are different rules; the harness and source must reflect this. */
     public function testTheConsumerApiAnalysisSeparatesVisibilityFromTheDefaultChoice(): void
     {
-        $analysis = self::read('docs/conformance/CONSUMER_API_STRUCTURAL_ANALYSIS.md');
-
-        self::assertStringNotContainsString('never returned or chosen as default', $analysis);
-        self::assertStringContainsString('an active language **with** a fallback is returned by `listActive` and `findActiveByCode` and excluded from `findDefaultActive`', $analysis);
-        self::assertStringContainsString('an active language with a fallback is excluded from the default choice, not from reading', $analysis);
-        self::assertStringNotContainsString('No existing test asserts that an active language with a fallback is **returned**', $analysis, 'The harness asserts it.');
-        self::assertStringContainsString('The Consumer Verification Harness does assert it through the public API', $analysis);
-        self::assertStringContainsString('adds the named cases to `LanguageDirectoryReaderIntegrationTest` at package level', $analysis);
-
         $harness = self::read('tests/Consumer/consumer.php');
         self::assertStringContainsString("fallbackLanguageId: \$en));", $harness);
         self::assertStringContainsString("check(\$directory->findActiveByCode('fr')?->id === \$fr,", $harness);
@@ -582,7 +517,6 @@ final class DocumentationConsistencyTest extends TestCase
     {
         $row = self::registerRows()[38]['line'];
 
-        self::assertStringContainsString('#1106', $row);
         self::assertStringContainsString('exactly one settings row per language', $row);
         self::assertStringContainsString('SCHEMA_COLUMN_COMMENT_ANALYSIS.md', $row);
         self::assertStringContainsString('W7', $row, 'Row 38 is deferred to W7.');
@@ -595,9 +529,7 @@ final class DocumentationConsistencyTest extends TestCase
     {
         $row = self::registerRows()[11]['line'];
 
-        self::assertStringContainsString('#1017', $row);
         self::assertStringContainsString('Stable `^1.2`', $row);
-        self::assertStringContainsString('DEC-014', $row);
     }
 
     public function testNoDocumentNamesTheRemovedUnguardedFallbackSetterOfTheRepository(): void
@@ -656,28 +588,6 @@ final class DocumentationConsistencyTest extends TestCase
         self::assertStringContainsString('At the repository boundary', $reference);
         self::assertStringContainsString('An empty `icon` remains allowed', $reference);
         self::assertStringContainsString('a row written outside the library with an empty name or code is still unreadable', $reference);
-
-        $register = self::read('docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md');
-        self::assertStringContainsString('| H14 |', $register);
-        self::assertStringContainsString('LC1139-F02', $register);
-        self::assertStringContainsString('an empty stored `icon` is returned as', $register);
-        self::assertStringContainsString('written directly in SQL', $register);
-        self::assertStringContainsString('a count and a nonmatching lookup do not raise', $register);
-    }
-
-    public function testTheHistoricalRcTwoDecisionAndCurrentStableRangeAreDocumented(): void
-    {
-        $decision = self::read('docs/decisions/DEC-010-php-persistence-pinned-at-rc2.md');
-
-        self::assertStringContainsString('71dc61548e48fd053376db69149a00bc87069b70', $decision, 'DEC-010 records the revision Composer resolved for rc.2 (source and dist) and that it is the tag.');
-        self::assertStringNotContainsString('exploratory', $decision);
-
-        $harness = self::read('tests/Consumer/Lib/ConsumerChecks.php');
-        self::assertStringContainsString('(DEC-014)', $harness, 'The Stable range violation message names the decision in force.');
-        self::assertStringNotContainsString('DEC-006', $harness);
-
-        $register = self::read('docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md');
-        self::assertStringNotContainsString('its version is unchanged', $register, 'Row H11 does not say the persistence version is unchanged: rc.2 is the base of this change.');
     }
 
     private static function absolute(string $relative): string

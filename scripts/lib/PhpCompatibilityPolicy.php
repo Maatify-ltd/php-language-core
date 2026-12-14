@@ -3,9 +3,9 @@
 declare(strict_types=1);
 
 /**
- * Non-executing Composer boundary checks for the Owner-approved DEC-013 compatibility scope.
+ * Non-executing Composer boundary checks for the Owner-approved PHP compatibility scope.
  * These declared boundaries are not interpreter security floors. Changing them requires
- * reconciliation of DEC-013; the security policy cannot silently widen or narrow eligibility.
+ * reconciliation; the security policy cannot silently widen or narrow eligibility.
  */
 final class PhpCompatibilityPolicy
 {

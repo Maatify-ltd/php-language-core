@@ -200,7 +200,7 @@ final class LanguageSearchReaderIntegrationTest extends MariaDbTestCase
         }
 
         self::assertSame(101, $this->reader->count(new LanguageSearchCriteria(isActive: true)));
-        self::assertCount(101, $this->reader->search(new LanguageSearchCriteria(isActive: true)), 'the registry has no declared maximum (DEC-009)');
+        self::assertCount(101, $this->reader->search(new LanguageSearchCriteria(isActive: true)), 'the registry has no declared maximum');
     }
 
     public function test_a_search_by_thousands_of_ids_returns_every_matching_language(): void
@@ -214,7 +214,7 @@ final class LanguageSearchReaderIntegrationTest extends MariaDbTestCase
 
         self::assertCount(2500, $this->reader->search(new LanguageSearchCriteria(isActive: true)));
         self::assertSame(2500, $this->reader->count(new LanguageSearchCriteria(ids: $ids)));
-        self::assertCount(2500, $this->reader->search(new LanguageSearchCriteria(ids: $ids)), 'the registry has no declared maximum (DEC-009), nor does the id list');
+        self::assertCount(2500, $this->reader->search(new LanguageSearchCriteria(ids: $ids)), 'the registry has no declared maximum, nor does the id list');
     }
 
     public function test_get_by_id_returns_the_language_with_its_settings(): void

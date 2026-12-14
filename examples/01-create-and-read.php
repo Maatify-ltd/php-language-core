@@ -21,7 +21,7 @@ use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSearchReader;
 
-// A qualified connection (DEC-014): an exact native non-persistent PDO with multi-statements disabled at construction.
+// A qualified connection: an exact native non-persistent PDO with multi-statements disabled at construction.
 $pdo = new PDO(
     (string) getenv('LANGUAGE_CORE_EXAMPLE_DSN'),
     (string) getenv('LANGUAGE_CORE_EXAMPLE_USER'),

@@ -18,7 +18,7 @@ use PDO;
 
 /**
  * PDO implementation of `LanguageSearchReaderInterface` and `LanguageSearchPageReaderInterface`. The filters and orders are SQL, so the collation of the
- * columns decides what a fragment matches; `search` returns every match (the registry has no declared maximum, DEC-009)
+ * columns decides what a fragment matches; `search` returns every match (the registry has no declared maximum)
  * and `searchPage` pages the same filters through `maatify/php-persistence`'s `PdoPaginator`.
  */
 final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInterface, LanguageSearchPageReaderInterface
