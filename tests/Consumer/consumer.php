@@ -429,11 +429,11 @@ dropTables($fixture);
     check($directory->findActiveById($en) == $directory->findActiveByCode('EN') && $directory->findActiveById($en)?->code === 'en', 'findActiveById is the entry findActiveByCode returns');
     check($directory->findActiveById(0) === null && $directory->findActiveById(999999) === null, 'findActiveById finds nothing for an impossible or unknown id');
     check($search->getByCode('AR') == $search->getById($ar) && $search->getByCode('AR')?->code === 'ar', 'getByCode is the entry getById returns, with the stored spelling');
-    check($context->getByCodeWithContext('en') == $context->getByIdWithContext($en), 'getByCodeWithContext is the context getByIdWithContext returns');
-    check($settingsReader->getByLanguageCode('ar') == $settingsReader->getByLanguageId($ar) && $settingsReader->getByLanguageCode('zz') === null, 'getByLanguageCode is the settings row of that language');
+    check($context->getByCodeWithContext('en')?->id === $en && $context->getByCodeWithContext('en') == $context->getByIdWithContext($en), 'getByCodeWithContext finds that language and is the context getByIdWithContext returns');
+    check($settingsReader->getByLanguageCode('ar')?->languageId === $ar && $settingsReader->getByLanguageCode('ar') == $settingsReader->getByLanguageId($ar) && $settingsReader->getByLanguageCode('zz') === null, 'getByLanguageCode finds the settings row of that language');
     check($search->count(new LanguageSearchCriteria(codes: ['EN', 'ar', 'zz', 'ar'])) === 2 && codes_of($search->search(new LanguageSearchCriteria(ids: [$en], codes: ['en', 'ar']))) === ['en'], 'a codes list matches any listed code and combines with ids by AND');
     $pdo->beginTransaction();
-    check($identity->getByCodeForUpdate('EN') == $identity->getByIdForUpdate($en) && $pdo->inTransaction(), 'getByCodeForUpdate reads the row getByIdForUpdate locks, inside the caller transaction');
+    check($identity->getByCodeForUpdate('EN')?->id === $en && $identity->getByCodeForUpdate('EN') == $identity->getByIdForUpdate($en) && $pdo->inTransaction(), 'getByCodeForUpdate finds the row getByIdForUpdate locks, inside the caller transaction');
     $pdo->rollBack();
 
     // Transaction ownership: creation joins the caller's ordinary transaction without settling it; the caller owns the end.

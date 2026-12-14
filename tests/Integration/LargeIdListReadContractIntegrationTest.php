@@ -148,6 +148,9 @@ final class LargeIdListReadContractIntegrationTest extends MariaDbTestCase
         foreach (['123', 'ß-x', 'de', 'e_n', 'x\\y', '"q"', '😀', 'en'] as $stored) {
             $this->addLanguage('Probe', $stored);
         }
+        $full = 'p16-abcdefghijkl';
+        self::assertSame(16, mb_strlen($full), 'a stored code of the full column width');
+        $fullId = $this->addLanguage('Probe', $full);
         $pdo = IntegrationDatabase::another();
         $pdo->setAttribute(PDO::ATTR_EMULATE_PREPARES, $emulated);
         $reader = new PdoLanguageSearchReader($pdo);
@@ -171,6 +174,22 @@ final class LargeIdListReadContractIntegrationTest extends MariaDbTestCase
             }
         }
         self::assertSame([1], self::ids($reader->search(new LanguageSearchCriteria(codes: array_merge($filler, ['AA'])))), 'case-insensitive like the column');
+
+        // No clipping: the exact 16-character code matches; the same code plus one non-ignorable character must not,
+        // which a representation cutting values to the column width would wrongly match.
+        foreach ([$full => [$fullId], $full . 'q' => []] as $probe => $want) {
+            $probe = (string) $probe;
+            foreach ([
+                'ordinary' => new LanguageSearchCriteria(codes: [$probe]),
+                'large codes' => new LanguageSearchCriteria(codes: array_merge($filler, [$probe])),
+                'both lists large' => new LanguageSearchCriteria(ids: $everyId, codes: array_merge($filler, [$probe])),
+            ] as $shape => $criteria) {
+                $label = $probe . ', ' . $shape;
+                self::assertSame($want, self::ids($reader->search($criteria)), $label . ' search');
+                self::assertSame(count($want), $reader->count($criteria), $label . ' count');
+                self::assertSame($want, self::ids($reader->searchPage($criteria, new PageRequest(perPage: 50))->data), $label . ' page');
+            }
+        }
     }
 
     #[DataProvider('modes')]

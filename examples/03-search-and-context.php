@@ -92,6 +92,23 @@ foreach ([1 => ['ar', 'de'], 2 => ['en']] as $number => $expectedCodes) {
     }
 }
 
+// A page of a codes list: duplicates and case do not matter; fr matches although inactive, because only the list filters.
+$codesPage = $search->searchPage(
+    new LanguageSearchCriteria(codes: ['FR', 'de', 'ar', 'de']),
+    new PageRequest(page: 1, perPage: 2, sortBy: 'code', sortDirection: 'ASC'),
+);
+$codesCount = $search->count(new LanguageSearchCriteria(codes: ['FR', 'de', 'ar', 'de']));
+echo 'codes page ' . $codesPage->page . ': ' . implode(',', codes($codesPage->data))
+    . ' total=' . $codesPage->total . ' filtered=' . $codesPage->filtered . ' count=' . $codesCount . PHP_EOL;
+// codes page 1: ar,de total=4 filtered=3 count=3
+if (
+    codes($codesPage->data) !== ['ar', 'de'] || $codesPage->total !== 4 || $codesPage->filtered !== 3
+    || $codesCount !== 3 || $codesPage->totalPages !== 2 || !$codesPage->hasNext
+) {
+    fwrite(STDERR, 'Example 03 did not produce the documented codes page.' . PHP_EOL);
+    exit(1);
+}
+
 // Boundary: '%' and '_' in a fragment are literal characters, so they match nothing here.
 $wildcard = $search->search(new LanguageSearchCriteria(nameContains: '%'));
 

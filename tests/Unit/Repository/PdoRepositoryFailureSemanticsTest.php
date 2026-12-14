@@ -8,8 +8,10 @@ use Maatify\LanguageCore\Exception\LanguageAlreadyExistsException;
 use Maatify\LanguageCore\Exception\LanguageCoreExceptionInterface;
 use Maatify\LanguageCore\Exception\LanguageCoreInvalidArgumentException;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
+use Maatify\LanguageCore\Consumer\Repository\Pdo\PdoLanguageDirectoryReader;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageContextQuery;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
+use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSearchReader;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\PhpPersistence\Ordering\Exception\OrderingExecutionException;
 use Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException;
@@ -106,9 +108,33 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         $pdo = $this->createStub(PDO::class);
         $pdo->method('prepare')->willReturn($statement);
 
-        $this->expectException(LanguageStorageException::class);
+        foreach (self::singleRowLookups($pdo) as $name => $call) {
+            try {
+                $call();
+                self::fail($name . ': a failed execute must raise, never read as no row.');
+            } catch (LanguageStorageException) {
+                self::addToAssertionCount(1);
+            }
+        }
+    }
 
-        (new PdoLanguageRepository($pdo))->getById(1);
+    /**
+     * The single-row lookups by id or code, including the five id/code reads that complete the public read surface.
+     *
+     * @return array<string, callable(): mixed>
+     */
+    private static function singleRowLookups(PDO $pdo): array
+    {
+        return [
+            'getById' => static fn() => (new PdoLanguageRepository($pdo))->getById(1),
+            'getByLanguageId' => static fn() => (new PdoLanguageSettingsRepository($pdo))->getByLanguageId(1),
+            'getByIdWithContext' => static fn() => (new PdoLanguageContextQuery($pdo))->getByIdWithContext(1),
+            'R1 findActiveById' => static fn() => (new PdoLanguageDirectoryReader($pdo))->findActiveById(1),
+            'R2 getByCode' => static fn() => (new PdoLanguageSearchReader($pdo))->getByCode('en'),
+            'R3 getByCodeWithContext' => static fn() => (new PdoLanguageContextQuery($pdo))->getByCodeWithContext('en'),
+            'R4 getByLanguageCode' => static fn() => (new PdoLanguageSettingsRepository($pdo))->getByLanguageCode('en'),
+            'R6 getByCodeForUpdate' => static fn() => (new PdoLanguageRepository($pdo))->getByCodeForUpdate('en'),
+        ];
     }
 
     public function test_a_stored_row_that_cannot_be_read_raises_instead_of_being_skipped(): void
@@ -211,14 +237,10 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         $pdo = $this->createStub(PDO::class);
         $pdo->method('prepare')->willReturnCallback(fn() => $this->statement(errorCode: 'HY000'));
 
-        foreach ([
-            static fn() => (new PdoLanguageRepository($pdo))->getById(1),
-            static fn() => (new PdoLanguageSettingsRepository($pdo))->getByLanguageId(1),
-            static fn() => (new PdoLanguageContextQuery($pdo))->getByIdWithContext(1),
-        ] as $call) {
+        foreach (self::singleRowLookups($pdo) as $name => $call) {
             try {
                 $call();
-                self::fail('Expected LanguageStorageException.');
+                self::fail($name . ': expected LanguageStorageException, never a null result.');
             } catch (LanguageStorageException) {
                 self::addToAssertionCount(1);
             }

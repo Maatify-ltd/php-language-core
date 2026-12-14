@@ -58,7 +58,7 @@ final class LanguageSearchReaderIntegrationTest extends MariaDbTestCase
         parent::tearDown();
     }
 
-    public function test_the_reader_is_the_contract_with_exactly_search_count_and_get_by_id_and_no_pagination(): void
+    public function test_the_reader_is_the_contract_with_exactly_search_count_get_by_id_and_get_by_code_and_no_pagination(): void
     {
         self::assertInstanceOf(LanguageSearchReaderInterface::class, $this->reader);
         $methods = array_map(static fn(\ReflectionMethod $m): string => $m->getName(), (new \ReflectionClass(LanguageSearchReaderInterface::class))->getMethods());
