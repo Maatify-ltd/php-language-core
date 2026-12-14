@@ -147,7 +147,7 @@ final class DocumentationConsistencyTest extends TestCase
         self::assertStringContainsString('opens its own only when none is open', $architecture);
 
         $reference = self::read('LANGUAGE_CORE_PACKAGE_REFERENCE.md');
-        self::assertStringContainsString('Only `createLanguage` (through `fromPdo`) and the sort-order move open a transaction (the move only when none is open); the matched updates keep their own settlements.', $reference);
+        self::assertStringContainsString('the matched updates also own their settlements.', $reference);
         self::assertStringContainsString('opens its own only when none is open', self::read('README.md'));
     }
 

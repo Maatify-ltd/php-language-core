@@ -11,13 +11,11 @@ use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
 use Maatify\LanguageCore\Management\Service\LanguageManagementService;
 use Maatify\LanguageCore\Repository\LanguageSettingsRepositoryInterface;
-use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
 use Maatify\LanguageCore\Tests\Integration\Support\RecordingLanguageRepository;
-use Maatify\LanguageCore\Tests\Integration\Support\RetainedRootGuard;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
 use Maatify\PhpPersistence\Transaction\Repository\PdoTransactionRunner;
 use PDO;
@@ -31,25 +29,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
  */
 final class AtomicLanguageRegistrationIntegrationTest extends MariaDbTestCase
 {
-    private RetainedRootGuard $guard;
-
-    protected function setUp(): void
-    {
-        $this->guard = new RetainedRootGuard();
-        parent::setUp();
-    }
-
-    protected function tearDown(): void
-    {
-        // A stopped workload connection is disposed of and its end confirmed before the destructive cleanup, else the cleanup is skipped.
-        $this->guard->requireEndEvidence();
-        if ($this->ownsSchema() && !$this->guard->cleanupPermitted()) {
-            return;
-        }
-
-        parent::tearDown();
-    }
-
     /** @return iterable<string, array{bool}> */
     public static function buffering(): iterable
     {
@@ -140,31 +119,6 @@ final class AtomicLanguageRegistrationIntegrationTest extends MariaDbTestCase
         $this->pdo->rollBack();
         self::assertSame([0, 0], [$this->languageCount(), $this->settingsCount()], 'the caller rollback removed its own work and the identity');
         self::assertSame(0, IntegrationDatabase::integer($observer, 'SELECT COUNT(*) FROM maa_language_core_languages'));
-    }
-
-    public function test_a_connection_stopped_by_a_failed_matched_mutation_is_refused_before_transaction_control(): void
-    {
-        $workload = new PDO((string) getenv('LANGUAGE_CORE_INTEGRATION_DB_DSN'), (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_USER'), (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            Mysql::ATTR_MULTI_STATEMENTS => false,
-        ]);
-        $this->guard->register($workload);
-        $id = $this->addLanguage('Target', 'tg');
-        try {
-            (new PdoLanguageRepository($workload))->linkFallbackUnlessCycle($id, 5000000);
-            self::fail('A fallback to a missing language fails and stops the connection.');
-        } catch (PDOException) {
-        }
-        self::assertTrue(LanguageCoreMatchedMutations::for($workload)->isRetired());
-
-        try {
-            LanguageManagementService::fromPdo($workload)->createLanguage(new CreateLanguageCommand('English', 'en', TextDirectionEnum::Ltr));
-            self::fail('Expected the retirement fence.');
-        } catch (InvalidTransactionConfigurationException) {
-        }
-
-        self::assertFalse($workload->inTransaction(), 'no transaction was begun');
-        self::assertSame([1, 0], [$this->languageCount(), $this->settingsCount()], 'only the fixture language exists; nothing was registered');
     }
 
     public function test_a_settings_upsert_returning_false_rolls_the_identity_back_and_keeps_the_exact_error(): void

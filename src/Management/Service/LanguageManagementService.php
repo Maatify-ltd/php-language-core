@@ -40,7 +40,7 @@ use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
  * repositories on that connection and runs `createLanguage` in a `PdoTransactionRunner` bound to the same connection
  * (no deadlock replay). With no transaction open the runner begins one and commits the identity row and its settings row
  * together; when the work fails and the rollback is confirmed, neither row remains. A failed or unknown transaction
- * control returns no id: the first failure is raised, the rollback after it is best effort, and the Host reconciles through the
+ * control returns no id: the first failure is raised, the rollback after it is best effort, and when the outcome is unknown the Host reconciles through the
  * connection's real owner without a blind retry or reuse. Inside a raw transaction the caller already opened, the creation
  * is pending work that joins it and neither commits nor rolls it back: its owner decides the outcome. A service built with
  * the constructor must be given a `$createBoundary` (or `$trustedWork`) for `createLanguage`; without one the creation is
@@ -68,7 +68,7 @@ final readonly class LanguageManagementService
     private const string CODE_FORMAT = '/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/D';
 
     /**
-     * @param (\Closure(callable(): mixed): mixed)|null $createBoundary the transaction boundary of `createLanguage` for a custom composition: it receives the whole registration (the pre-reads, the identity INSERT and the settings upsert) as one callable, calls it once in one transaction on the connection of both repositories, returns exactly that callable's `int` result after a confirmed commit, and lets any failure escape unchanged. The service cannot certify that the boundary does this or uses that connection (that is the composer's contract, as for `$trustedWork`); it only refuses a result that is not a positive `int` with `LanguageCreateFailedException`. Exclusive with `$trustedWork`.
+     * @param (\Closure(callable(): mixed): mixed)|null $createBoundary the transaction boundary of `createLanguage` for a custom composition: it receives the whole registration (the pre-reads, the identity INSERT and the settings upsert) as one callable, calls it once in one transaction on the connection of both repositories, returns exactly that callable's id (after a confirmed owned commit, or still pending inside an ordinary caller-owned transaction it joins, where it settles nothing itself), and lets any failure escape unchanged for its owner to handle. The service does not certify that (it is the composer's obligation, as for `$trustedWork`): it checks only that the result is a positive `int`, not that it equals the callable's id, and refuses anything else with `LanguageCreateFailedException`. Exclusive with `$trustedWork`.
      * @param (\Closure(callable(): mixed): mixed)|null $trustedWork Professional composition only: the Host's trusted
      *     non-participating work boundary, for example `static fn(callable $work): mixed => $owner->hostWork($work)`
      *     with the shared owner of `LanguageCoreMatchedMutations`, called inside the Host's root. The service passes
@@ -142,12 +142,12 @@ final readonly class LanguageManagementService
      * The language is placed at the next sort position (a plain read of the maximum, so two concurrent creations can get the same position). The position is written only on settings INSERT;
      * a settings row initialized or moved by another request keeps its position.
      *
-     * @throws \Maatify\LanguageCore\Exception\LanguageStorageException when the next sort position cannot fit the signed INT column (before writes), or the inserted identity id is invalid/unrepresentable (after INSERT, before any settings write; the identity is rolled back by the creation boundary when that rollback is confirmed, else by its owner)
+     * @throws \Maatify\LanguageCore\Exception\LanguageStorageException when the next sort position cannot fit the signed INT column (before writes), or the inserted identity id is invalid/unrepresentable (after INSERT, before any settings write; the identity is rolled back by an owned boundary when that rollback is confirmed; otherwise it is reconciled through the connection's real owner)
      * @throws LanguageAlreadyExistsException when the code is taken
      * @throws LanguageNotFoundException when the fallback language does not exist
-     * @throws LanguageCreateFailedException when the repository returns no positive id (the PDO implementation raises on a failed insert instead)
+     * @throws LanguageCreateFailedException when the repository returns no positive id (the PDO implementation raises on a failed insert instead), or a custom creation boundary returns a result that is not a positive `int`
      * @throws LanguageUpdateFailedException when settings upsert returns false (through `fromPdo` its rollback is best effort; in a joined caller transaction or under trusted work the identity is pending until its owner's outcome)
-     * @throws \Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException when BEGIN or COMMIT of the owned transaction fails: no id is returned
+     * @throws \Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException when the owned BEGIN or COMMIT returns `false` (a thrown driver failure keeps its original type): no id is returned
      * @throws InvalidTransactionConfigurationException when the service has neither a creation boundary nor trusted work (before any work)
      * @throws \PDOException a database failure in `PDO::ERRMODE_EXCEPTION`, raised unchanged; the registration is rolled back when that rollback is confirmed (see Failure Handling for the other error modes)
      */
@@ -164,7 +164,7 @@ final readonly class LanguageManagementService
 
         $languageId = ($this->createBoundary)(fn(): int => $this->registerLanguage($command));
 
-        // Only the registration's own positive id is a result: anything else is no successful id.
+        // A positive int is checked; that it is the callable's own id is the composer's obligation, not runtime proof.
         if (!is_int($languageId) || $languageId <= 0) {
             throw new LanguageCreateFailedException();
         }
