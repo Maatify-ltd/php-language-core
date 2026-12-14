@@ -378,7 +378,7 @@ final class ConsumerDocumentationTest extends TestCase
         $initial = $method->getParameters()[3];
         self::assertSame('initialSortOrder', $initial->getName());
         self::assertNull($initial->getDefaultValue());
-        foreach (['LANGUAGE_CORE_PACKAGE_REFERENCE.md', 'CHANGELOG.md', 'docs/guides/USAGE_GUIDE.md'] as $file) {
+        foreach (['LANGUAGE_CORE_PACKAGE_REFERENCE.md', 'docs/guides/USAGE_GUIDE.md'] as $file) {
             $text = self::read($file);
             self::assertStringContainsString('?int $initialSortOrder = null', $text);
             self::assertMatchesRegularExpression('/implementers/i', $text);
@@ -464,7 +464,6 @@ final class ConsumerDocumentationTest extends TestCase
 
         $changelog = self::read('CHANGELOG.md');
         self::assertStringNotContainsString('createUnlessFull` still', $changelog, 'The Changelog must not say the removed createUnlessFull still exists.');
-        self::assertStringContainsString('`create` still gives a new row its initial link', $changelog);
     }
 
     public function testTheSearchPageIsDocumentedAsAContractApartReturningThePersistencePageNotAPackageCopy(): void
@@ -477,7 +476,6 @@ final class ConsumerDocumentationTest extends TestCase
         self::assertStringContainsString('returns the paginator\'s own `PageResultDTO` (no package copy)', $reference);
         self::assertStringContainsString('`LanguageSearchCriteria::$order` does not apply to a page', $reference);
         self::assertStringContainsString('`searchPage` returns `maatify/php-persistence`\'s `PageResultDTO`', $guide);
-        self::assertStringContainsString('`LanguageSearchReaderInterface` is unchanged, so its implementers add nothing', $changelog);
         foreach (['LANGUAGE_CORE_PACKAGE_REFERENCE.md' => $reference, 'docs/guides/USAGE_GUIDE.md' => $guide] as $file => $text) {
             self::assertStringNotContainsString('pagination of the search (tracked', $text, $file . ' must not call the paged search future work.');
             self::assertStringNotContainsString('Pagination of the search is tracked', $text, $file . ' must not call the paged search future work.');

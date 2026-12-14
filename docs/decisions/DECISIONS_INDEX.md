@@ -6,5 +6,7 @@ Current discovery surface for the durable engineering decisions of this package.
 
 ## Decisions
 
+No decisions are currently recorded in this index. All pre-release governance decisions were reconciled into the source contracts, the Standards Conformance Register, and AGENTS.md at the first-release cleanup (#11); they are not retained as separate records.
+
 | Decision ID | Title | Status | Scope / Concern | Decision Record | Canonical Contract / Current Owner | Supersedes | Superseded By |
 |---|---|---|---|---|---|---|---|
