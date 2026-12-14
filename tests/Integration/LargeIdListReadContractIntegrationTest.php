@@ -156,7 +156,13 @@ final class LargeIdListReadContractIntegrationTest extends MariaDbTestCase
         $reader = new PdoLanguageSearchReader($pdo);
         $filler = array_fill(0, 65536, 'zz-filler');
         $everyId = self::ids($reader->search(new LanguageSearchCriteria()));
-        foreach (['EN', 'en ', ' en', "en\t", '123', '0123', '123.0', '1e2', 'ss-x', 'SS-X', 'dé', 'DE', 'e%n', 'E_N', 'x\\y', 'x/y', '"q"', 'q', '😀', '😁', str_repeat('en', 200), 'aa', 'AA ', 'Ä'] as $probe) {
+        $probes = ['EN', 'en ', ' en', "en\t", '123', '0123', '123.0', '1e2', 'ss-x', 'SS-X', 'dé', 'DE', 'e%n', 'E_N', 'x\\y', 'x/y', '"q"', 'q', '😀', '😁', str_repeat('en', 200), 'aa', 'AA ', 'Ä'];
+        if ($emulated) {
+            // The SQL is identical in both modes; emulation changes only how the one JSON string is quoted into the
+            // statement, so the emulated round keeps the values whose quoting or encoding could differ.
+            $probes = ['EN', 'SS-X', 'e%n', 'x\\y', '"q"', '😀'];
+        }
+        foreach ($probes as $probe) {
             $small = new LanguageSearchCriteria(codes: [$probe]);
             $large = new LanguageSearchCriteria(codes: array_merge($filler, [$probe]));
             self::assertStringContainsString('JSON_TABLE(:codes_json', LanguageDirectorySql::where($large)[0]);

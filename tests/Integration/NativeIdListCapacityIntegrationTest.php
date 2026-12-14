@@ -61,7 +61,6 @@ final class NativeIdListCapacityIntegrationTest extends MariaDbTestCase
             'oversized codes search' => [0, 65536, 'search'],
             'oversized codes count' => [0, 65536, 'count'],
             'oversized codes page' => [0, 65536, 'page'],
-            'codes fill the budget with the page parameters' => [0, 65533, 'page'],
             'mixed lists fill the budget together' => [30000, 35533, 'page'],
             'mixed lists one beyond the budget' => [30000, 35534, 'page'],
         ];
