@@ -217,7 +217,7 @@ final class LanguageServiceInputContractTest extends TestCase
         $settings->expects(self::never())->method('updateSortOrder');
 
         try {
-            (new LanguageManagementService($languages, $settings))->createLanguage(
+            (new LanguageManagementService($languages, $settings, createBoundary: static fn(callable $work): mixed => $work()))->createLanguage(
                 new CreateLanguageCommand('New', 'nw', TextDirectionEnum::Ltr, null),
             );
             self::fail('Expected LanguageCreateFailedException from the service.');
@@ -238,7 +238,7 @@ final class LanguageServiceInputContractTest extends TestCase
 
         $this->expectException(LanguageUpdateFailedException::class);
 
-        (new LanguageManagementService($languages, $settings))
+        (new LanguageManagementService($languages, $settings, createBoundary: static fn(callable $work): mixed => $work()))
             ->createLanguage(new \Maatify\LanguageCore\Management\Command\CreateLanguageCommand('New', 'nw', \Maatify\LanguageCore\Enum\TextDirectionEnum::Ltr, null));
     }
 
@@ -254,7 +254,7 @@ final class LanguageServiceInputContractTest extends TestCase
             $settings->method('getNextSortOrder')->willReturn(4);
             $settings->expects(self::once())->method('upsert')->with(3, TextDirectionEnum::Ltr, null, 4)->willThrowException($failure);
             $settings->expects(self::never())->method('updateSortOrder');
-            $service = new LanguageManagementService($languages, $settings);
+            $service = new LanguageManagementService($languages, $settings, createBoundary: static fn(callable $work): mixed => $work());
             try {
                 if ($create) {
                     $service->createLanguage(new \Maatify\LanguageCore\Management\Command\CreateLanguageCommand('New', 'nw', TextDirectionEnum::Ltr, null));
@@ -293,7 +293,7 @@ final class LanguageServiceInputContractTest extends TestCase
         $settings->expects(self::never())->method('updateSortOrder');
 
         try {
-            (new LanguageManagementService($languages, $settings))->createLanguage(
+            (new LanguageManagementService($languages, $settings, createBoundary: static fn(callable $work): mixed => $work()))->createLanguage(
                 new \Maatify\LanguageCore\Management\Command\CreateLanguageCommand('New', 'nw', \Maatify\LanguageCore\Enum\TextDirectionEnum::Ltr, null, true, 3),
             );
             self::fail('Expected LanguageStorageException.');

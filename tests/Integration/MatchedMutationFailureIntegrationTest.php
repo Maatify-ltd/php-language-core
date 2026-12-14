@@ -368,6 +368,8 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         $footprint = self::delta($first, $before);
         $this->capture(static fn(): int => (new PdoLanguageRepository($pdo))->create('New', 'nw', true, null), InvalidTransactionConfigurationException::class);
         $this->capture(static fn(): bool => (new PdoLanguageSettingsRepository($pdo))->upsert($id, \Maatify\LanguageCore\Enum\TextDirectionEnum::Rtl, 'x'), InvalidTransactionConfigurationException::class);
+        // The Basic factory's creation is refused by the retirement fence before any transaction control: no BEGIN, statement or rollback.
+        $this->capture(static fn(): int => \Maatify\LanguageCore\Management\Service\LanguageManagementService::fromPdo($pdo)->createLanguage(new \Maatify\LanguageCore\Management\Command\CreateLanguageCommand('New', 'nw', \Maatify\LanguageCore\Enum\TextDirectionEnum::Ltr)), InvalidTransactionConfigurationException::class);
         self::assertSame($footprint, self::delta($before, $this->statementKinds()), 'no statement of any kind reached the server (the observer\'s own status read aside)');
         self::assertSame(1, IntegrationDatabase::integer($this->pdo, 'SELECT COUNT(*) FROM maa_language_core_languages'));
         self::assertSame(0, IntegrationDatabase::integer($this->pdo, 'SELECT COUNT(*) FROM maa_language_core_language_settings'));

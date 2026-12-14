@@ -80,6 +80,24 @@ abstract class MariaDbTestCase extends TestCase
         return $positions;
     }
 
+    /**
+     * Fixture DDL only (never the canonical schema): an ordinary CHECK that refuses the first sort position, so the
+     * settings INSERT of the first registration of an empty fixture fails for real after its identity INSERT succeeded.
+     * Install it before any registration or caller transaction is opened.
+     */
+    protected function refuseFirstSortPosition(): void
+    {
+        $this->pdo->exec('ALTER TABLE maa_language_core_language_settings ADD CONSTRAINT chk_refuse_first_position CHECK (sort_order <> 1)');
+    }
+
+    /** The failure is the named CHECK itself: MariaDB 4025 or MySQL 3819, never another exception or a pre-read failure. */
+    protected static function assertRefusedFirstSortPosition(\Throwable $failure): void
+    {
+        self::assertInstanceOf(\PDOException::class, $failure);
+        self::assertContains(IntegrationDatabase::driverCode($failure), [4025, 3819], 'MariaDB constraint failure 4025 or MySQL check violation 3819');
+        self::assertStringContainsString('chk_refuse_first_position', $failure->getMessage());
+    }
+
     protected static function schemaSql(): string
     {
         $sql = file_get_contents(dirname(__DIR__, 3) . '/schema/schema.language_core.sql');

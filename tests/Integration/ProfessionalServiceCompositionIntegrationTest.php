@@ -135,7 +135,7 @@ final class ProfessionalServiceCompositionIntegrationTest extends MariaDbTestCas
         $this->addSettings($a, 'ltr', null, 1);
         $this->addSettings($b, 'ltr', null, 2);
         $pdo = $this->connection(true);
-        $service = new LanguageManagementService(new PdoLanguageRepository($pdo), new PdoLanguageSettingsRepository($pdo));
+        $service = LanguageManagementService::fromPdo($pdo);
 
         $service->updateLanguageSortOrder($b, 1);
 

@@ -47,20 +47,18 @@ mysql your_database < schema/schema.language_core.sql
 
 ## Quick Usage
 
-Construct the service with your own `PDO` connection (use `PDO::ERRMODE_EXCEPTION`):
+Build the service from your own `PDO` connection (use `PDO::ERRMODE_EXCEPTION`). `LanguageManagementService::fromPdo($pdo)` creates a language and its settings in one transaction:
 
 ```php
 use Maatify\LanguageCore\Enum\TextDirectionEnum;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
 use Maatify\LanguageCore\Management\Service\LanguageManagementService;
 use Maatify\LanguageCore\Consumer\Repository\Pdo\PdoLanguageDirectoryReader;
-use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
-use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 
-$service = new LanguageManagementService(new PdoLanguageRepository($pdo), new PdoLanguageSettingsRepository($pdo));
+$service = LanguageManagementService::fromPdo($pdo);
 $directory = new PdoLanguageDirectoryReader($pdo);
 
-$id = $service->createLanguage(new CreateLanguageCommand('Arabic', 'ar', TextDirectionEnum::Rtl, null)); // returns the new id
+$id = $service->createLanguage(new CreateLanguageCommand('Arabic', 'ar', TextDirectionEnum::Rtl)); // returns the new id; the icon defaults to null
 $arabic = $directory->findActiveByCode('ar');                                                           // null when no active language has that code
 
 $service->setLanguageActive($id, false);                                                                // a later findActiveByCode('ar') returns null
@@ -88,7 +86,7 @@ The complete inventory and the stable behavioral contract are in the [Package Re
 ## Critical Runtime Behavior
 
 - A language `code` is its identity, stored exactly as supplied and unique under a case-insensitive collation; the Commands and the service accept letters and digits in groups separated by single hyphens (`en`, `ar-EG`) and nothing else. A `fallback_language_id` is only a stored link: the service rejects a language that is its own fallback and a link that would close a cycle of any length, and the package never applies the link.
-- The service opens no transaction of its own. A Host that needs several mutations to succeed together retains the shared owner's root on a qualified connection (the matched updates join it and a raw `beginTransaction()` is refused for them; see the Usage Guide, *Own the transaction*). `create`, `upsert` and the Ordering move (`updateLanguageSortOrder`) are not matched updates: they keep their own behavior (the move joins a raw open transaction and opens its own only when none is open), and the move is refused on a service composed with the root's trusted work.
+- `LanguageManagementService::fromPdo($pdo)` runs `createLanguage` in a `PdoTransactionRunner` bound to that connection (no deadlock replay): it commits both rows together, and when the work fails and the rollback is confirmed neither row remains; a failed or unknown transaction control returns no id and the connection goes to its real owner for reconciliation. Use it on an idle or ordinary caller-owned connection, never on one delegated to an active retained root (use the Professional composition there). Inside a raw transaction you opened on the same connection the creation is pending work that joins it and you decide its outcome. A service built with the constructor needs a `$createBoundary` (or `$trustedWork`) for `createLanguage`; without one the creation is refused before any work. The matched updates keep their own settlements. A Host that needs several mutations to succeed together retains the shared owner's root on a qualified connection (the matched updates join it and a raw `beginTransaction()` is refused for them; see the Usage Guide, *Own the transaction*). `create`, `upsert` and the Ordering move (`updateLanguageSortOrder`) are not matched updates: they keep their own behavior (the move joins a raw open transaction and opens its own only when none is open), and the move is refused on a service composed with the root's trusted work.
 - Every operation raises on failure; none hides a failure as `null`, `false`, `0` or an empty result. `null` from a lookup means no row matches that lookup: a Consumer lookup can exclude an inactive language, and the default lookup requires an active root. An empty list means no rows match its filters, not necessarily that the registry is empty.
 - The package deletes nothing: there is no delete operation. Deactivating a language is `setLanguageActive`.
 

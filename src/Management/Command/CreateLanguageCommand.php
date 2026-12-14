@@ -20,7 +20,7 @@ final readonly class CreateLanguageCommand
      * @param string $name the display name: valid UTF-8, not blank, at most 64 characters
      * @param string $code the language code, an identity stored exactly as supplied: valid UTF-8, not empty, at most 16 characters, letters and digits (A-Z, a-z, 0-9) in groups separated by single hyphens such as `en` or `ar-EG`, the case kept
      * @param TextDirectionEnum $direction the text direction of the settings row created with the language
-     * @param string|null $icon a path or URL of valid UTF-8 and at most 255 characters, stored as supplied and not validated further; `null` stores no icon
+     * @param string|null $icon a path or URL of valid UTF-8 and at most 255 characters, stored as supplied and not validated further; `null` (the default) stores no icon
      * @param bool $isActive the global activation flag of the new language (default `true`)
      * @param int|null $fallbackLanguageId the id of the fallback language, or `null` for none; a positive id here is only checked for being positive, the service checks that the language exists
      *
@@ -30,7 +30,7 @@ final readonly class CreateLanguageCommand
         public string $name,
         public string $code,
         public TextDirectionEnum $direction,
-        public ?string $icon,
+        public ?string $icon = null,
         public bool $isActive = true,
         public ?int $fallbackLanguageId = null,
     ) {

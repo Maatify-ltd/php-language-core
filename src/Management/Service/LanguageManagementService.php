@@ -17,6 +17,11 @@ use Maatify\LanguageCore\DTO\LanguageSettingsDTO;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
 use Maatify\LanguageCore\Repository\LanguageRepositoryInterface;
 use Maatify\LanguageCore\Repository\LanguageSettingsRepositoryInterface;
+use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
+use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
+use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
+use Maatify\PhpPersistence\Transaction\Repository\PdoTransactionRunner;
+use PDO;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
 use Maatify\LanguageCore\Management\Command\LanguageNameRules;
 use Maatify\LanguageCore\Management\Command\UpdateLanguageSettingsCommand;
@@ -31,7 +36,16 @@ use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
  * Management use cases of the language registry: register a language and change its identity, activation,
  * fallback link, presentation settings and sort position.
  *
- * The service opens no transaction of its own (only the sort-order move opens one, when none is open), so a Host that
+ * `fromPdo($pdo)` is the Basic composition for an idle or ordinary caller-owned connection: it builds both PDO
+ * repositories on that connection and runs `createLanguage` in a `PdoTransactionRunner` bound to the same connection
+ * (no deadlock replay). With no transaction open the runner begins one and commits the identity row and its settings row
+ * together; when the work fails and the rollback is confirmed, neither row remains. A failed or unknown transaction
+ * control returns no id: the first failure is raised, the rollback after it is best effort, and when the outcome is unknown the Host reconciles through the
+ * connection's real owner without a blind retry or reuse. Inside a raw transaction the caller already opened, the creation
+ * is pending work that joins it and neither commits nor rolls it back: its owner decides the outcome. A service built with
+ * the constructor must be given a `$createBoundary` (or `$trustedWork`) for `createLanguage`; without one the creation is
+ * refused before any work instead of running non-atomically. The matched updates keep their own settlements and the
+ * sort-order move opens a transaction only when none is open, so a Host that
  * needs several mutations to be atomic opens the shared owner's root (`LanguageCoreMatchedMutations`) and passes its
  * `hostWork` boundary as the constructor's `$trustedWork`, which keeps every management rule and pre-read of these
  * methods while the raw work runs as trusted work (a sort-order move is not part of that composition and is refused); the matched updates refuse a raw caller transaction (Package
@@ -54,6 +68,7 @@ final readonly class LanguageManagementService
     private const string CODE_FORMAT = '/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/D';
 
     /**
+     * @param (\Closure(callable(): mixed): mixed)|null $createBoundary the transaction boundary of `createLanguage` for a custom composition: it receives the whole registration (the pre-reads, the identity INSERT and the settings upsert) as one callable, calls it once in one transaction on the connection of both repositories, returns exactly that callable's id (after a confirmed owned commit, or still pending inside an ordinary caller-owned transaction it joins, where it settles nothing itself), and lets any failure escape unchanged for its owner to handle. The service does not certify that (it is the composer's obligation, as for `$trustedWork`): it checks only that the result is a positive `int`, not that it equals the callable's id, and refuses anything else with `LanguageCreateFailedException`. Exclusive with `$trustedWork`.
      * @param (\Closure(callable(): mixed): mixed)|null $trustedWork Professional composition only: the Host's trusted
      *     non-participating work boundary, for example `static fn(callable $work): mixed => $owner->hostWork($work)`
      *     with the shared owner of `LanguageCoreMatchedMutations`, called inside the Host's root. The service passes
@@ -66,7 +81,43 @@ final readonly class LanguageManagementService
         private LanguageRepositoryInterface $languageRepository,
         private LanguageSettingsRepositoryInterface $settingsRepository,
         private ?\Closure $trustedWork = null,
-    ) {}
+        private ?\Closure $createBoundary = null,
+    ) {
+        if ($trustedWork !== null && $createBoundary !== null) {
+            throw new InvalidTransactionConfigurationException('Compose the service with trusted work or with a creation boundary, not both.');
+        }
+    }
+
+    /**
+     * Basic composition on one qualified connection: both PDO repositories use `$pdo`, and `createLanguage` runs in a
+     * `PdoTransactionRunner` bound to the same `$pdo` without deadlock replay: it commits both rows together, and when
+     * the work fails and its rollback is confirmed neither row remains. Rollback after a failure is best effort, not a
+     * confirmation: a failed or unknown BEGIN/COMMIT returns no id (the first failure is raised) and the Host reconciles
+     * through the connection's real owner. Inside a transaction the caller already opened on `$pdo` the creation is pending
+     * work that joins it and neither commits nor rolls back: the caller's owner does.
+     *
+     * Caller precondition: use this composition only on an idle or ordinary caller-owned connection, never on a
+     * connection delegated to an active retained root, resource scope or `hostWork`: select the Professional composition
+     * (`$trustedWork`) there. The check below refuses only a connection a failed matched mutation stopped or retired; it is
+     * not an admission check and does not detect an active root or lease.
+     *
+     * @throws InvalidTransactionConfigurationException when the connection was stopped or retired by a failed matched mutation (before any SQL)
+     */
+    public static function fromPdo(PDO $pdo): self
+    {
+        $runner = new PdoTransactionRunner($pdo);
+
+        return new self(
+            new PdoLanguageRepository($pdo),
+            new PdoLanguageSettingsRepository($pdo),
+            createBoundary: static function (callable $work) use ($pdo, $runner): mixed {
+                // The retirement fence only: refused before transaction control or any SQL.
+                LanguageCoreMatchedMutations::fence($pdo);
+
+                return $runner->run($work);
+            },
+        );
+    }
 
     /**
      * @template TResult
@@ -91,13 +142,37 @@ final readonly class LanguageManagementService
      * The language is placed at the next sort position (a plain read of the maximum, so two concurrent creations can get the same position). The position is written only on settings INSERT;
      * a settings row initialized or moved by another request keeps its position.
      *
-     * @throws \Maatify\LanguageCore\Exception\LanguageStorageException when the next sort position cannot fit the signed INT column (before writes), or the inserted identity id is invalid/unrepresentable (after INSERT, before any settings write; only a caller-owned rollback can undo the identity)
+     * @throws \Maatify\LanguageCore\Exception\LanguageStorageException when the next sort position cannot fit the signed INT column (before writes), or the inserted identity id is invalid/unrepresentable (after INSERT, before any settings write; the identity is rolled back by an owned boundary when that rollback is confirmed; otherwise it is reconciled through the connection's real owner)
      * @throws LanguageAlreadyExistsException when the code is taken
      * @throws LanguageNotFoundException when the fallback language does not exist
-     * @throws LanguageCreateFailedException when the repository returns no positive id (the PDO implementation raises on a failed insert instead)
-     * @throws LanguageUpdateFailedException when settings upsert returns false (the identity row stays unless the Host rolls back)
+     * @throws LanguageCreateFailedException when the repository returns no positive id (the PDO implementation raises on a failed insert instead), or a custom creation boundary returns a result that is not a positive `int`
+     * @throws LanguageUpdateFailedException when settings upsert returns false (through `fromPdo` its rollback is best effort; in a joined caller transaction or under trusted work the identity is pending until its owner's outcome)
+     * @throws \Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException when the owned BEGIN or COMMIT returns `false` (a thrown driver failure keeps its original type): no id is returned
+     * @throws InvalidTransactionConfigurationException when the service has neither a creation boundary nor trusted work (before any work)
+     * @throws \PDOException a database failure in `PDO::ERRMODE_EXCEPTION`, raised unchanged; the registration is rolled back when that rollback is confirmed (see Failure Handling for the other error modes)
      */
     public function createLanguage(CreateLanguageCommand $command): int
+    {
+        if ($this->trustedWork !== null) {
+            // Professional composition: the Host's retained root owns the atomicity of the whole unit.
+            return $this->registerLanguage($command);
+        }
+
+        if ($this->createBoundary === null) {
+            throw new InvalidTransactionConfigurationException('Creating a language is atomic only through LanguageManagementService::fromPdo() or a composition with a creation boundary or trusted work; this service has none, so nothing was done.');
+        }
+
+        $languageId = ($this->createBoundary)(fn(): int => $this->registerLanguage($command));
+
+        // A positive int is checked; that it is the callable's own id is the composer's obligation, not runtime proof.
+        if (!is_int($languageId) || $languageId <= 0) {
+            throw new LanguageCreateFailedException();
+        }
+
+        return $languageId;
+    }
+
+    private function registerLanguage(CreateLanguageCommand $command): int
     {
         $code = $command->code;
         $fallbackLanguageId = $command->fallbackLanguageId;

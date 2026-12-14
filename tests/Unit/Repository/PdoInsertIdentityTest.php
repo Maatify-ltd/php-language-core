@@ -92,7 +92,7 @@ final class PdoInsertIdentityTest extends TestCase
         $settings->expects(self::never())->method('updateSortOrder');
 
         $this->expectException(LanguageStorageException::class);
-        (new LanguageManagementService(new PdoLanguageRepository($pdo), $settings))
+        (new LanguageManagementService(new PdoLanguageRepository($pdo), $settings, createBoundary: static fn(callable $work): mixed => $work()))
             ->createLanguage(new CreateLanguageCommand('New', 'ne', TextDirectionEnum::Rtl, 'new.svg'));
     }
 

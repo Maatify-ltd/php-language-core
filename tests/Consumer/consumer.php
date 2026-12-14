@@ -5,6 +5,7 @@ declare(strict_types=1);
 // Consumer Verification Harness workflow (Testing Standard 3.4). It runs in a clean consumer project: only the Composer
 // autoloader of the INSTALLED package and the documented public API are used, never src/, autoload-dev or a test class.
 
+use Maatify\PhpPersistence\Transaction\Repository\PdoTransactionRunner;
 use Composer\Autoload\ClassLoader;
 use Maatify\LanguageCore\Tests\Consumer\Lib\ConsumerChecks;
 use Maatify\LanguageCore\Tests\Consumer\Lib\RacingLanguageRepository;
@@ -303,7 +304,7 @@ dropTables($fixture);
         check(count_of($pdo, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = '" . $table . "'") === 1, 'the installed schema did not create ' . $table);
     }
 
-    $service = new LanguageManagementService(new PdoLanguageRepository($pdo), new PdoLanguageSettingsRepository($pdo));
+    $service = LanguageManagementService::fromPdo($pdo);
     $directory = new PdoLanguageDirectoryReader($pdo);
     $search = new PdoLanguageSearchReader($pdo);
     $context = new PdoLanguageContextQuery($pdo);
@@ -494,14 +495,14 @@ dropTables($fixture);
         static fn(): PDO => new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), $options),
         static fn(PDO $connection): int => count_of($connection, 'SELECT CONNECTION_ID()'),
     );
-    $otherService = new LanguageManagementService(new PdoLanguageRepository($other), new PdoLanguageSettingsRepository($other));
+    $otherService = LanguageManagementService::fromPdo($other);
 
     // (a) Same-code race: both writers pass the existence check; the other writer commits first; the late insert is
     // refused by the unique code as the documented LanguageAlreadyExistsException, and exactly one row is stored.
     $racing = new RacingLanguageRepository($pdo, static function () use ($otherService): void {
         $otherService->createLanguage(new CreateLanguageCommand('Race Winner', 'race', TextDirectionEnum::Ltr, null));
     });
-    $lateService = new LanguageManagementService($racing, new PdoLanguageSettingsRepository($pdo));
+    $lateService = new LanguageManagementService($racing, new PdoLanguageSettingsRepository($pdo), createBoundary: static fn(callable $work): mixed => (new PdoTransactionRunner($pdo))->run($work));
     throws(LanguageAlreadyExistsException::class, static fn() => $lateService->createLanguage(new CreateLanguageCommand('Race Loser', 'race', TextDirectionEnum::Ltr, null)), 'the late writer of a same-code race');
     check($racing->hookRan, 'the other writer did not run inside the race window');
     check(count_of($pdo, "SELECT COUNT(*) FROM maa_language_core_languages WHERE code = 'race'") === 1, 'a same-code race stored more than one row');
@@ -539,7 +540,7 @@ dropTables($fixture);
         static fn(): PDO => new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]),
         static fn(PDO $connection): int => count_of($connection, 'SELECT CONNECTION_ID()'),
     );
-    $silentService = new LanguageManagementService(new PdoLanguageRepository($silent), new PdoLanguageSettingsRepository($silent));
+    $silentService = LanguageManagementService::fromPdo($silent);
     $silentService->updateLanguageSortOrder($en, 1);
     check(entry($search, $en)->sortOrder === 1 && entry($search, $mover)->sortOrder === 2, 'a sort-order move on a silent connection did not take effect');
     $silentService->updateLanguageSortOrder($en, $total);

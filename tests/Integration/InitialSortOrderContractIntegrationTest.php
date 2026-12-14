@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Tests\Integration;
 
+use Maatify\PhpPersistence\Transaction\Repository\PdoTransactionRunner;
 use Maatify\LanguageCore\Enum\TextDirectionEnum;
 use Maatify\LanguageCore\DTO\LanguageSettingsDTO;
 use Maatify\LanguageCore\Exception\LanguageCoreInvalidArgumentException;
@@ -92,7 +93,7 @@ final class InitialSortOrderContractIntegrationTest extends MariaDbTestCase
     {
         $bare = $this->addLanguage('Bare', 'ba');
         $settings = new PdoLanguageSettingsRepository($this->pdo);
-        $service = new LanguageManagementService(new PdoLanguageRepository($this->pdo), $settings);
+        $service = new LanguageManagementService(new PdoLanguageRepository($this->pdo), $settings, createBoundary: fn(callable $work): mixed => (new PdoTransactionRunner($this->pdo))->run($work));
         $this->pdo->beginTransaction();
         try {
             $created = $service->createLanguage(new CreateLanguageCommand('Created', 'cr', TextDirectionEnum::Ltr, null));
@@ -138,25 +139,22 @@ final class InitialSortOrderContractIntegrationTest extends MariaDbTestCase
         return $row;
     }
 
-    public function test_a_real_settings_statement_failure_leaves_only_the_autocommit_identity(): void
+    public function test_a_real_settings_statement_failure_leaves_no_identity_through_the_boundary(): void
     {
         $real = new PdoLanguageSettingsRepository($this->pdo);
         $seam = $this->createMock(LanguageSettingsRepositoryInterface::class);
-        $seam->expects(self::once())->method('getNextSortOrder')->willReturnCallback(function () use ($real): int {
-            $next = $real->getNextSortOrder();
-            // Remove only this disposable fixture's settings table after the successful read, so the real upsert fails.
-            $this->pdo->exec('DROP TABLE maa_language_core_language_settings');
-            return $next;
-        });
+        $seam->expects(self::once())->method('getNextSortOrder')->willReturnCallback($real->getNextSortOrder(...));
         $seam->expects(self::once())->method('upsert')->with(self::anything(), TextDirectionEnum::Ltr, null, 1)->willReturnCallback($real->upsert(...));
         $seam->expects(self::never())->method('updateSortOrder');
+        // A real settings constraint failure after the identity INSERT succeeded (installed before the registration opens).
+        $this->refuseFirstSortPosition();
         try {
-            (new LanguageManagementService(new PdoLanguageRepository($this->pdo), $seam))
+            (new LanguageManagementService(new PdoLanguageRepository($this->pdo), $seam, createBoundary: fn(callable $work): mixed => (new PdoTransactionRunner($this->pdo))->run($work)))
                 ->createLanguage(new CreateLanguageCommand('Partial', 'pa', TextDirectionEnum::Ltr, null));
             self::fail('Expected the real settings SQL failure');
         } catch (PDOException $failure) {
-            self::assertSame(1146, IntegrationDatabase::driverCode($failure));
-            self::assertNotNull((new PdoLanguageRepository($this->pdo))->getByCode('pa'), 'the preceding identity INSERT stays');
+            self::assertRefusedFirstSortPosition($failure);
+            self::assertNull((new PdoLanguageRepository($this->pdo))->getByCode('pa'), 'the identity INSERT was rolled back');
             self::assertFalse($this->pdo->inTransaction());
         }
     }
