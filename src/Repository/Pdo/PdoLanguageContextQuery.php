@@ -44,13 +44,16 @@ final readonly class PdoLanguageContextQuery implements LanguageContextQueryInte
 
     public function getByIdWithContext(int $id): ?LanguageDTO
     {
-        $stmt = PdoStatements::prepare($this->pdo, self::SELECT_CONTEXT . ' WHERE l.id = :id LIMIT 1');
+        return $this->contextBy('id', $id);
+    }
 
-        PdoStatements::execute($stmt, ['id' => $id]);
+    public function getByCodeWithContext(string $code): ?LanguageDTO
+    {
+        if ($code === '') {
+            return null;
+        }
 
-        $row = PdoStatements::fetchRow($stmt);
-
-        return $row === null ? null : LanguageRowMapper::language($row);
+        return $this->contextBy('code', $code);
     }
 
     public function listAllWithContext(): LanguageCollectionDTO
@@ -58,5 +61,21 @@ final readonly class PdoLanguageContextQuery implements LanguageContextQueryInte
         $stmt = PdoStatements::query($this->pdo, self::SELECT_CONTEXT . self::ORDER_BY_POSITION);
 
         return new LanguageCollectionDTO(array_map(LanguageRowMapper::language(...), PdoStatements::allRows($stmt)));
+    }
+
+    /**
+     * The language of any state whose identity column equals the bound value, with its optional settings context: one statement.
+     *
+     * @param 'id'|'code' $column a fixed identity column chosen by the caller, never input
+     */
+    private function contextBy(string $column, int|string $value): ?LanguageDTO
+    {
+        $stmt = PdoStatements::prepare($this->pdo, self::SELECT_CONTEXT . ' WHERE l.' . $column . ' = :' . $column . ' LIMIT 1');
+
+        PdoStatements::execute($stmt, [$column => $value]);
+
+        $row = PdoStatements::fetchRow($stmt);
+
+        return $row === null ? null : LanguageRowMapper::language($row);
     }
 }

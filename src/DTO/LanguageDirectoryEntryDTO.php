@@ -7,8 +7,8 @@ namespace Maatify\LanguageCore\DTO;
 use JsonSerializable;
 
 /**
- * A language as the Consumer reads `findActiveByCode`, `listActive` and `findDefaultActive`, and the Management reads
- * `search`, `getById` and the entries of `searchPage`, return it: the identity row together with its settings row (`listActiveForSelect` returns
+ * A language as the Consumer reads `findActiveById`, `findActiveByCode`, `listActive` and `findDefaultActive`, and the
+ * Management reads `search`, `getById`, `getByCode` and the entries of `searchPage`, return it: the identity row together with its settings row (`listActiveForSelect` returns
  * `LanguageDTO` items instead, which have no `sortOrder`).
  * `direction` and `sortOrder` come from columns that are `NOT NULL`, so they are `null` exactly when the language has
  * no settings row (`hasSettings()` is then `false`); `direction` is the raw `ltr` or `rtl` string. `icon` is a nullable

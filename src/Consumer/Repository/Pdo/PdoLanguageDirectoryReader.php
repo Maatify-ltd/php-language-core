@@ -35,6 +35,15 @@ final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryRead
         return $this->one(LanguageDirectorySql::SELECT . ' WHERE l.code = :code AND l.is_active = 1 LIMIT 1', ['code' => $code]);
     }
 
+    public function findActiveById(int $id): ?LanguageDirectoryEntryDTO
+    {
+        if ($id < 1) {
+            return null;
+        }
+
+        return $this->one(LanguageDirectorySql::SELECT . ' WHERE l.id = :id AND l.is_active = 1 LIMIT 1', ['id' => $id]);
+    }
+
     public function listActive(): array
     {
         $statement = PdoStatements::prepare(

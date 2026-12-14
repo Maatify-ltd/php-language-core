@@ -54,6 +54,13 @@ final class RecordingLanguageRepository implements LanguageRepositoryInterface
         return $this->inner->getByCode($code);
     }
 
+    public function getByCodeForUpdate(string $code): ?LanguageDTO
+    {
+        $this->calls[] = 'getByCodeForUpdate';
+
+        return $this->inner->getByCodeForUpdate($code);
+    }
+
     public function listAll(): LanguageCollectionDTO
     {
         $this->calls[] = 'listAll';

@@ -45,6 +45,14 @@ interface LanguageSettingsRepositoryInterface
     public function getByLanguageId(int $languageId): ?LanguageSettingsDTO;
 
     /**
+     * Returns the settings row of the language whose code equals the supplied code under the column collation
+     * (`utf8mb4_unicode_ci` in the shipped schema, case-insensitive), read in one statement; the same raw result as
+     * `getByLanguageId` for that language's id (an icon stored as an empty string stays an empty string). `null` when
+     * no language has that code or the language has no settings row; an empty code finds nothing without a query.
+     */
+    public function getByLanguageCode(string $code): ?LanguageSettingsDTO;
+
+    /**
      * Inserts settings or updates direction/icon on the existing row; `true` on success, including a no-op.
      * `$initialSortOrder` is used only by INSERT; `null` keeps the column default 0. Duplicate updates never change
      * the stored position, even when an initial position is supplied. A non-null value must fit signed INT
