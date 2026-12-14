@@ -136,7 +136,7 @@ The upgrade moves the adoption from `14505abd4e3790a02c0e0830aa3bd273ebbc0e70` t
 | `std-php-source-documentation` | `1.0.0` | `1.0.0` |
 | `std-testing` | `5.1.0` | `5.2.0` |
 
-Every changed file has a different version; files that keep their version are byte-identical to the previous pin. For ten of the eleven changed files the artifact's own version history cites the exact blob previously pinned here as its Frozen Version Baseline or protected identity. PHP Coding Style `1.1.0` has no in-file version history; its transition is the central Owner decision DEC-067 (central issue #223, reconciliation #269). No frozen-version/content mismatch is found, and no Freeze, Finalization or completion of the adoption is claimed before acceptance and merge. All final pinned files are verified byte-for-byte against the exact source snapshot.
+Every changed file has a different version; files that keep their version are byte-identical to the previous pin. For ten of the eleven changed files the artifact's own version history cites the exact blob previously pinned here as its Frozen Version Baseline or protected identity. PHP Coding Style `1.1.0` has no in-file version history; its transition is the central Owner decision DEC-067 (central issue #236, PR #246; central #223 records closure of the earlier verifier direction). No frozen-version/content mismatch is found, and no Freeze, Finalization or completion of the adoption is claimed before acceptance and merge. All final pinned files are verified byte-for-byte against the exact source snapshot.
 
 ## Adoption Validity and Implementation Conformance
 
