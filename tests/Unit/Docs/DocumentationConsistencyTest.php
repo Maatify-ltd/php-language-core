@@ -320,9 +320,10 @@ final class DocumentationConsistencyTest extends TestCase
     public function testArchitectureCountsTheConsumerReadsAsTheContractDeclaresThem(): void
     {
         $methods = array_map(static fn(\ReflectionMethod $m): string => $m->getName(), (new ReflectionClass(\Maatify\LanguageCore\Consumer\Repository\LanguageDirectoryReaderInterface::class))->getMethods());
-        self::assertCount(4, $methods);
+        self::assertCount(5, $methods);
         $architecture = self::read('ARCHITECTURE.md');
-        self::assertStringContainsString('the four reads are single statements', $architecture);
+        self::assertStringContainsString('the five reads are single statements', $architecture);
+        self::assertStringNotContainsString('the four reads are single statements', $architecture);
         self::assertStringNotContainsString('the three reads are single statements', $architecture);
     }
 

@@ -163,6 +163,10 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         foreach ([
             static fn(): mixed => (new PdoLanguageRepository($pdo))->setActive(1, true),
             static fn(): mixed => $repository->getById(1),
+            static fn(): mixed => $repository->getByCode('tg'),
+            static fn(): mixed => $repository->getByCodeForUpdate('tg'),
+            static fn(): mixed => (new PdoLanguageSettingsRepository($pdo))->getByLanguageCode('tg'),
+            static fn(): mixed => (new PdoLanguageSettingsRepository($pdo))->getByLanguageCode(''),
             static fn(): mixed => $repository->updateName(1, 'x'),
             static fn(): mixed => $repository->linkFallbackUnlessCycle(1, 2),
         ] as $call) {

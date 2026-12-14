@@ -81,6 +81,32 @@ final class PdoLanguageSettingsRepositoryIntegrationTest extends MariaDbTestCase
         self::assertNull($this->repository->getByLanguageId(-4));
     }
 
+    public function test_settings_by_code_are_the_raw_row_of_that_languages_id_in_any_state(): void
+    {
+        $active = $this->addLanguage('Arabic', 'ar-EG');
+        $inactive = $this->addLanguage('Hidden', 'hd', false);
+        $bare = $this->addLanguage('Bare', 'ba');
+        $numeric = $this->addLanguage('Numeric', '123');
+        $this->addSettings($active, 'rtl', '', 4);
+        $this->addSettings($inactive, 'ltr', 'h.svg', 2);
+        $this->addSettings($numeric, 'ltr', null, 1);
+
+        foreach ([[$active, 'AR-eg'], [$inactive, 'HD'], [$numeric, '123']] as [$id, $code]) {
+            $byCode = $this->repository->getByLanguageCode($code);
+            self::assertNotNull($byCode);
+            self::assertEquals($this->repository->getByLanguageId($id), $byCode);
+            self::assertSame($this->repository->getByLanguageId($id)?->jsonSerialize(), $byCode->jsonSerialize());
+        }
+        $raw = $this->repository->getByLanguageCode('ar-eg');
+        self::assertSame([$active, TextDirectionEnum::Rtl, '', 4], [$raw?->languageId, $raw?->direction, $raw?->icon, $raw?->sortOrder], 'the empty icon stays an empty string');
+        self::assertNull($this->repository->getByLanguageId($bare));
+        self::assertNull($this->repository->getByLanguageCode('ba'), 'a language without a settings row');
+        self::assertNull($this->repository->getByLanguageCode('zz'), 'no language has that code');
+        self::assertNull($this->repository->getByLanguageCode('0123'), 'no numeric coercion');
+        self::assertNull($this->repository->getByLanguageCode('ar%'), 'no wildcard');
+        self::assertNull($this->repository->getByLanguageCode(''));
+    }
+
     public function test_settings_for_a_missing_language_are_the_foreign_key_error(): void
     {
         try {

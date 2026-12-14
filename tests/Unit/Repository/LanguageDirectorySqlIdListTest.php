@@ -52,6 +52,59 @@ final class LanguageDirectorySqlIdListTest extends TestCase
         }
     }
 
+    public function test_small_code_lists_use_one_placeholder_per_member_after_the_ids_and_before_the_other_filters(): void
+    {
+        $criteria = new LanguageSearchCriteria(ids: [4, 4], code: 'aB', isActive: true, codes: ['en', 'EN', '12']);
+        self::assertSame([
+            'WHERE l.id IN (:id0, :id1) AND l.code IN (:code_item0, :code_item1, :code_item2) AND l.code = :code AND l.is_active = :is_active',
+            ['id0' => 4, 'id1' => 4, 'code_item0' => 'en', 'code_item1' => 'EN', 'code_item2' => '12', 'code' => 'aB', 'is_active' => 1],
+        ], LanguageDirectorySql::where($criteria));
+        self::assertSame(['WHERE l.code IN (:code_item0)', ['code_item0' => 'x']], LanguageDirectorySql::where(new LanguageSearchCriteria(codes: ['x'])));
+        self::assertSame(['', []], LanguageDirectorySql::where(new LanguageSearchCriteria(codes: [])), 'an empty list omits the filter');
+    }
+
+    public function test_both_lists_and_every_filter_share_the_budget_and_switch_together(): void
+    {
+        foreach ([[30000, 35533, false], [30000, 35534, true], [0, 65533, false], [0, 65534, true], [65533, 0, false]] as [$ids, $codes, $json]) {
+            $criteria = new LanguageSearchCriteria(ids: array_fill(0, $ids, 1), codes: array_fill(0, $codes, 'en'));
+            [$where, $parameters] = LanguageDirectorySql::where($criteria);
+            if (!$json) {
+                self::assertStringNotContainsString('JSON_TABLE', $where);
+                self::assertCount($ids + $codes, $parameters, 'the data page still has room for its two parameters');
+                continue;
+            }
+            self::assertSame($ids > 0 ? 2 : 1, substr_count($where, 'JSON_TABLE('));
+            self::assertStringContainsString("l.code IN (SELECT JSON_UNQUOTE(codes_filter.code) FROM JSON_TABLE(:codes_json, '$[*]' COLUMNS (code JSON PATH '$')) AS codes_filter)", $where);
+            self::assertSame($criteria->codes, json_decode((string) $parameters['codes_json'], true, 512, JSON_THROW_ON_ERROR));
+            self::assertCount($ids > 0 ? 2 : 1, $parameters);
+        }
+
+        $budget = 65526;
+        foreach ([$budget, $budget + 1] as $size) {
+            [$where, $parameters] = LanguageDirectorySql::where(new LanguageSearchCriteria(
+                ids: [1],
+                code: 'ab',
+                codeContains: 'a',
+                nameContains: 'Alpha',
+                text: 'Alpha',
+                isActive: true,
+                direction: TextDirectionEnum::Rtl,
+                requireSettings: true,
+                codes: array_fill(0, $size - 1, 'ab'),
+            ));
+            self::assertSame($size > $budget, str_contains($where, 'JSON_TABLE'));
+            self::assertCount($size > $budget ? 9 : 65533, $parameters);
+        }
+    }
+
+    public function test_json_preserves_every_code_as_a_full_string(): void
+    {
+        $codes = array_merge(array_fill(0, 65534, 'en'), ['0123', '1e2', '12', 'ß', '"q"\\', str_repeat('z', 300), '😀']);
+        [, $parameters] = LanguageDirectorySql::where(new LanguageSearchCriteria(codes: $codes));
+        $decoded = json_decode((string) $parameters['codes_json'], true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame($codes, $decoded, 'strict: every member decodes back to the same string, with no numeric conversion, truncation or escaping loss');
+    }
+
     public function test_json_preserves_positive_php_integers_without_float_conversion(): void
     {
         $ids = array_fill(0, 65534, 1);

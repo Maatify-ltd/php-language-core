@@ -49,7 +49,7 @@ final class LanguageDirectoryReaderIntegrationTest extends MariaDbTestCase
 
         self::assertInstanceOf(LanguageDirectoryReaderInterface::class, $reader);
         self::assertSame(
-            ['findActiveByCode', 'findDefaultActive', 'listActive', 'listActiveForSelect'],
+            ['findActiveByCode', 'findActiveById', 'findDefaultActive', 'listActive', 'listActiveForSelect'],
             $this->publicMethods(LanguageDirectoryReaderInterface::class),
         );
     }
@@ -64,6 +64,32 @@ final class LanguageDirectoryReaderIntegrationTest extends MariaDbTestCase
         self::assertNull($reader->findActiveByCode('zxf'), 'an inactive language is not found');
         self::assertNull($reader->findActiveByCode('zx-unknown'));
         self::assertNull($reader->findActiveByCode(''), 'no language has an empty code');
+    }
+
+    public function test_find_active_by_id_is_the_same_active_entry_as_find_active_by_code(): void
+    {
+        $this->language(self::BASE + 60, 'ZX With', 'zxw', true, null);
+        $this->language(self::BASE + 61, 'ZX Bare', 'zxb', true, self::BASE + 60);
+        $this->language(self::BASE + 62, 'ZX Off', 'zxo', false, null);
+        $this->language(self::BASE + 63, 'ZX Empty Icon', 'zxe', true, null);
+        $this->settings(self::BASE + 60, 'rtl', '/i/w.svg', 4);
+        $this->settings(self::BASE + 62, 'ltr', null, 5);
+        $this->settings(self::BASE + 63, 'ltr', '', 6);
+        $reader = new PdoLanguageDirectoryReader($this->pdo);
+
+        foreach ([[self::BASE + 60, 'zxw'], [self::BASE + 61, 'zxb'], [self::BASE + 63, 'ZXE']] as [$id, $code]) {
+            $byId = $reader->findActiveById($id);
+            self::assertNotNull($byId);
+            self::assertEquals($reader->findActiveByCode($code), $byId, 'the full entry is the same for both keys');
+            self::assertSame($byId->jsonSerialize(), $reader->findActiveByCode($code)?->jsonSerialize());
+        }
+        self::assertSame(['/i/w.svg', 'rtl', 4, true], [$reader->findActiveById(self::BASE + 60)?->icon, $reader->findActiveById(self::BASE + 60)?->direction, $reader->findActiveById(self::BASE + 60)?->sortOrder, $reader->findActiveById(self::BASE + 60)?->hasSettings()]);
+        self::assertSame([null, null, null, false, self::BASE + 60], [$reader->findActiveById(self::BASE + 61)?->icon, $reader->findActiveById(self::BASE + 61)?->direction, $reader->findActiveById(self::BASE + 61)?->sortOrder, $reader->findActiveById(self::BASE + 61)?->hasSettings(), $reader->findActiveById(self::BASE + 61)?->fallbackLanguageId]);
+        self::assertSame([null, true], [$reader->findActiveById(self::BASE + 63)?->icon, $reader->findActiveById(self::BASE + 63)?->hasSettings()], 'an empty stored icon is normalized as in every entry');
+        self::assertNull($reader->findActiveById(self::BASE + 62), 'an inactive language is not found, even with settings');
+        self::assertNull($reader->findActiveById(self::BASE + 999));
+        self::assertNull($reader->findActiveById(0));
+        self::assertNull($reader->findActiveById(-1));
     }
 
     public function test_code_equality_is_case_insensitive_and_returns_the_stored_spelling(): void
@@ -196,6 +222,7 @@ final class LanguageDirectoryReaderIntegrationTest extends MariaDbTestCase
 
         $reads = [
             'findActiveByCode' => static fn() => $reader->findActiveByCode('zxz'),
+            'findActiveById' => static fn() => $reader->findActiveById(self::BASE + 16),
             'listActive' => static fn() => $reader->listActive(),
             'findDefaultActive' => static fn() => $reader->findDefaultActive(),
             'listActiveForSelect' => static fn() => $reader->listActiveForSelect(),
@@ -216,7 +243,7 @@ final class LanguageDirectoryReaderIntegrationTest extends MariaDbTestCase
         foreach ([PDO::ERRMODE_EXCEPTION => PDOException::class, PDO::ERRMODE_SILENT => LanguageStorageException::class] as $mode => $expected) {
             $reader = new PdoLanguageDirectoryReader($this->connectionWithoutTables($mode));
 
-            foreach (['findActiveByCode' => fn() => $reader->findActiveByCode('en'), 'listActiveForSelect' => fn() => $reader->listActiveForSelect(), 'listActive' => fn() => $reader->listActive(), 'findDefaultActive' => fn() => $reader->findDefaultActive()] as $name => $read) {
+            foreach (['findActiveByCode' => fn() => $reader->findActiveByCode('en'), 'findActiveById' => fn() => $reader->findActiveById(1), 'listActiveForSelect' => fn() => $reader->listActiveForSelect(), 'listActive' => fn() => $reader->listActive(), 'findDefaultActive' => fn() => $reader->findDefaultActive()] as $name => $read) {
                 try {
                     $read();
                     self::fail($name . ' must fail on a database without the tables (mode ' . $mode . ')');

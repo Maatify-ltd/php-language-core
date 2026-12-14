@@ -423,6 +423,19 @@ dropTables($fixture);
     check($context->getByIdWithContext($en)?->icon === 'flags/en.svg', 'context query returns the settings icon');
     check($context->getByIdWithContext($en)?->fallbackLanguageId === $ar, 'context query returns the stored fallback');
 
+    // Every reading contract reads one language by either identity, with the same scope and result.
+    $identity = new PdoLanguageRepository($pdo);
+    $settingsReader = new PdoLanguageSettingsRepository($pdo);
+    check($directory->findActiveById($en) == $directory->findActiveByCode('EN') && $directory->findActiveById($en)?->code === 'en', 'findActiveById is the entry findActiveByCode returns');
+    check($directory->findActiveById(0) === null && $directory->findActiveById(999999) === null, 'findActiveById finds nothing for an impossible or unknown id');
+    check($search->getByCode('AR') == $search->getById($ar) && $search->getByCode('AR')?->code === 'ar', 'getByCode is the entry getById returns, with the stored spelling');
+    check($context->getByCodeWithContext('en') == $context->getByIdWithContext($en), 'getByCodeWithContext is the context getByIdWithContext returns');
+    check($settingsReader->getByLanguageCode('ar') == $settingsReader->getByLanguageId($ar) && $settingsReader->getByLanguageCode('zz') === null, 'getByLanguageCode is the settings row of that language');
+    check($search->count(new LanguageSearchCriteria(codes: ['EN', 'ar', 'zz', 'ar'])) === 2 && codes_of($search->search(new LanguageSearchCriteria(ids: [$en], codes: ['en', 'ar']))) === ['en'], 'a codes list matches any listed code and combines with ids by AND');
+    $pdo->beginTransaction();
+    check($identity->getByCodeForUpdate('EN') == $identity->getByIdForUpdate($en) && $pdo->inTransaction(), 'getByCodeForUpdate reads the row getByIdForUpdate locks, inside the caller transaction');
+    $pdo->rollBack();
+
     // Transaction ownership: creation joins the caller's ordinary transaction without settling it; the caller owns the end.
     $pdo->beginTransaction();
     $inside = $service->createLanguage(new CreateLanguageCommand('Spanish', 'es', TextDirectionEnum::Ltr, null));

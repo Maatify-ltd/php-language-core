@@ -47,6 +47,32 @@ final class PdoLanguageContextQueryIntegrationTest extends MariaDbTestCase
         self::assertNull($this->query->getByIdWithContext(-1));
     }
 
+    public function test_by_code_is_the_same_language_and_context_as_by_id_in_any_state(): void
+    {
+        $with = $this->addLanguage('Arabic', 'ar-EG');
+        $without = $this->addLanguage('Bare', 'ba', false, $with);
+        $empty = $this->addLanguage('Empty icon', 'ei');
+        $numeric = $this->addLanguage('Numeric', '123');
+        $this->addSettings($with, 'rtl', 'a.svg', 2);
+        $this->addSettings($empty, 'ltr', '', 3);
+
+        foreach ([[$with, 'AR-eg'], [$without, 'BA'], [$empty, 'ei'], [$numeric, '123']] as [$id, $code]) {
+            $byCode = $this->query->getByCodeWithContext($code);
+            self::assertNotNull($byCode);
+            self::assertEquals($this->query->getByIdWithContext($id), $byCode);
+            self::assertSame($this->query->getByIdWithContext($id)?->jsonSerialize(), $byCode->jsonSerialize());
+        }
+        $found = $this->query->getByCodeWithContext('ar-eg');
+        self::assertSame(['ar-EG', 'a.svg', 'rtl'], [$found?->code, $found?->icon, $found?->direction], 'the stored spelling and the settings context');
+        self::assertArrayNotHasKey('sortOrder', $found?->jsonSerialize() ?? []);
+        self::assertSame([false, null, null], [$this->query->getByCodeWithContext('ba')?->isActive, $this->query->getByCodeWithContext('ba')?->icon, $this->query->getByCodeWithContext('ba')?->direction]);
+        self::assertNull($this->query->getByCodeWithContext('ei')?->icon, 'an empty icon is normalized as in every LanguageDTO');
+        self::assertNull($this->query->getByCodeWithContext('zz'));
+        self::assertNull($this->query->getByCodeWithContext('0123'));
+        self::assertNull($this->query->getByCodeWithContext('ar%'));
+        self::assertNull($this->query->getByCodeWithContext(''));
+    }
+
     public function test_the_list_of_all_languages_is_ordered_by_position_with_languages_without_settings_last_then_by_id(): void
     {
         $bareLow = $this->addLanguage('Bare low id', 'b1');
