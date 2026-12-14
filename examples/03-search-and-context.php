@@ -69,6 +69,9 @@ echo 'by id: ' . implode(',', $byId) . PHP_EOL;       // en,ar,fr,de
 echo 'by sort: ' . implode(',', $bySort) . PHP_EOL;   // de,en,ar,fr
 echo 'rtl: ' . implode(',', $rtl) . PHP_EOL;          // ar
 echo 'active count: ' . $search->count(new LanguageSearchCriteria(isActive: true)) . PHP_EOL; // 3
+// A list of codes: any listed code matches (equality under the column collation), still AND-ed with the other filters.
+$listed = codes($search->search(new LanguageSearchCriteria(isActive: true, codes: ['FR', 'de', 'ar', 'de'])));
+echo 'listed active: ' . implode(',', $listed) . PHP_EOL; // ar,de
 
 // A filtered, code-ascending page: total counts the registry; filtered counts active languages.
 foreach ([1 => ['ar', 'de'], 2 => ['en']] as $number => $expectedCodes) {
@@ -95,11 +98,15 @@ $wildcard = $search->search(new LanguageSearchCriteria(nameContains: '%'));
 // The joined read model, serialized as the camelCase JSON a Host would return.
 $english = $context->getByIdWithContext($englishId);
 echo 'json: ' . json_encode($english, JSON_THROW_ON_ERROR) . PHP_EOL;
+// The same language and context by code.
+$englishByCode = $context->getByCodeWithContext('EN');
+echo 'same by code: ' . var_export($englishByCode == $english, true) . PHP_EOL; // true
 
 if (
     $byId !== ['en', 'ar', 'fr', 'de'] || $bySort !== ['de', 'en', 'ar', 'fr'] || $rtl !== ['ar'] || $inactive !== ['fr'] || $fragment !== ['en']
     || $search->count(new LanguageSearchCriteria(isActive: true)) !== 3 || $wildcard !== []
     || $english === null || $english->icon !== 'flags/en.svg' || $english->direction !== 'ltr'
+    || $listed !== ['ar', 'de'] || $englishByCode != $english || $englishByCode?->code !== 'en'
 ) {
     fwrite(STDERR, 'Example 03 did not produce the documented results.' . PHP_EOL);
     exit(1);

@@ -72,9 +72,9 @@ See the [Usage Guide](docs/guides/USAGE_GUIDE.md) for the walkthroughs and the [
 |---|---|
 | `Management\Service\LanguageManagementService` | Mutations: create, activate, update settings, set or clear a fallback, rename, change the code, move the sort position |
 | `Management\Command\CreateLanguageCommand`, `Management\Command\UpdateLanguageSettingsCommand` | Self-validating mutation intents |
-| `Consumer\Repository\LanguageDirectoryReaderInterface` | Consumer API: `findActiveByCode`, `listActive`, `findDefaultActive`, `listActiveForSelect` (active languages only) |
+| `Consumer\Repository\LanguageDirectoryReaderInterface` | Consumer API: `findActiveById`, `findActiveByCode`, `listActive`, `findDefaultActive`, `listActiveForSelect` (active languages only) |
 | `Repository\LanguageSearchPageReaderInterface` | `searchPage`: one page of the same filters, through `maatify/php-persistence`'s `PdoPaginator`, as its `PageResultDTO` |
-| `Repository\LanguageSearchReaderInterface`, `Management\Criteria\LanguageSearchCriteria`, `Enum\LanguageSearchOrderEnum` | Management reads of any state: `search` and `count` over the language-side filters (four orders), and `getById` |
+| `Repository\LanguageSearchReaderInterface`, `Management\Criteria\LanguageSearchCriteria`, `Enum\LanguageSearchOrderEnum` | Management reads of any state: `search` and `count` over the language-side filters (four orders), and `getById` / `getByCode` |
 | `Repository\LanguageContextQueryInterface` | Languages joined with their settings |
 | `Repository\LanguageRepositoryInterface`, `Repository\LanguageSettingsRepositoryInterface` and the `Repository\Pdo\*` implementations | Storage contracts and the PDO implementation |
 | `DTO\LanguageDTO`, `LanguageSettingsDTO`, `LanguageCollectionDTO`, `LanguageDirectoryEntryDTO` | Result snapshots, all `JsonSerializable` |

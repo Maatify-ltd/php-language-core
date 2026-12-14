@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Single-language reads by id and by code on every reading contract ([#21](https://github.com/Maatify-ltd/php-language-core/issues/21)): `LanguageDirectoryReaderInterface::findActiveById`, `LanguageSearchReaderInterface::getByCode`, `LanguageContextQueryInterface::getByCodeWithContext`, `LanguageSettingsRepositoryInterface::getByLanguageCode` and `LanguageRepositoryInterface::getByCodeForUpdate`, each with the scope and result type of its existing counterpart. Implementers of these interfaces must add the new methods.
+- `LanguageSearchCriteria` takes an optional `codes` list (last constructor parameter) for `search`, `count` and `searchPage`: a language matches any listed code under the column collation, combined with AND with the other filters; a list beyond the native parameter budget is bound as one JSON array without changing its values or comparison.
+
 ## [1.0.0-rc.1]
 
 First release candidate of the intended `1.0.0`. It is being prepared and is not published.
