@@ -438,7 +438,11 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         $statement->expects(self::once())->method('execute')->with($parameters)->willReturn(true);
         $statement->method('fetch')->willReturn(false);
         $statement->method('errorCode')->willReturn('00000');
-        $statement->expects($closesCursor ? self::once() : self::any())->method('closeCursor')->willReturn(true);
+        if ($closesCursor) {
+            $statement->expects(self::once())->method('closeCursor')->willReturn(true);
+        } else {
+            $statement->method('closeCursor')->willReturn(true);
+        }
         $pdo = $this->createMock(PDO::class);
         $sql = null;
         $pdo->expects(self::once())->method('prepare')->willReturnCallback(static function (string $prepared) use (&$sql, $statement): PDOStatement {

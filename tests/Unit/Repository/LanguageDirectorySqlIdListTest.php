@@ -63,22 +63,38 @@ final class LanguageDirectorySqlIdListTest extends TestCase
         self::assertSame(['', []], LanguageDirectorySql::where(new LanguageSearchCriteria(codes: [])), 'an empty list omits the filter');
     }
 
-    public function test_both_lists_and_every_filter_share_the_budget_and_switch_together(): void
+    /** @return array<string, array{int, int, bool}> */
+    public static function combinedListSizes(): array
     {
-        foreach ([[30000, 35533, false], [30000, 35534, true], [0, 65533, false], [0, 65534, true], [65533, 0, false]] as [$ids, $codes, $json]) {
-            $criteria = new LanguageSearchCriteria(ids: array_fill(0, $ids, 1), codes: array_fill(0, $codes, 'en'));
-            [$where, $parameters] = LanguageDirectorySql::where($criteria);
-            if (!$json) {
-                self::assertStringNotContainsString('JSON_TABLE', $where);
-                self::assertCount($ids + $codes, $parameters, 'the data page still has room for its two parameters');
-                continue;
-            }
-            self::assertSame($ids > 0 ? 2 : 1, substr_count($where, 'JSON_TABLE('));
-            self::assertStringContainsString("l.code IN (SELECT JSON_UNQUOTE(codes_filter.code) FROM JSON_TABLE(:codes_json, '$[*]' COLUMNS (code JSON PATH '$')) AS codes_filter)", $where);
-            self::assertSame($criteria->codes, json_decode((string) $parameters['codes_json'], true, 512, JSON_THROW_ON_ERROR));
-            self::assertCount($ids > 0 ? 2 : 1, $parameters);
-        }
+        return [
+            'split lists at the budget' => [30000, 35533, false],
+            'split lists past the budget' => [30000, 35534, true],
+            'codes alone at the budget' => [0, 65533, false],
+            'codes alone past the budget' => [0, 65534, true],
+            'ids alone at the budget' => [65533, 0, false],
+        ];
+    }
 
+    #[\PHPUnit\Framework\Attributes\DataProvider('combinedListSizes')]
+    public function test_both_lists_share_the_budget_and_switch_together(int $ids, int $codes, bool $json): void
+    {
+        $criteria = new LanguageSearchCriteria(ids: array_fill(0, $ids, 1), codes: array_fill(0, $codes, 'en'));
+        [$where, $parameters] = LanguageDirectorySql::where($criteria);
+        if (!$json) {
+            self::assertStringNotContainsString('JSON_TABLE', $where);
+            self::assertCount($ids + $codes, $parameters, 'the data page still has room for its two parameters');
+
+            return;
+        }
+        $lists = 0 === $ids ? 1 : 2;
+        self::assertSame($lists, substr_count($where, 'JSON_TABLE('));
+        self::assertStringContainsString("l.code IN (SELECT JSON_UNQUOTE(codes_filter.code) FROM JSON_TABLE(:codes_json, '$[*]' COLUMNS (code JSON PATH '$')) AS codes_filter)", $where);
+        self::assertSame($criteria->codes, json_decode((string) $parameters['codes_json'], true, 512, JSON_THROW_ON_ERROR));
+        self::assertCount($lists, $parameters);
+    }
+
+    public function test_every_filter_shares_the_budget_with_both_lists(): void
+    {
         $budget = 65526;
         foreach ([$budget, $budget + 1] as $size) {
             [$where, $parameters] = LanguageDirectorySql::where(new LanguageSearchCriteria(
