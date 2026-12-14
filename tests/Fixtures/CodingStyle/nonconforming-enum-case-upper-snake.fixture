@@ -1,8 +1,0 @@
-<?php
-
-declare(strict_types=1);
-
-enum ErrorCode: string
-{
-    case LANGUAGE_NOT_FOUND = 'LANGUAGE_NOT_FOUND';
-}

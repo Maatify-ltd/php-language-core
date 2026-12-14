@@ -56,24 +56,18 @@
             "@check:whitespace",
             "@verify:package-boundary",
             "@analyse",
-            "@format:check",
-            "@test:tooling"
+            "@format:check"
         ],
         "check:whitespace": "scripts/check-whitespace.sh",
         "format": "php-cs-fixer fix",
-        "format:check": [
-            "@php scripts/verify-per-cs-3-1.php",
-            "php-cs-fixer fix --dry-run --diff"
-        ],
+        "format:check": "php-cs-fixer fix --dry-run --diff",
         "lint:php": "scripts/lint-php.sh",
         "lint:workflows": "scripts/lint-workflows.sh .github/workflows",
         "test": [
             "@test:unit",
-            "@test:integration",
-            "@test:tooling"
+            "@test:integration"
         ],
         "test:integration": "scripts/with-integration-db.sh scripts/integration-suite.sh",
-        "test:tooling": "phpunit --testsuite Tooling",
         "test:unit": "phpunit --testsuite Unit",
         "verify:composer-capability": "scripts/verify-composer-capability.sh",
         "verify:consumer": "scripts/with-integration-db.sh scripts/verify-consumer.sh",

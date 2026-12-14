@@ -113,16 +113,16 @@ Five runnable examples in [`examples/`](examples/) use the production autoload a
 
 ## Quality Status
 
-PHPStan level `max` (no baseline) over `src`, `tests`, `scripts` and `examples`; PHP-FIG PER Coding Style 3.1 verification; unit tests; integration tests on real MariaDB 11.8 and MySQL 8.4 with a residue check; a Consumer Verification Harness that installs the package into a clean project; and a smoke run of every example. These gates run in the standalone [CI workflow](.github/workflows/ci.yml) (PHP 8.4, 8.5 and 8.6; the lowest dependencies are exercised on PHP 8.4). The package is in development and unpublished.
+PHPStan level `max` (no baseline) over `src`, `tests`, `scripts` and `examples`; php-cs-fixer `@PER-CS3x0` formatting check; unit tests; integration tests on real MariaDB 11.8 and MySQL 8.4 with a residue check; a Consumer Verification Harness that installs the package into a clean project; and a smoke run of every example. These gates run in the standalone [CI workflow](.github/workflows/ci.yml) (PHP 8.4, 8.5 and 8.6; the lowest dependencies are exercised on PHP 8.4). The package is in development and unpublished.
 
 ## Development
 
-Run these commands from the package root. The [local verification guide](CONTRIBUTING.md#local-verification) gives the prerequisites, separate latest/lowest dependency resolutions and the CI-equivalent command sequences. The Integration suite, the Consumer Verification Harness and the example smoke run need Docker with the Compose plugin; Unit, Tooling and the static checks do not.
+Run these commands from the package root. The [local verification guide](CONTRIBUTING.md#local-verification) gives the prerequisites, separate latest/lowest dependency resolutions and the CI-equivalent command sequences. The Integration suite, the Consumer Verification Harness and the example smoke run need Docker with the Compose plugin; Unit and the static checks do not.
 
 | Command | What it verifies |
 |---|---|
 | `composer validate --strict` | Composer contract |
-| `composer check:static` | Strict validate, PHP constraint boundary, syntax, whitespace, package boundary, PHPStan max, code style, tooling tests |
+| `composer check:static` | Strict validate, PHP constraint boundary, syntax, whitespace, package boundary, PHPStan max, code style |
 | `composer verify:php-constraint` | `require.php` preserves the technical compatibility boundaries, independently of security qualification; checks minimum, below-minimum and excluded-minor versions (simulated; no old interpreter is run) |
 | `composer verify:php-floor` | The actual Stable PHP interpreter meets the pinned Runtime Security Standard; records policy commit/hash, floors and interpreter |
 | `composer verify:composer-capability` | Composer 2.10 or newer, needed for the dependency-policy gate |
@@ -130,10 +130,10 @@ Run these commands from the package root. The [local verification guide](CONTRIB
 | `composer lint:php`, `composer check:whitespace` | PHP syntax of the PHP files under `src`, `scripts`, `tests`, `examples` and `.php-cs-fixer.php`; trailing whitespace in the tracked text files of the package, except `LICENSE` |
 | `composer lint:workflows` | Pinned, checksum-verified actionlint over every workflow file |
 | `composer analyse` | PHPStan level `max` over `src`, `tests`, `scripts` and `examples`, no baseline |
-| `composer format:check` | PER Coding Style 3.1 delta verifier plus php-cs-fixer dry run; `composer format` applies the fixer part |
-| `composer test:unit`, `composer test:tooling` | Unit suite (no infrastructure) and the style-verifier tooling suite |
+| `composer format:check` | php-cs-fixer dry run (non-mutating, `@PER-CS3x0`); `composer format` applies the same configuration |
+| `composer test:unit` | Unit suite (no infrastructure) |
 | `composer test:integration` | Integration suite on a real database (runs twice, then a residue check) |
-| `composer test` | Complete suite: Unit + Integration + Tooling; uses the same Integration orchestration as `test:integration` |
+| `composer test` | Complete suite: Unit + Integration; uses the same Integration orchestration as `test:integration` |
 | `composer verify:consumer` | Consumer Verification Harness: installs the package into a clean project and runs a workflow on the real database, twice |
 | `composer verify:examples` | Runs every root example on a freshly installed schema |
 

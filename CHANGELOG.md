@@ -20,4 +20,4 @@ First release candidate of the intended `1.0.0`. It is being prepared and is not
 - Read models: `LanguageDTO`, `LanguageSettingsDTO`, `LanguageCollectionDTO` and `LanguageDirectoryEntryDTO`, all `JsonSerializable`; `TextDirectionEnum` and `LanguageCoreErrorCodeEnum`.
 - Exceptions on `maatify/exceptions`, marked by `LanguageCoreExceptionInterface`; failures are raised, never returned as `null`, `false` or an empty result.
 - Documentation: README, Package Reference, Usage Guide, five runnable examples, `llms.txt`, security policy, contributing guide and code of conduct.
-- Verification: Unit and real-database Integration suites on MariaDB 11.8 and MySQL 8.4, a Consumer Verification Harness, example smoke execution, PHPStan level max, PHP-FIG PER Coding Style 3.1 verification and a standalone CI workflow.
+- Verification: Unit and real-database Integration suites on MariaDB 11.8 and MySQL 8.4, a Consumer Verification Harness, example smoke execution, PHPStan level max, php-cs-fixer `@PER-CS3x0` formatting check and a standalone CI workflow.

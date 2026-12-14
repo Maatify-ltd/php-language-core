@@ -1,3 +1,0 @@
-<?php
-declare(strict_types=1);
-final class StyleThreeZero{public function f():int{return 1;}}

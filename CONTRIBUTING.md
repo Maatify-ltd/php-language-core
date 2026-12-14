@@ -8,7 +8,7 @@ Contribute reproducible bug reports, documentation corrections, test coverage, o
 
 The PHP security evidence is pinned in `docs/verification/php-8.6-security.json`; the CI workflow verifies it on every run. At release time, confirm that branch evidence is still current against the official PHP branch before tagging.
 
-Run from the package root with an actual Stable interpreter that passes the pinned/official PHP security basis and development extensions (the standalone workflow uses `pdo`, `pdo_mysql`, `mbstring`, `xml`, `dom`, `xmlwriter`, `tokenizer`, `phar`, `openssl` and `curl`). Bash, curl, tar, OpenSSL, a SHA-256 utility (`sha256sum` or `shasum`), and Docker with the Compose plugin are needed for the relevant tooling and database gates. PHP runs on the selected local runtime; Compose provisions the disposable database. Unit, Tooling and static checks need no database.
+Run from the package root with an actual Stable interpreter that passes the pinned/official PHP security basis and development extensions (the standalone workflow uses `pdo`, `pdo_mysql`, `mbstring`, `xml`, `dom`, `xmlwriter`, `tokenizer`, `phar`, `openssl` and `curl`). Bash, curl, tar, OpenSSL, a SHA-256 utility (`sha256sum` or `shasum`), and Docker with the Compose plugin are needed for the relevant tooling and database gates. PHP runs on the selected local runtime; Compose provisions the disposable database. Unit and static checks need no database.
 
 The source of the commands and supported combinations is [the standalone workflow](.github/workflows/ci.yml); the README [Development/CI section](README.md#ci) describes its matrix. Use a separate clean package checkout for each dependency strategy, without an existing generated `vendor/` or `composer.lock`. Do not commit `composer.lock`. Repeat with the PHP version and engine of the leg being verified: latest dependencies cover Stable PHP 8.4, 8.5 and 8.6 on both engines; the lowest leg is PHP 8.4 with MariaDB 11.8.
 
@@ -56,7 +56,7 @@ composer check:static
 composer lint:workflows
 ```
 
-`check:static` includes strict validation, the simulated PHP constraint boundary, syntax, whitespace, package boundary, PHPStan max, PER Coding Style checks and Tooling tests. Workflow lint uses the repository's pinned, checksum-verified actionlint installer. These are the same verification contracts as Quality and Workflow lint in the standalone workflow.
+`check:static` includes strict validation, the simulated PHP constraint boundary, syntax, whitespace, package boundary, PHPStan max and the php-cs-fixer formatting check. Workflow lint uses the repository's pinned, checksum-verified actionlint installer. These are the same verification contracts as Quality and Workflow lint in the standalone workflow.
 
 ### Complete suite (Tests legs)
 
@@ -85,7 +85,7 @@ LANGUAGE_CORE_INTEGRATION_DB_IMAGE=mysql:8.4 composer verify:consumer
 LANGUAGE_CORE_INTEGRATION_DB_IMAGE=mysql:8.4 composer verify:examples
 ```
 
-`composer test` runs Unit, Integration and Tooling through their focused entry points. Tooling also runs in `check:static`; the deliberate overlap keeps the complete-suite contract independent of the static gate. For focused development, `composer test:unit`, `composer test:tooling` and `composer test:integration` remain available; the aggregate uses the same `test:integration` orchestration, not another database lifecycle.
+`composer test` runs Unit and Integration through their focused entry points. For focused development, `composer test:unit` and `composer test:integration` remain available; the aggregate uses the same `test:integration` orchestration, not another database lifecycle.
 
 Integration runs twice and checks for residue. Each production consumer install is followed by `composer check-platform-reqs --no-dev` in that independent root before the workflow; a failed check stops execution. The Consumer Verification Harness runs twice from clean consumer states, and the examples run on a freshly installed schema. All database-dependent commands share `compose.integration.yaml` and `scripts/with-integration-db.sh`: temporary credentials and a guarded disposable database, service health checks, and teardown including volumes on success and failure. No manual database setup is needed.
 
