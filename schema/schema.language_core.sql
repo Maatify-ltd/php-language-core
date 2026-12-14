@@ -13,8 +13,8 @@
  *   lower = earlier. One global sequence (no scope column), moved with
  *   maatify/php-persistence Ordering (moveSortOrder / getNextSortOrder)
  *   or set at creation (upsert's initial position).
- * - Uniqueness: one row per canonical `code`; one settings row per
- *   language (`language_id` is unique, `id` is the row identity).
+ * - Uniqueness: one row per canonical `code`; at most one settings row
+ *   per language (`language_id` is unique, `id` is the row identity).
  * - Foreign keys, both inside this Package only:
  *     fallback_language_id -> maa_language_core_languages.id  ON DELETE SET NULL
  *     language_id          -> maa_language_core_languages.id  ON DELETE CASCADE
@@ -94,7 +94,7 @@ CREATE TABLE maa_language_core_language_settings (
         COMMENT 'Internal numeric identity of the settings row',
 
     language_id INT UNSIGNED NOT NULL
-        COMMENT 'Owning language (maa_language_core_languages.id); exactly one settings row per language',
+        COMMENT 'Owning language (maa_language_core_languages.id); at most one settings row per language',
 
     direction ENUM('ltr','rtl') NOT NULL DEFAULT 'ltr'
         COMMENT 'Text direction for UI rendering',

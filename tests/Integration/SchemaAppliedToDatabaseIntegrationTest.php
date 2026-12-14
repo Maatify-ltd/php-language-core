@@ -86,6 +86,15 @@ final class SchemaAppliedToDatabaseIntegrationTest extends MariaDbTestCase
         }
     }
 
+    /** The installed column metadata states the uniqueness rule as at most one settings row (issue #4). */
+    public function test_the_settings_language_id_column_comment_says_at_most_one_settings_row(): void
+    {
+        $rows = $this->metaRows("SELECT COLUMN_COMMENT FROM COLUMNS WHERE TABLE_SCHEMA = :schema AND TABLE_NAME = 'maa_language_core_language_settings' AND COLUMN_NAME = 'language_id'");
+
+        self::assertCount(1, $rows);
+        self::assertSame('Owning language (maa_language_core_languages.id); at most one settings row per language', $rows[0]['COLUMN_COMMENT']);
+    }
+
     public function test_the_text_columns_are_utf8mb4_with_the_unicode_ci_collation(): void
     {
         $rows = $this->metaRows("SELECT TABLE_NAME, COLUMN_NAME, CHARACTER_SET_NAME, COLLATION_NAME FROM COLUMNS WHERE TABLE_SCHEMA = :schema AND CHARACTER_SET_NAME IS NOT NULL ORDER BY TABLE_NAME, COLUMN_NAME");

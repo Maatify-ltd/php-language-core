@@ -51,6 +51,19 @@ final class SchemaFileContractTest extends TestCase
         self::assertStringContainsString('UNIQUE KEY uq_maa_language_core_language_settings_language (language_id)', $bodies['maa_language_core_language_settings']);
     }
 
+    /** `UNIQUE (language_id)` allows at most one settings row; it does not require one (issue #4). */
+    public function test_the_settings_language_id_comment_says_at_most_one_settings_row(): void
+    {
+        $schema = (string) file_get_contents(self::root() . '/schema/schema.language_core.sql');
+
+        self::assertStringContainsString(
+            "COMMENT 'Owning language (maa_language_core_languages.id); at most one settings row per language'",
+            $this->tableBodies()['maa_language_core_language_settings'],
+        );
+        self::assertStringContainsString("at most one settings row\n *   per language", $schema, 'the header states the uniqueness rule as at most one');
+        self::assertDoesNotMatchRegularExpression('/exactly\s+one\s+settings\s+row/i', $schema);
+    }
+
     public function test_every_column_has_a_comment_and_every_key_a_prefixed_name(): void
     {
         foreach ($this->tableBodies() as $table => $body) {
