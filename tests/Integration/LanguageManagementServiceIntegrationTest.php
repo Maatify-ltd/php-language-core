@@ -57,7 +57,7 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         parent::setUp();
         $this->languages = new PdoLanguageRepository($this->pdo);
         $this->settings = new PdoLanguageSettingsRepository($this->pdo);
-        $this->service = new LanguageManagementService($this->languages, $this->settings);
+        $this->service = LanguageManagementService::fromPdo($this->pdo);
     }
 
     /** @return array<string, array{string}> */
@@ -191,7 +191,7 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         $settings = $this->settings->getByLanguageId($id);
         self::assertNotNull($settings);
         self::assertSame([TextDirectionEnum::Rtl, 'flags/ar.svg', 1], [$settings->direction, $settings->icon, $settings->sortOrder]);
-        self::assertFalse($this->pdo->inTransaction(), 'the service opens no transaction');
+        self::assertFalse($this->pdo->inTransaction(), 'the creation committed and left no transaction open');
     }
 
     public function test_create_appends_each_new_language_after_the_last_position_even_with_gaps(): void
@@ -482,7 +482,7 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         // The competitor is intentionally failed and retired: it belongs to the same teardown decision, so an exceptional
         // path can never skip its disposal and confirmation before the destructive cleanup.
         $this->rootGuard->register($other);
-        $otherService = new LanguageManagementService(new PdoLanguageRepository($other), new PdoLanguageSettingsRepository($other));
+        $otherService = LanguageManagementService::fromPdo($other);
         $failedConnection = $other;
         $failedService = $otherService;
         $failedSession = IntegrationDatabase::integer($other, 'SELECT CONNECTION_ID()');
@@ -539,7 +539,7 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         self::assertSame(1, $this->isFreeFallbackLock(), 'disposing of the stopped connection released the named lock');
         $recovered = IntegrationDatabase::another();
         $recovered->exec('SET SESSION TRANSACTION ISOLATION LEVEL ' . $isolation);
-        $recoveredService = new LanguageManagementService(new PdoLanguageRepository($recovered), new PdoLanguageSettingsRepository($recovered));
+        $recoveredService = LanguageManagementService::fromPdo($recovered);
 
         try {
             $recoveredService->setFallbackLanguage($b, $d);
@@ -562,7 +562,7 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         $failing = IntegrationDatabase::another();
         $this->rootGuard->register($failing);
         $failedSession = IntegrationDatabase::integer($failing, 'SELECT CONNECTION_ID()');
-        $failingService = new LanguageManagementService(new PdoLanguageRepository($failing), new PdoLanguageSettingsRepository($failing));
+        $failingService = LanguageManagementService::fromPdo($failing);
 
         $failure = null;
         try {
@@ -580,7 +580,7 @@ final class LanguageManagementServiceIntegrationTest extends MariaDbTestCase
         self::assertNull($this->stored($a)->fallbackLanguageId, 'nothing was written');
         $fresh = IntegrationDatabase::another();
         $this->rootGuard->register($fresh);
-        (new LanguageManagementService(new PdoLanguageRepository($fresh), new PdoLanguageSettingsRepository($fresh)))->setFallbackLanguage($a, $b);
+        (LanguageManagementService::fromPdo($fresh))->setFallbackLanguage($a, $b);
         self::assertSame($b, $this->stored($a)->fallbackLanguageId);
         $this->assertFallbackLockFreeFromIndependentConnection(IntegrationDatabase::integer($fresh, 'SELECT CONNECTION_ID()'), 'the new call on a fresh connection released its lock');
     }

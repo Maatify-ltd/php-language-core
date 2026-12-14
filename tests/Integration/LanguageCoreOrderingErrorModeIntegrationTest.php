@@ -214,7 +214,7 @@ final class LanguageCoreOrderingErrorModeIntegrationTest extends MariaDbTestCase
 
     private function service(PDO $connection): LanguageManagementService
     {
-        return new LanguageManagementService(new PdoLanguageRepository($connection), new PdoLanguageSettingsRepository($connection));
+        return LanguageManagementService::fromPdo($connection);
     }
 
     private function createCommand(): CreateLanguageCommand

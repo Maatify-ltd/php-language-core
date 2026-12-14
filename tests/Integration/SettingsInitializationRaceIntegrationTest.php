@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Tests\Integration;
 
+use Maatify\PhpPersistence\Transaction\Repository\PdoTransactionRunner;
 use Maatify\LanguageCore\Enum\TextDirectionEnum;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
 use Maatify\LanguageCore\Management\Command\UpdateLanguageSettingsCommand;
@@ -40,8 +41,8 @@ final class SettingsInitializationRaceIntegrationTest extends MariaDbTestCase
         $c = IntegrationDatabase::another();
         $realA = new PdoLanguageSettingsRepository($this->pdo);
         $realB = new PdoLanguageSettingsRepository($b);
-        $serviceB = new LanguageManagementService(new PdoLanguageRepository($b), $realB);
-        $serviceC = new LanguageManagementService(new PdoLanguageRepository($c), new PdoLanguageSettingsRepository($c));
+        $serviceB = new LanguageManagementService(new PdoLanguageRepository($b), $realB, createBoundary: static fn(callable $work): mixed => (new PdoTransactionRunner($b))->run($work));
+        $serviceC = LanguageManagementService::fromPdo($c);
         $events = [];
         $settingsA = $this->createMock(LanguageSettingsRepositoryInterface::class);
         $settingsA->method('getByLanguageId')->willReturnCallback($realA->getByLanguageId(...));
@@ -54,7 +55,18 @@ final class SettingsInitializationRaceIntegrationTest extends MariaDbTestCase
         });
         $settingsA->method('updateSortOrder')->willReturnCallback($realA->updateSortOrder(...));
         $settingsA->expects(self::once())->method('upsert')->willReturnCallback(
-            function (int $id, TextDirectionEnum $direction, ?string $icon, ?int $initialSortOrder = null) use ($realA, $realB, $serviceB, $serviceC, $b, $c, $first, $second, &$events): bool {
+            function (int $id, TextDirectionEnum $direction, ?string $icon, ?int $initialSortOrder = null) use ($create, $realA, $realB, $serviceB, $serviceC, $b, $c, $first, $second, &$events): bool {
+                if ($create) {
+                    // The registration is one transaction: its identity is not visible to another connection until the settings row is stored too.
+                    self::assertTrue($this->pdo->inTransaction());
+                    self::assertNull((new PdoLanguageRepository($b))->getById($id), 'the uncommitted identity is invisible to another connection');
+                    $events[] = 'identity invisible';
+
+                    return $initialSortOrder === null
+                        ? $realA->upsert($id, $direction, $icon)
+                        : $realA->upsert($id, $direction, $icon, $initialSortOrder);
+                }
+
                 self::assertFalse($this->pdo->inTransaction());
                 self::assertFalse($b->inTransaction());
                 self::assertFalse($c->inTransaction());
@@ -72,7 +84,7 @@ final class SettingsInitializationRaceIntegrationTest extends MariaDbTestCase
                     : $realA->upsert($id, $direction, $icon, $initialSortOrder);
             },
         );
-        $serviceA = new LanguageManagementService(new PdoLanguageRepository($this->pdo), $settingsA);
+        $serviceA = new LanguageManagementService(new PdoLanguageRepository($this->pdo), $settingsA, createBoundary: fn(callable $work): mixed => (new PdoTransactionRunner($this->pdo))->run($work));
         if ($existingLanguageId === null) {
             $target = $serviceA->createLanguage(new CreateLanguageCommand('Target', 'ta', TextDirectionEnum::Rtl, 'a.svg'));
         } else {
@@ -81,11 +93,11 @@ final class SettingsInitializationRaceIntegrationTest extends MariaDbTestCase
         }
         $events[] = 'A completed';
 
-        self::assertSame(['A read 3', 'B completed', 'C completed', 'A completed'], $events, 'all three requests completed successfully');
+        self::assertSame($create ? ['A read 3', 'identity invisible', 'A completed'] : ['A read 3', 'B completed', 'C completed', 'A completed'], $events, 'every request completed successfully');
         $stored = $realA->getByLanguageId($target);
         self::assertNotNull($stored);
         self::assertSame([TextDirectionEnum::Rtl, 'a.svg'], [$stored->direction, $stored->icon], 'A remains the last direction/icon writer');
-        self::assertSame([$target => 1, $first => 2, $second => 3], $this->sortPositions(), 'A must preserve C and every shifted row');
+        self::assertSame($create ? [$first => 1, $second => 2, $target => 3] : [$target => 1, $first => 2, $second => 3], $this->sortPositions(), $create ? 'the new language joins the end' : 'A must preserve C and every shifted row');
         self::assertFalse($this->pdo->inTransaction());
         self::assertFalse($b->inTransaction());
         self::assertFalse($c->inTransaction());

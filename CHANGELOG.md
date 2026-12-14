@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `LanguageManagementService::fromPdo($pdo)`: Basic composition that makes `createLanguage` atomic (the identity row and its settings row are stored together or not at all) through a `PdoTransactionRunner` bound to the same connection, without deadlock replay. A service built with the constructor accepts a `$createBoundary` for custom compositions.
+
+### Changed
+
+- `CreateLanguageCommand::$icon` defaults to `null`.
+- `createLanguage` on a service with neither a creation boundary nor trusted work raises `InvalidTransactionConfigurationException` before any work, instead of running non-atomically.
+
 ## [1.0.0-rc.1]
 
 First release candidate of the intended `1.0.0`. It is being prepared and is not published.

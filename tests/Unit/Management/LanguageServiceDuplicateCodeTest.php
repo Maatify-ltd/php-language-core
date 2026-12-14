@@ -71,7 +71,7 @@ final class LanguageServiceDuplicateCodeTest extends TestCase
         $settings->expects(self::never())->method('getNextSortOrder');
         $settings->expects(self::never())->method('upsert');
         $settings->expects(self::never())->method('updateSortOrder');
-        $service = new LanguageManagementService($languages, $settings);
+        $service = new LanguageManagementService($languages, $settings, createBoundary: static fn(callable $work): mixed => $work());
 
         try {
             $service->createLanguage(new CreateLanguageCommand('English 2', 'en', TextDirectionEnum::Ltr, null, true, 7));

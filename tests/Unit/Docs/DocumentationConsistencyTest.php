@@ -142,12 +142,12 @@ final class DocumentationConsistencyTest extends TestCase
     public function testArchitectureAndReferenceStateTheSortOrderTransactionException(): void
     {
         $architecture = (string) preg_replace('/\s+/', ' ', self::read('ARCHITECTURE.md'));
-        self::assertStringContainsString('the service opens no transaction of its own', $architecture);
-        self::assertStringContainsString('The one exception is the sort-order move', $architecture);
+        self::assertStringContainsString('`createLanguage` is atomic through `LanguageManagementService::fromPdo()`', $architecture);
+        self::assertStringContainsString('The other exception is the sort-order move', $architecture);
         self::assertStringContainsString('opens its own only when none is open', $architecture);
 
         $reference = self::read('LANGUAGE_CORE_PACKAGE_REFERENCE.md');
-        self::assertStringContainsString('The service opens no transaction (only the sort-order move opens one, when none is open)', $reference);
+        self::assertStringContainsString('Only `createLanguage` (through `fromPdo`) and the sort-order move open a transaction (the move only when none is open)', $reference);
         self::assertStringContainsString('opens its own only when none is open', self::read('README.md'));
     }
 

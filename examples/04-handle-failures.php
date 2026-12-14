@@ -40,7 +40,7 @@ if ($rows === false || $rows->closeCursor() !== true || !($existing === 0 || $ex
 }
 unset($rows);
 
-$service = new LanguageManagementService(new PdoLanguageRepository($pdo), new PdoLanguageSettingsRepository($pdo));
+$service = LanguageManagementService::fromPdo($pdo);
 $english = $service->createLanguage(new CreateLanguageCommand('English', 'en', TextDirectionEnum::Ltr, null));
 
 /** The package failure an action raises; any other outcome stops the example. */
@@ -71,7 +71,7 @@ echo 'error code of the first: ' . ($taken instanceof LanguageAlreadyExistsExcep
 // (a no-op here) and leaves the error mode alone; a statement that fails on such a connection raises LanguageStorageException
 // (previous exception: the library's), never a false success. Real failures are proved in the integration tests.
 $silent = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]);
-$silentService = new LanguageManagementService(new PdoLanguageRepository($silent), new PdoLanguageSettingsRepository($silent));
+$silentService = LanguageManagementService::fromPdo($silent);
 $silentService->updateLanguageSortOrder($english, 1);
 $preservedEnglish = (new PdoLanguageSearchReader($silent))->getById($english);
 echo 'silent mode preserved: ' . var_export($silent->getAttribute(PDO::ATTR_ERRMODE) === PDO::ERRMODE_SILENT, true) . PHP_EOL;

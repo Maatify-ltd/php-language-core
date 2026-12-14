@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Tests\Integration;
 
+use Maatify\PhpPersistence\Transaction\Repository\PdoTransactionRunner;
 use Maatify\LanguageCore\Enum\TextDirectionEnum;
 use Maatify\LanguageCore\Exception\LanguageAlreadyExistsException;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
@@ -32,7 +33,7 @@ final class LanguageServiceDuplicateCodeIntegrationTest extends MariaDbTestCase
     {
         parent::setUp();
         $this->languages = new RecordingLanguageRepository($this->pdo);
-        $this->service = new LanguageManagementService($this->languages, new PdoLanguageSettingsRepository($this->pdo));
+        $this->service = new LanguageManagementService($this->languages, new PdoLanguageSettingsRepository($this->pdo), createBoundary: fn(callable $work): mixed => (new PdoTransactionRunner($this->pdo))->run($work));
     }
 
     /** @return array<string, array{string}> the taken code `en` as it may be written */

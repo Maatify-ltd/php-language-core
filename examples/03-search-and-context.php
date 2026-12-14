@@ -41,7 +41,7 @@ if ($rows === false || $rows->closeCursor() !== true || !($existing === 0 || $ex
 }
 unset($rows);
 
-$service = new LanguageManagementService(new PdoLanguageRepository($pdo), new PdoLanguageSettingsRepository($pdo));
+$service = LanguageManagementService::fromPdo($pdo);
 $search = new PdoLanguageSearchReader($pdo);
 $context = new PdoLanguageContextQuery($pdo);
 
