@@ -160,8 +160,27 @@ final class DocumentationConsistencyTest extends TestCase
     {
         $architecture = self::read('ARCHITECTURE.md');
 
-        self::assertStringContainsString('(docs/decisions/DEC-011-php-persistence-stable-floor.md)', $architecture);
+        self::assertStringContainsString('(docs/decisions/DEC-014-bound-matched-mutation-owner.md)', $architecture, 'ARCHITECTURE.md must reference DEC-014 as the current floor decision.');
+        self::assertStringContainsString('(docs/decisions/DEC-011-php-persistence-stable-floor.md)', $architecture, 'ARCHITECTURE.md must still reference DEC-011 as the superseded floor.');
+        self::assertStringContainsString('^1.2', $architecture, 'ARCHITECTURE.md must state the current ^1.2 requirement.');
         self::assertStringNotContainsString('34c3b874525d36ae064c162cdd553bc75d18772b', $architecture, 'The revision is recorded in the register and DEC-010.');
+    }
+
+    public function testConformanceRegisterIsConsumerNeutral(): void
+    {
+        $register = self::read('docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md');
+
+        self::assertStringContainsString('consumer table-namespace migration', $register, 'Row 13 must use a generic consumer-role description instead of an external test name.');
+        self::assertStringContainsString('consumer governance standards', $register, 'H5 must use a generic governance description instead of an external identifier.');
+    }
+
+    public function testConsumerApiAnalysisIsHistoricallyBounded(): void
+    {
+        $analysis = self::read('docs/conformance/CONSUMER_API_STRUCTURAL_ANALYSIS.md');
+
+        self::assertStringNotContainsString('has no Host caller', $analysis, 'Present-tense Host caller claim must not appear; use historical form.');
+        self::assertStringContainsString('monorepo package source path', $analysis, 'The analysis must use a generic location description in place of a monorepo path.');
+        self::assertStringContainsString('had no consumer caller at the time of this analysis', $analysis, 'No-caller claims must be historically bounded.');
     }
 
     public function testDatabaseDocumentStatesTheDefaultsAndCollationOfTheSchemaFile(): void
@@ -460,7 +479,7 @@ final class DocumentationConsistencyTest extends TestCase
     /** @return array<int, array{int}> */
     public static function openRows(): array
     {
-        return [10 => [10], 18 => [18], 19 => [19], 23 => [23], 38 => [38]];
+        return [18 => [18], 19 => [19], 23 => [23], 38 => [38]];
     }
 
     /** A row that stays open says in its own text what blocks it and who or what closes it. */
@@ -473,11 +492,11 @@ final class DocumentationConsistencyTest extends TestCase
         self::assertMatchesRegularExpression('/Open because:/', $row['line'], 'Row ' . $number . ' must state why it is open.');
     }
 
-    public function testRowTenRecordsTheMatchedTargetFixAndKeepsAcceptanceOpen(): void
+    public function testRowTenRecordsTheMatchedTargetFixAndAcceptance(): void
     {
         $row = self::registerRows()[10];
-        self::assertSame('PARTIAL', $row['status']);
-        foreach (['F07', 'DEC-014', 'settled locking lookup', 'GREEN', 'MariaDB 11.8', 'MySQL 8.4', 'Owner acceptance'] as $evidence) {
+        self::assertSame('OK', $row['status']);
+        foreach (['F07', 'DEC-014', 'settled locking lookup', 'GREEN', 'MariaDB 11.8', 'MySQL 8.4', '0b21c0b'] as $evidence) {
             self::assertStringContainsString($evidence, $row['line']);
         }
         self::assertStringContainsString('F07', $row['wave']);

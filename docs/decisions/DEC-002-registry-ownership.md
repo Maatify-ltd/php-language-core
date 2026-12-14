@@ -12,7 +12,7 @@
 
 ## Context
 
-Host tables (currencies, AR platform, content documents, geo and others) hold foreign keys to `maa_language_core_languages(id)` (the table was named `languages` when this decision was taken on 2026-11-16; renamed in W3, 2026-11-17). The standard forbids foreign keys and JOINs from a package to Host tables; it is silent on Host tables referencing a package table.
+Consumer-owned business tables hold foreign keys to `maa_language_core_languages(id)` (the table was named `languages` when this decision was taken on 2026-11-16; renamed in W3, 2026-11-17). The standard forbids foreign keys and JOINs from a package to Host tables; it is silent on Host tables referencing a package table.
 
 ## Decision
 

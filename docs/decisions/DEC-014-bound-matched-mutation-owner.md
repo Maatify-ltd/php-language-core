@@ -24,6 +24,6 @@
 
 ## Consequences
 
-- The zero-row-update window of F07 no longer exists in these eight paths; evidence is the real-database suite on MariaDB and MySQL. F07 and #1 stay open until Lead review and Owner acceptance.
+- The zero-row-update window of F07 no longer exists in these eight paths; evidence is the real-database suite on MariaDB and MySQL. F07 and #1 are closed: PR #9 merged into main as `0b21c0b` with Lead review and Owner acceptance confirmed.
 - Consumers need the connection qualification above and, for a grouped business unit, the root composition. Basic use needs no wiring.
 - Persistence is unchanged; no new upstream work is requested. This decision does not authorize merge, tag, release or publication.
