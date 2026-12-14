@@ -26,32 +26,6 @@ use PHPUnit\Framework\TestCase;
  */
 final class PdoRepositoryFailureSemanticsTest extends TestCase
 {
-    public function test_out_of_column_sort_orders_are_refused_before_sql_even_for_a_missing_target(): void
-    {
-        if (PHP_INT_SIZE === 4) {
-            // All representable PHP ints are inside the column on 32-bit PHP.
-            self::assertSame(2147483647, PHP_INT_MAX);
-            self::assertSame(-2147483647 - 1, PHP_INT_MIN);
-            return;
-        }
-
-        $pdo = $this->createMock(PDO::class);
-        $pdo->expects(self::never())->method('prepare');
-        $pdo->expects(self::never())->method('query');
-        $pdo->expects(self::never())->method('exec');
-        $settings = new PdoLanguageSettingsRepository($pdo);
-        foreach ([1, 999] as $id) {
-            foreach ([2147483647 + 1, -2147483647 - 2] as $position) {
-                try {
-                    $settings->updateSortOrder($id, $position);
-                    self::fail('Expected invalid sort_order before SQL');
-                } catch (LanguageCoreInvalidArgumentException $failure) {
-                    self::assertStringContainsString('sort_order', $failure->getMessage());
-                }
-            }
-        }
-    }
-
     public function test_initial_sort_order_outside_signed_int_fails_before_sql(): void
     {
         if (PHP_INT_SIZE === 4) {
@@ -235,7 +209,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         foreach ([
             static fn() => (new PdoLanguageRepository($pdo))->getById(1),
             static fn() => (new PdoLanguageSettingsRepository($pdo))->getByLanguageId(1),
-            static fn() => (new PdoLanguageContextQuery($pdo))->getByCodeWithContext('en'),
+            static fn() => (new PdoLanguageContextQuery($pdo))->getByIdWithContext(1),
         ] as $call) {
             try {
                 $call();

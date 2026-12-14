@@ -53,7 +53,6 @@ final class SettingsInitializationRaceIntegrationTest extends MariaDbTestCase
 
             return $next;
         });
-        $settingsA->method('updateSortOrder')->willReturnCallback($realA->updateSortOrder(...));
         $settingsA->expects(self::once())->method('upsert')->willReturnCallback(
             function (int $id, TextDirectionEnum $direction, ?string $icon, ?int $initialSortOrder = null) use ($create, $realA, $realB, $serviceB, $serviceC, $b, $c, $first, $second, &$events): bool {
                 if ($create) {

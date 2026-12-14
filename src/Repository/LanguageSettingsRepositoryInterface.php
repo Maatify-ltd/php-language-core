@@ -60,23 +60,6 @@ interface LanguageSettingsRepositoryInterface
     ): bool;
 
     /**
-     * Sets the text direction.
-     */
-    public function updateDirection(int $languageId, TextDirectionEnum $direction): bool;
-
-    /**
-     * Sets the icon (a path or URL, at most 255 characters, stored as supplied): a longer icon, or one that is not valid UTF-8, raises `LanguageCoreInvalidArgumentException` before any statement instead of being cut by a non-strict session.
-     */
-    public function updateIcon(int $languageId, ?string $icon): bool;
-
-    /**
-     * Sets `sort_order` to the given signed INT value (-2147483648..2147483647) without shifting other rows.
-     * Zero and negative values are valid. Outside this range, `LanguageCoreInvalidArgumentException` is raised
-     * before any SQL, even for a missing target, in every SQL/PDO error mode.
-     */
-    public function updateSortOrder(int $languageId, int $sortOrder): bool;
-
-    /**
      * Moves a language to a new position in the global order, delegated to `maatify/php-persistence`. A target above
      * the last position is limited to the last position and the languages in between shift by one. `true` on a
      * completed move and on a no-op (already at the position); `false` when the language has no settings row, in which

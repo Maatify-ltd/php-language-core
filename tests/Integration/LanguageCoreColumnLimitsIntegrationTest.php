@@ -36,61 +36,6 @@ final class LanguageCoreColumnLimitsIntegrationTest extends MariaDbTestCase
         $this->pdo->exec('SET SESSION sql_mode = ' . $this->pdo->quote($sqlMode));
     }
 
-    /** @return array<string, array{string, bool}> SQL mode and which signed INT boundary is exceeded */
-    public static function outsideSortOrders(): array
-    {
-        return [
-            'non-strict above' => ['', true],
-            'non-strict below' => ['', false],
-            'strict above' => ['STRICT_ALL_TABLES', true],
-            'strict below' => ['STRICT_ALL_TABLES', false],
-        ];
-    }
-
-    #[DataProvider('outsideSortOrders')]
-    public function test_raw_sort_order_outside_the_column_is_refused_without_changing_the_row(string $sqlMode, bool $above): void
-    {
-        if (PHP_INT_SIZE === 4) {
-            // Every PHP int is already a signed INT on this platform; no out-of-range int can be supplied.
-            self::assertSame(2147483647, PHP_INT_MAX);
-            self::assertSame(-2147483647 - 1, PHP_INT_MIN);
-            return;
-        }
-
-        $this->mode($sqlMode);
-        $id = $this->addLanguage('English', 'en');
-        $this->addSettings($id, sortOrder: 7);
-        $settings = new PdoLanguageSettingsRepository($this->pdo);
-        $position = $above ? 2147483647 + 1 : -2147483647 - 2;
-
-        try {
-            $matched = $settings->updateSortOrder($id, $position);
-        } catch (LanguageCoreInvalidArgumentException) {
-            self::assertSame(7, $settings->getByLanguageId($id)?->sortOrder);
-            return;
-        } catch (\PDOException $failure) {
-            self::fail('Expected rejection before SQL; driver code ' . IntegrationDatabase::driverCode($failure));
-        }
-
-        self::fail(sprintf('Expected rejection before SQL; matched=%s, stored=%d, requested=%d', $matched ? 'true' : 'false', $settings->getByLanguageId($id)?->sortOrder, $position));
-    }
-
-    #[DataProvider('sessionModes')]
-    public function test_raw_sort_order_keeps_signed_int_boundaries_zero_negative_and_match_semantics(string $sqlMode): void
-    {
-        $this->mode($sqlMode);
-        $id = $this->addLanguage('English', 'en');
-        $this->addSettings($id);
-        $settings = new PdoLanguageSettingsRepository($this->pdo);
-
-        foreach ([-2147483647 - 1, 2147483647, 0, -1] as $position) {
-            self::assertTrue($settings->updateSortOrder($id, $position));
-            self::assertSame($position, $settings->getByLanguageId($id)?->sortOrder);
-            self::assertTrue($settings->updateSortOrder($id, $position), 'no-op is a match');
-            self::assertFalse($settings->updateSortOrder(999, $position));
-        }
-    }
-
     #[DataProvider('sessionModes')]
     public function test_create_refuses_a_name_a_code_over_the_column_or_not_valid_utf8_and_stores_nothing(string $sqlMode): void
     {
@@ -266,7 +211,7 @@ final class LanguageCoreColumnLimitsIntegrationTest extends MariaDbTestCase
     }
 
     #[DataProvider('sessionModes')]
-    public function test_the_icon_is_refused_over_255_characters_or_not_valid_utf8_by_update_icon_and_upsert(string $sqlMode): void
+    public function test_the_icon_is_refused_over_255_characters_or_not_valid_utf8_by_upsert(string $sqlMode): void
     {
         $id = $this->addLanguage('English', 'en');
         $settings = new PdoLanguageSettingsRepository($this->pdo);
@@ -274,8 +219,6 @@ final class LanguageCoreColumnLimitsIntegrationTest extends MariaDbTestCase
         $this->mode($sqlMode);
 
         foreach ([
-            static fn() => $settings->updateIcon($id, str_repeat('i', 256)),
-            static fn() => $settings->updateIcon($id, "i\x80"),
             static fn() => $settings->upsert($id, TextDirectionEnum::Rtl, str_repeat('i', 256)),
             static fn() => $settings->upsert($id, TextDirectionEnum::Rtl, "i\x80"),
         ] as $call) {
@@ -291,7 +234,7 @@ final class LanguageCoreColumnLimitsIntegrationTest extends MariaDbTestCase
             IntegrationDatabase::scalar($this->pdo, 'SELECT icon FROM maa_language_core_language_settings WHERE language_id = ' . $id),
         ]);
 
-        self::assertTrue($settings->updateIcon($id, str_repeat('i', 255)), 'exactly 255 is stored as supplied');
+        self::assertTrue($settings->upsert($id, TextDirectionEnum::Ltr, str_repeat('i', 255)), 'exactly 255 is stored as supplied');
         self::assertSame(255, IntegrationDatabase::integer($this->pdo, 'SELECT CHAR_LENGTH(icon) FROM maa_language_core_language_settings WHERE language_id = ' . $id));
 
         // The new empty guard is for name and code only: an empty icon keeps its documented meaning.
@@ -311,20 +254,5 @@ final class LanguageCoreColumnLimitsIntegrationTest extends MariaDbTestCase
         $selectable = (new PdoLanguageDirectoryReader($this->pdo))->listActiveForSelect()->items;
         self::assertCount(1, $selectable);
         self::assertNull($selectable[0]->icon, 'the active selector reads the same empty icon as null');
-
-        self::assertTrue($settings->updateIcon($id, 'flags/en-2.svg'));
-        $beforeUpdate = $context->getByIdWithContext($id);
-        self::assertNotNull($beforeUpdate);
-        self::assertSame('flags/en-2.svg', $beforeUpdate->icon, 'the update-icon empty case starts from a nonempty stored value');
-        self::assertTrue($settings->updateIcon($id, ''));
-        self::assertSame('', IntegrationDatabase::scalar($this->pdo, 'SELECT icon FROM maa_language_core_language_settings WHERE language_id = ' . $id));
-        $emptySettings = $settings->getByLanguageId($id);
-        self::assertNotNull($emptySettings);
-        self::assertSame('', $emptySettings->icon, 'LanguageSettingsDTO keeps the icon exactly as stored after updateIcon');
-        $afterUpdate = $context->getByIdWithContext($id);
-        self::assertNotNull($afterUpdate);
-        self::assertNull($afterUpdate->icon, 'LanguageDTO reads the stored empty icon as null after updateIcon from a nonempty value');
-
-        self::assertTrue($settings->updateIcon($id, null));
     }
 }

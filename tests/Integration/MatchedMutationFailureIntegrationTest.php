@@ -161,7 +161,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         $before = $this->statementKinds();
         $footprint = self::delta($first, $before);
         foreach ([
-            static fn(): mixed => (new PdoLanguageSettingsRepository($pdo))->updateSortOrder(1, 1),
+            static fn(): mixed => (new PdoLanguageRepository($pdo))->setActive(1, true),
             static fn(): mixed => $repository->getById(1),
             static fn(): mixed => $repository->updateName(1, 'x'),
             static fn(): mixed => $repository->linkFallbackUnlessCycle(1, 2),
@@ -378,17 +378,16 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
     public function test_a_refused_call_does_not_replace_the_historical_evidence_of_the_last_attempt_that_ran(): void
     {
         $id = $this->addLanguage('Target', 'tg');
-        $this->addSettings($id);
         $pdo = $this->connection(PDO::ERRMODE_EXCEPTION);
-        $settings = new PdoLanguageSettingsRepository($pdo);
+        $languages = new PdoLanguageRepository($pdo);
         $gate = LanguageCoreMatchedMutations::for($pdo);
 
-        self::assertTrue($settings->updateSortOrder($id, 2));
+        self::assertTrue($languages->updateName($id, 'Second'));
         $ran = $gate->lastAttemptSettlement();
         self::assertNotNull($ran);
 
         $pdo->beginTransaction();
-        $this->capture(static fn(): bool => $settings->updateSortOrder($id, 3), InvalidTransactionConfigurationException::class);
+        $this->capture(static fn(): bool => $languages->updateName($id, 'Third'), InvalidTransactionConfigurationException::class);
         $pdo->rollBack();
 
         self::assertSame($ran, $gate->lastAttemptSettlement(), 'a refusal that never took the connection is not an attempt that ran');

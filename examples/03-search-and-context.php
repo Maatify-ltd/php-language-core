@@ -45,7 +45,7 @@ $service = LanguageManagementService::fromPdo($pdo);
 $search = new PdoLanguageSearchReader($pdo);
 $context = new PdoLanguageContextQuery($pdo);
 
-$service->createLanguage(new CreateLanguageCommand('English', 'en', TextDirectionEnum::Ltr, 'flags/en.svg'));
+$englishId = $service->createLanguage(new CreateLanguageCommand('English', 'en', TextDirectionEnum::Ltr, 'flags/en.svg'));
 $service->createLanguage(new CreateLanguageCommand('Arabic', 'ar', TextDirectionEnum::Rtl, null));
 $service->createLanguage(new CreateLanguageCommand('French', 'fr', TextDirectionEnum::Ltr, null, isActive: false));
 $service->updateLanguageSortOrder($service->createLanguage(new CreateLanguageCommand('German', 'de', TextDirectionEnum::Ltr, null)), 1);
@@ -93,7 +93,7 @@ foreach ([1 => ['ar', 'de'], 2 => ['en']] as $number => $expectedCodes) {
 $wildcard = $search->search(new LanguageSearchCriteria(nameContains: '%'));
 
 // The joined read model, serialized as the camelCase JSON a Host would return.
-$english = $context->getByCodeWithContext('en');
+$english = $context->getByIdWithContext($englishId);
 echo 'json: ' . json_encode($english, JSON_THROW_ON_ERROR) . PHP_EOL;
 
 if (

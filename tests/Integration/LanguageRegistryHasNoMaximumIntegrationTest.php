@@ -46,7 +46,7 @@ final class LanguageRegistryHasNoMaximumIntegrationTest extends MariaDbTestCase
     public static function reads(): array
     {
         $cases = [];
-        foreach (['listAll', 'listActiveForSelect', 'listAllWithContext', 'listActiveWithContext'] as $read) {
+        foreach (['listAll', 'listActiveForSelect', 'listAllWithContext'] as $read) {
             $cases[$read . ', empty registry'] = [$read, false];
             $cases[$read . ', with pre-existing languages'] = [$read, true];
         }
@@ -99,7 +99,6 @@ final class LanguageRegistryHasNoMaximumIntegrationTest extends MariaDbTestCase
     {
         $sql = match ($read) {
             'listAll', 'listAllWithContext' => 'SELECT COUNT(*) FROM maa_language_core_languages',
-            'listActiveWithContext' => 'SELECT COUNT(*) FROM maa_language_core_languages WHERE is_active = 1',
             'listActiveForSelect' => 'SELECT COUNT(*) FROM maa_language_core_languages l INNER JOIN maa_language_core_language_settings s ON s.language_id = l.id WHERE l.is_active = 1',
             default => throw new \InvalidArgumentException('Unknown read: ' . $read),
         };
@@ -116,7 +115,6 @@ final class LanguageRegistryHasNoMaximumIntegrationTest extends MariaDbTestCase
             'listAll' => $repository->listAll(),
             'listActiveForSelect' => (new \Maatify\LanguageCore\Consumer\Repository\Pdo\PdoLanguageDirectoryReader($this->pdo))->listActiveForSelect(),
             'listAllWithContext' => $context->listAllWithContext(),
-            'listActiveWithContext' => $context->listActiveWithContext(),
             default => throw new \InvalidArgumentException('Unknown read: ' . $read),
         };
     }

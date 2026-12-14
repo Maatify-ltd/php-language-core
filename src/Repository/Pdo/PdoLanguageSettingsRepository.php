@@ -31,7 +31,7 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
     private ScopedOrderingManager $ordering;
 
     /**
-     * @param PDO $pdo the Host's connection, used as given. The matched updates (`updateDirection`, `updateIcon`, `updateSortOrder`) obtain the shared `maatify/php-persistence` owner of this connection (`LanguageCoreMatchedMutations`): a Basic update owns its transaction, inside the Host's retained root it joins it, and a raw caller transaction is refused; the sort-order moves open a transaction only when none is open. The sort-order operations run in every PDO error mode (see the Package Reference, Failure Handling).
+     * @param PDO $pdo the Host's connection, used as given. Settings upsert and reads use it directly; the Ordering move joins an ordinary caller-owned transaction with a savepoint, or opens its own when none is open. Ordering is outside the retained matched root; all paths retain the retirement fence. The sort-order operations run in every PDO error mode (see the Package Reference, Failure Handling).
      * @param ScopedOrderingManager|null $ordering the `maatify/php-persistence` ordering engine; `null` builds the default one (a seam for tests)
      */
     public function __construct(
@@ -93,36 +93,6 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
         PdoStatements::closeCursor($statement, 'upsert cursor');
 
         return true;
-    }
-
-    public function updateDirection(int $languageId, TextDirectionEnum $direction): bool
-    {
-        return $this->updateSettings($languageId, ['direction' => $direction->value]);
-    }
-
-    public function updateIcon(int $languageId, ?string $icon): bool
-    {
-        LanguageColumnLimits::icon($icon);
-
-        return $this->updateSettings($languageId, ['icon' => $icon]);
-    }
-
-    public function updateSortOrder(int $languageId, int $sortOrder): bool
-    {
-        LanguageColumnLimits::sortOrder($sortOrder);
-
-        return $this->updateSettings($languageId, ['sort_order' => $sortOrder]);
-    }
-
-    /**
-     * The matched update through the shared persistence owner (see `LanguageCoreMatchedMutations`): a settled locking
-     * lookup, then one UPDATE only when the settings row exists.
-     *
-     * @param array<string, int|string|null> $assignments
-     */
-    private function updateSettings(int $languageId, array $assignments): bool
-    {
-        return PdoMatchedUpdate::operation()->executeTranslated($this->pdo, 'maa_language_core_language_settings', 'language_id', ['direction', 'icon', 'sort_order'], $languageId, $assignments);
     }
 
     public function moveSortOrder(int $languageId, int $newSortOrder): bool
