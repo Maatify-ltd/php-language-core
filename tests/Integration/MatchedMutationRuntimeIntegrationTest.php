@@ -20,8 +20,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 /**
  * Runtime GREEN for #1 on the real database: the five matched updates through the shared persistence owner, on
  * qualified connections, in every applicable PDO error mode, with and without FOUND_ROWS, in strict and guarded
- * non-strict sessions, in autocommit and inside the Host's root under READ COMMITTED and REPEATABLE READ. The former
- * RED (a competing insert between a zero-row UPDATE and its existence read) is kept as a historical diagnostic.
+ * non-strict sessions, in autocommit and inside the Host's root under READ COMMITTED and REPEATABLE READ.
  */
 final class MatchedMutationRuntimeIntegrationTest extends MariaDbTestCase
 {

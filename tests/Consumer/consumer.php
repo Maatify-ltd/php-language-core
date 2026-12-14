@@ -423,7 +423,7 @@ dropTables($fixture);
     check($context->getByIdWithContext($en)?->icon === 'flags/en.svg', 'context query returns the settings icon');
     check($context->getByIdWithContext($en)?->fallbackLanguageId === $ar, 'context query returns the stored fallback');
 
-    // Transaction ownership: the service never opens or ends a transaction; the caller owns it.
+    // Transaction ownership: creation joins the caller's ordinary transaction without settling it; the caller owns the end.
     $pdo->beginTransaction();
     $inside = $service->createLanguage(new CreateLanguageCommand('Spanish', 'es', TextDirectionEnum::Ltr, null));
     check($pdo->inTransaction(), 'the service must not end the caller transaction');

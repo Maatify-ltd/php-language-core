@@ -31,7 +31,7 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
     private ScopedOrderingManager $ordering;
 
     /**
-     * @param PDO $pdo the Host's connection, used as given. The sort-order operations obtain the shared `maatify/php-persistence` owner of this connection (`LanguageCoreMatchedMutations`): a Basic update owns its transaction, inside the Host's retained root it joins it, and a raw caller transaction is refused; the sort-order moves open a transaction only when none is open. The sort-order operations run in every PDO error mode (see the Package Reference, Failure Handling).
+     * @param PDO $pdo the Host's connection, used as given. Settings upsert and reads use it directly; the Ordering move joins an ordinary caller-owned transaction with a savepoint, or opens its own when none is open. Ordering is outside the retained matched root; all paths retain the retirement fence. The sort-order operations run in every PDO error mode (see the Package Reference, Failure Handling).
      * @param ScopedOrderingManager|null $ordering the `maatify/php-persistence` ordering engine; `null` builds the default one (a seam for tests)
      */
     public function __construct(
