@@ -44,7 +44,7 @@ final class LanguageDirectorySqlIdListTest extends TestCase
                     self::assertStringNotContainsString('JSON_TABLE', $where);
                     self::assertCount(65533, $parameters, 'the data page has room for its two parameters');
                 } else {
-                    self::assertStringContainsString('JSON_TABLE(:ids_json', $where);
+                    self::assertStringStartsWith("WHERE l.id IN (SELECT id FROM JSON_TABLE(:ids_json, '$[*]' COLUMNS (id BIGINT PATH '$')) AS ids_filter)", $where, 'an id list alone keeps its unwrapped JSON form');
                     self::assertCount($filters ? 8 : 1, $parameters);
                     self::assertSame($criteria->ids, json_decode((string) $parameters['ids_json'], true, 512, JSON_THROW_ON_ERROR));
                 }
@@ -88,7 +88,17 @@ final class LanguageDirectorySqlIdListTest extends TestCase
         }
         $lists = 0 === $ids ? 1 : 2;
         self::assertSame($lists, substr_count($where, 'JSON_TABLE('));
-        self::assertStringContainsString("l.code IN (SELECT JSON_UNQUOTE(codes_filter.code) FROM JSON_TABLE(:codes_json, '$[*]' COLUMNS (code JSON PATH '$')) AS codes_filter)", $where);
+        if ($lists === 1) {
+            self::assertStringContainsString("l.code IN (SELECT JSON_UNQUOTE(codes_filter.code) FROM JSON_TABLE(:codes_json, '$[*]' COLUMNS (code JSON PATH '$')) AS codes_filter)", $where);
+        } else {
+            self::assertStringStartsWith(
+                "WHERE l.id IN (SELECT id FROM (SELECT DISTINCT ids_json.id FROM JSON_TABLE(:ids_json, '$[*]' COLUMNS (id BIGINT PATH '$')) AS ids_json) AS ids_filter)"
+                . " AND l.code IN (SELECT code FROM (SELECT DISTINCT JSON_UNQUOTE(codes_json.code) AS code FROM JSON_TABLE(:codes_json, '$[*]' COLUMNS (code JSON PATH '$')) AS codes_json) AS codes_filter)",
+                $where,
+                'two JSON lists are each a materialized derived table, never two merged semi-joins',
+            );
+            self::assertSame($criteria->ids, json_decode((string) $parameters['ids_json'], true, 512, JSON_THROW_ON_ERROR));
+        }
         self::assertSame($criteria->codes, json_decode((string) $parameters['codes_json'], true, 512, JSON_THROW_ON_ERROR));
         self::assertCount($lists, $parameters);
     }

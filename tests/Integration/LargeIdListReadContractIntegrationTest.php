@@ -152,6 +152,7 @@ final class LargeIdListReadContractIntegrationTest extends MariaDbTestCase
         $pdo->setAttribute(PDO::ATTR_EMULATE_PREPARES, $emulated);
         $reader = new PdoLanguageSearchReader($pdo);
         $filler = array_fill(0, 65536, 'zz-filler');
+        $everyId = self::ids($reader->search(new LanguageSearchCriteria()));
         foreach (['EN', 'en ', ' en', "en\t", '123', '0123', '123.0', '1e2', 'ss-x', 'SS-X', 'dé', 'DE', 'e%n', 'E_N', 'x\\y', 'x/y', '"q"', 'q', '😀', '😁', str_repeat('en', 200), 'aa', 'AA ', 'Ä'] as $probe) {
             $small = new LanguageSearchCriteria(codes: [$probe]);
             $large = new LanguageSearchCriteria(codes: array_merge($filler, [$probe]));
@@ -159,9 +160,14 @@ final class LargeIdListReadContractIntegrationTest extends MariaDbTestCase
             self::assertStringNotContainsString('JSON_TABLE', LanguageDirectorySql::where($small)[0]);
             $expected = self::ids($reader->search($small));
             self::assertSame($expected, self::ids($reader->search($large)), json_encode($probe, JSON_THROW_ON_ERROR) . ' search');
+            $both = new LanguageSearchCriteria(ids: $everyId, codes: array_merge($filler, [$probe]));
+            self::assertStringContainsString('SELECT DISTINCT JSON_UNQUOTE(codes_json.code)', LanguageDirectorySql::where($both)[0]);
+            self::assertSame($expected, self::ids($reader->search($both)), json_encode($probe, JSON_THROW_ON_ERROR) . ' search with both lists large');
             if (in_array($probe, ['EN', 'SS-X', '😀'], true)) {
-                self::assertSame(count($expected), $reader->count($large), json_encode($probe, JSON_THROW_ON_ERROR) . ' count');
-                self::assertSame($expected, self::ids($reader->searchPage($large, new PageRequest(perPage: 50))->data), json_encode($probe, JSON_THROW_ON_ERROR) . ' page');
+                foreach (['codes' => $large, 'both lists' => $both] as $shape => $criteria) {
+                    self::assertSame(count($expected), $reader->count($criteria), json_encode($probe, JSON_THROW_ON_ERROR) . ' count, ' . $shape);
+                    self::assertSame($expected, self::ids($reader->searchPage($criteria, new PageRequest(perPage: 50))->data), json_encode($probe, JSON_THROW_ON_ERROR) . ' page, ' . $shape);
+                }
             }
         }
         self::assertSame([1], self::ids($reader->search(new LanguageSearchCriteria(codes: array_merge($filler, ['AA'])))), 'case-insensitive like the column');

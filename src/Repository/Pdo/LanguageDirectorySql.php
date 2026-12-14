@@ -76,9 +76,11 @@ final class LanguageDirectorySql
      * Keeps ordinary id and code lists as named placeholders. When the two lists together exceed the native parameter
      * budget (all filters plus the two page bindings), each non-empty list is bound as one JSON array and tested by IN
      * over JSON_TABLE: the ids as integers, the codes as JSON strings unquoted to `utf8mb4` text of the full length,
-     * which compares as a coercible value under the code column's own collation, exactly as a bound code does. This
-     * is a representation switch, not an input cap; duplicates never multiply rows. Count and data share this
-     * predicate, whatever the caller's prepare mode. Packet, memory and server resource limits still apply.
+     * which compares as a coercible value under the code column's own collation, exactly as a bound code does. When
+     * both lists are JSON, each is read through its own DISTINCT derived table, which MySQL and MariaDB materialize
+     * instead of merging: two merged JSON_TABLE semi-joins would be joined to each other first, a cross product of the
+     * two lists. This is a representation switch, not an input cap; duplicates never multiply rows. Count and data
+     * share this predicate, whatever the caller's prepare mode. Packet, memory and server resource limits still apply.
      *
      * @return array{0: string, 1: array<string, string|int|null>} the WHERE clause (empty or starting with `WHERE`) and its parameters
      */
@@ -124,10 +126,13 @@ final class LanguageDirectorySql
 
         $listed = count($criteria->ids) + count($criteria->codes);
         $json = $listed > self::NATIVE_PARAMETER_LIMIT - self::PAGE_PARAMETERS - count($parameters);
+        $bothJson = $json && $criteria->ids !== [] && $criteria->codes !== [];
 
         if ($criteria->codes !== []) {
             if ($json) {
-                array_unshift($conditions, 'l.code IN (SELECT JSON_UNQUOTE(codes_filter.code) FROM JSON_TABLE(:codes_json, \'$[*]\' COLUMNS (code JSON PATH \'$\')) AS codes_filter)');
+                array_unshift($conditions, $bothJson
+                    ? 'l.code IN (SELECT code FROM (SELECT DISTINCT JSON_UNQUOTE(codes_json.code) AS code FROM JSON_TABLE(:codes_json, \'$[*]\' COLUMNS (code JSON PATH \'$\')) AS codes_json) AS codes_filter)'
+                    : 'l.code IN (SELECT JSON_UNQUOTE(codes_filter.code) FROM JSON_TABLE(:codes_json, \'$[*]\' COLUMNS (code JSON PATH \'$\')) AS codes_filter)');
                 $parameters = ['codes_json' => json_encode($criteria->codes, JSON_THROW_ON_ERROR)] + $parameters;
             } else {
                 [$placeholders, $codes] = self::placeholders('code_item', $criteria->codes);
@@ -138,7 +143,9 @@ final class LanguageDirectorySql
 
         if ($criteria->ids !== []) {
             if ($json) {
-                array_unshift($conditions, 'l.id IN (SELECT id FROM JSON_TABLE(:ids_json, \'$[*]\' COLUMNS (id BIGINT PATH \'$\')) AS ids_filter)');
+                array_unshift($conditions, $bothJson
+                    ? 'l.id IN (SELECT id FROM (SELECT DISTINCT ids_json.id FROM JSON_TABLE(:ids_json, \'$[*]\' COLUMNS (id BIGINT PATH \'$\')) AS ids_json) AS ids_filter)'
+                    : 'l.id IN (SELECT id FROM JSON_TABLE(:ids_json, \'$[*]\' COLUMNS (id BIGINT PATH \'$\')) AS ids_filter)');
                 $parameters = ['ids_json' => json_encode($criteria->ids, JSON_THROW_ON_ERROR)] + $parameters;
             } else {
                 [$placeholders, $ids] = self::placeholders('id', $criteria->ids);
