@@ -452,7 +452,7 @@ final class DocumentationConsistencyTest extends TestCase
     /** @return array<int, array{int}> */
     public static function openRows(): array
     {
-        return [18 => [18], 19 => [19], 23 => [23], 38 => [38]];
+        return [18 => [18], 19 => [19], 23 => [23]];
     }
 
     /** A row that stays open says in its own text what blocks it and who or what closes it. */
@@ -498,14 +498,21 @@ final class DocumentationConsistencyTest extends TestCase
         self::assertStringContainsString("WHERE l.is_active = 1 AND l.fallback_language_id IS NULL ORDER BY l.id ASC LIMIT 1", $directory);
     }
 
-    public function testRowThirtyEightKeepsTheWrongSchemaColumnCommentOpenWithItsReason(): void
+    /** Issue #4: the schema comment is corrected; row 38 is closed and the analysis keeps the consumer adoption boundary. */
+    public function testRowThirtyEightRecordsTheCorrectedSchemaColumnComment(): void
     {
-        $row = self::registerRows()[38]['line'];
+        $row = self::registerRows()[38];
 
-        self::assertStringContainsString('exactly one settings row per language', $row);
-        self::assertStringContainsString('SCHEMA_COLUMN_COMMENT_ANALYSIS.md', $row);
-        self::assertStringContainsString('Open because:', $row);
-        self::assertFileExists(self::absolute('docs/conformance/SCHEMA_COLUMN_COMMENT_ANALYSIS.md'));
+        self::assertSame('OK', $row['status']);
+        self::assertStringContainsString('at most one settings row per language', $row['line']);
+        self::assertStringNotContainsString('exactly one settings row', $row['line']);
+        self::assertStringNotContainsString('Open because:', $row['line']);
+        self::assertStringContainsString('SCHEMA_COLUMN_COMMENT_ANALYSIS.md', $row['line']);
+
+        $analysis = self::read('docs/conformance/SCHEMA_COLUMN_COMMENT_ANALYSIS.md');
+        self::assertStringContainsString('superseded **in timing only**', $analysis);
+        self::assertStringContainsString('Option B remains rejected', $analysis);
+        self::assertStringContainsString('does not claim that any consumer adoption has occurred', $analysis);
     }
 
     public function testRowElevenRecordsTheStableFloorAndSeparateLegacyMigration(): void
