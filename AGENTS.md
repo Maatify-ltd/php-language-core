@@ -6,7 +6,7 @@ For the applicable standards and completed adoption state, use [STANDARDS_MANIFE
 
 Durable engineering decisions are discovered through the [Decision Index](docs/decisions/DECISIONS_INDEX.md); read the active decisions that apply before changing a concern they cover.
 
-This repository develops an independent library. It must not depend on consumer application code, configuration or data. Consumer applications are external integration targets; their working copies must not be edited as part of package development. Where it does not yet conform to the standards, the [Standards Conformance Register](docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md) lists the gap and the wave that closes it; do not use the current layout as a pattern for new code.
+This repository develops an independent library. It must not depend on consumer application code, configuration or data. Consumer applications are external integration targets; their working copies must not be edited as part of package development. Where it does not yet conform to the standards, the [Standards Conformance Register](docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md) lists the gap and the issue that tracks it; do not use the current layout as a pattern for new code.
 
 Project-specific rules or approved exceptions belong in this file.
 

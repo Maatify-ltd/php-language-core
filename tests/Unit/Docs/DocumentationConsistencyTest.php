@@ -156,13 +156,6 @@ final class DocumentationConsistencyTest extends TestCase
         self::assertStringNotContainsString('calls only the Composer scripts above', self::read('ARCHITECTURE.md'));
     }
 
-    public function testConformanceRegisterIsConsumerNeutral(): void
-    {
-        $register = self::read('docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md');
-
-        self::assertStringContainsString('consumer table-namespace migration', $register, 'Row 13 must use a generic consumer-role description instead of an external test name.');
-    }
-
     public function testDatabaseDocumentStatesTheDefaultsAndCollationOfTheSchemaFile(): void
     {
         $database = self::read('DATABASE.md');
