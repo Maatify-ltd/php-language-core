@@ -470,7 +470,6 @@ final class ConsumerDocumentationTest extends TestCase
     {
         $reference = self::read('LANGUAGE_CORE_PACKAGE_REFERENCE.md');
         $guide = self::read('docs/guides/USAGE_GUIDE.md');
-        $changelog = self::read('CHANGELOG.md');
 
         self::assertStringContainsString('`Repository\\LanguageSearchPageReaderInterface`', $reference);
         self::assertStringContainsString('returns the paginator\'s own `PageResultDTO` (no package copy)', $reference);

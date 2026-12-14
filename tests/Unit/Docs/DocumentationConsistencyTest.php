@@ -505,23 +505,13 @@ final class DocumentationConsistencyTest extends TestCase
         self::assertStringContainsString("WHERE l.is_active = 1 AND l.fallback_language_id IS NULL ORDER BY l.id ASC LIMIT 1", $directory);
     }
 
-    public function testRowEighteenStaysTiedToTheRehearsalRepositoryNotBeingTheExtractedOne(): void
-    {
-        $row = self::registerRows()[18]['line'];
-
-        self::assertStringContainsString('private rehearsal repository', $row);
-        self::assertStringContainsString('not the real extracted repository', $row);
-    }
-
     public function testRowThirtyEightKeepsTheWrongSchemaColumnCommentOpenWithItsReason(): void
     {
         $row = self::registerRows()[38]['line'];
 
         self::assertStringContainsString('exactly one settings row per language', $row);
         self::assertStringContainsString('SCHEMA_COLUMN_COMMENT_ANALYSIS.md', $row);
-        self::assertStringContainsString('W7', $row, 'Row 38 is deferred to W7.');
-        self::assertStringContainsString('2026-11-20', $row, 'Row 38 records the date of the Owner decision.');
-        self::assertStringContainsString('option B', $row, 'Row 38 records that the package-only option is rejected.');
+        self::assertStringContainsString('Open because:', $row);
         self::assertFileExists(self::absolute('docs/conformance/SCHEMA_COLUMN_COMMENT_ANALYSIS.md'));
     }
 

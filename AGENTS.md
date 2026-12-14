@@ -10,4 +10,4 @@ This repository develops an independent library. It must not depend on consumer 
 
 Project-specific rules or approved exceptions belong in this file.
 
-**Consumer-neutrality rule (from DEC-012).** No consumer application name, path, link, SHA or identifier appears in this package's source, documentation, fixtures, issues or commits. Consumer applications are external integration targets; their internal identifiers do not belong in this package's record.
+**Consumer-neutrality rule.** No consumer application name, path, link, SHA or identifier appears in this package's source, documentation, fixtures, issues or commits. Consumer applications are external integration targets; their internal identifiers do not belong in this package's record.
