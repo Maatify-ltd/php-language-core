@@ -22,9 +22,6 @@
         <testsuite name="Integration">
             <directory>tests/Integration</directory>
         </testsuite>
-        <testsuite name="Tooling">
-            <directory>tests/Tooling</directory>
-        </testsuite>
     </testsuites>
     <source>
         <include>

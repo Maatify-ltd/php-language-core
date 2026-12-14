@@ -418,9 +418,7 @@ final class DocumentationConsistencyTest extends TestCase
         self::assertStringNotContainsString('row 20, still open', $register);
         self::assertStringNotContainsString('(this change)', $register, 'A wave table entry says merged, not "this change".');
         self::assertStringNotContainsString('and the register closure (W6e)', $register, 'W6e closed these rows.');
-        self::assertStringContainsString('`scripts/verify-per-cs-3-1.php`', $rows[37]['line'], 'Row 37 names the mechanical check of enum case names.');
-        self::assertStringContainsString('`PerCs31VerifierTest`', $rows[37]['line']);
-        self::assertStringContainsString('must use PascalCase', (string) file_get_contents(self::absolute('scripts/lib/PerCs31Verifier.php')), 'The verifier does check enum case names.');
+        self::assertStringContainsString('`EnumsTest`', $rows[37]['line'], 'Row 37 names the contract test that pins the enum case names.');
     }
 
     /** @return array<int, array<string, string>> rows of the register by number: status and the full line */

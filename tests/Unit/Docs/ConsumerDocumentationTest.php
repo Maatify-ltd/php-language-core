@@ -576,7 +576,7 @@ final class ConsumerDocumentationTest extends TestCase
         if (preg_match('/^\| `composer test` \| (.+)$/m', $readme, $suiteRow) !== 1) {
             self::fail('The README must document the complete-suite command.');
         }
-        foreach (['Unit', 'Integration', 'Tooling'] as $suite) {
+        foreach (['Unit', 'Integration'] as $suite) {
             self::assertStringContainsString($suite, $suiteRow[1]);
         }
         if (preg_match('/^\| `composer verify:package-boundary` \| (.+)$/m', $readme, $boundaryRow) !== 1) {

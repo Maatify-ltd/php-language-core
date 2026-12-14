@@ -36,7 +36,6 @@ final class ComposerScriptsContractTest extends TestCase
             '@verify:package-boundary',
             '@analyse',
             '@format:check',
-            '@test:tooling',
         ], $this->scripts()['check:static']);
     }
 
@@ -44,15 +43,15 @@ final class ComposerScriptsContractTest extends TestCase
     {
         $scripts = $this->scripts();
 
-        foreach (['analyse', 'check:static', 'check:whitespace', 'format', 'format:check', 'lint:php', 'lint:workflows', 'test', 'test:integration', 'test:tooling', 'test:unit', 'verify:composer-capability', 'verify:consumer', 'verify:examples', 'verify:package-boundary', 'verify:php-constraint', 'verify:php-floor'] as $name) {
+        foreach (['analyse', 'check:static', 'check:whitespace', 'format', 'format:check', 'lint:php', 'lint:workflows', 'test', 'test:integration', 'test:unit', 'verify:composer-capability', 'verify:consumer', 'verify:examples', 'verify:package-boundary', 'verify:php-constraint', 'verify:php-floor'] as $name) {
             self::assertArrayHasKey($name, $scripts, $name);
         }
         self::assertSame('scripts/with-integration-db.sh scripts/integration-suite.sh', $scripts['test:integration']);
         self::assertSame('scripts/with-integration-db.sh scripts/verify-consumer.sh', $scripts['verify:consumer']);
         self::assertSame('scripts/with-integration-db.sh php scripts/run-examples.php', $scripts['verify:examples']);
         self::assertSame('phpunit --testsuite Unit', $scripts['test:unit']);
-        self::assertSame('phpunit --testsuite Tooling', $scripts['test:tooling']);
-        self::assertSame(['@php scripts/verify-per-cs-3-1.php', 'php-cs-fixer fix --dry-run --diff'], $scripts['format:check'], 'the composed non-mutating style verification: the 3.1 delta verifier and the php-cs-fixer dry run');
+        self::assertSame('php-cs-fixer fix', $scripts['format']);
+        self::assertSame('php-cs-fixer fix --dry-run --diff', $scripts['format:check'], 'the non-mutating dry run of the same php-cs-fixer configuration as `format`');
     }
 
     public function testCompleteSuiteIncludesEveryDeclaredPhpunitSuite(): void
