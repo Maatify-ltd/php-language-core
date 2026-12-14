@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Tests\Unit\Exception;
 
-use LogicException;
 use Maatify\Exceptions\Enum\ErrorCategoryEnum;
 use Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum;
 use Maatify\LanguageCore\Exception\LanguageAlreadyExistsException;
 use Maatify\LanguageCore\Exception\LanguageCoreErrorPolicy;
+use Maatify\LanguageCore\Exception\LanguageCoreErrorPolicyException;
 use Maatify\LanguageCore\Exception\LanguageCoreExceptionInterface;
 use Maatify\LanguageCore\Exception\LanguageCoreInvalidArgumentException;
 use Maatify\LanguageCore\Exception\LanguageCreateFailedException;
@@ -20,6 +20,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Throwable;
+use Maatify\Exceptions\Contracts\ApiAwareExceptionInterface;
 
 /**
  * The package exceptions and their error policy (Unit): each exception keeps its error code, category, HTTP status and
@@ -45,6 +46,7 @@ final class PackageExceptionsTest extends TestCase
             'storage: ordering statement failed' => [LanguageStorageException::statementFailed('getNextSortOrder'), 'LANGUAGE_STORAGE_FAILED', 'SYSTEM', 500, false, 'Language storage operation failed (getNextSortOrder).'],
             'storage: unreadable row' => [LanguageStorageException::unreadableRow('maa_language_core_languages'), 'LANGUAGE_STORAGE_FAILED', 'SYSTEM', 500, false, 'A stored row of "maa_language_core_languages" cannot be read as a language record.'],
             'invalid argument' => [new LanguageCoreInvalidArgumentException('ids', 'bad'), 'INVALID_ARGUMENT', 'VALIDATION', 400, true, 'Invalid ids: bad.'],
+            'error policy invalid' => [new LanguageCoreErrorPolicyException('Error code "LANGUAGE_NOT_FOUND" is not allowed for category "SYSTEM" in LanguageCore policy.'), 'LANGUAGE_ERROR_POLICY_INVALID', 'SYSTEM', 500, false, 'Error code "LANGUAGE_NOT_FOUND" is not allowed for category "SYSTEM" in LanguageCore policy.'],
         ];
     }
 
@@ -70,6 +72,20 @@ final class PackageExceptionsTest extends TestCase
         self::assertNull(LanguageStorageException::statementFailed('update')->getPrevious());
     }
 
+    public function test_already_exists_keeps_conflict_category_and_409_when_its_previous_is_an_api_aware_system_exception(): void
+    {
+        // A LanguageStorageException is ApiAwareExceptionInterface with SYSTEM/500. Without a scoped noop escalation
+        // policy, the DefaultEscalationPolicy would escalate LanguageAlreadyExistsException to SYSTEM/500.
+        $previous = LanguageStorageException::statementFailed('update');
+        self::assertInstanceOf(ApiAwareExceptionInterface::class, $previous);
+
+        $exception = new LanguageAlreadyExistsException('en', $previous);
+
+        self::assertSame('CONFLICT', $exception->getCategory()->getValue(), 'CONFLICT is preserved regardless of the previous exception\'s severity');
+        self::assertSame(409, $exception->getHttpStatus(), '409 is preserved regardless of the previous exception\'s HTTP status');
+        self::assertSame($previous, $exception->getPrevious());
+    }
+
     public function test_every_error_code_belongs_to_exactly_one_category_of_the_policy(): void
     {
         $policy = LanguageCoreErrorPolicy::instance();
@@ -81,7 +97,7 @@ final class PackageExceptionsTest extends TestCase
                 try {
                     $policy->validate($code, $category);
                     $accepted[] = $category->value;
-                } catch (LogicException) {
+                } catch (LanguageCoreErrorPolicyException) {
                     // not allowed in this category
                 }
             }
@@ -92,7 +108,7 @@ final class PackageExceptionsTest extends TestCase
 
     public function test_the_policy_names_the_code_and_the_category_when_it_refuses_a_pair(): void
     {
-        $this->expectException(LogicException::class);
+        $this->expectException(LanguageCoreErrorPolicyException::class);
         $this->expectExceptionMessage('Error code "LANGUAGE_NOT_FOUND" is not allowed for category "SYSTEM" in LanguageCore policy.');
 
         LanguageCoreErrorPolicy::instance()->validate(LanguageCoreErrorCodeEnum::LanguageNotFound, ErrorCategoryEnum::SYSTEM);

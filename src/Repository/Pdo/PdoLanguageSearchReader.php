@@ -12,7 +12,6 @@ use Maatify\LanguageCore\Repository\LanguageSearchReaderInterface;
 use Maatify\PhpPersistence\Pagination\Criteria\PageRequest;
 use Maatify\PhpPersistence\Pagination\Criteria\PdoPaginationQueryDescriptor;
 use Maatify\PhpPersistence\Pagination\DTO\PageResultDTO;
-use Maatify\PhpPersistence\Pagination\Exception\PaginationExecutionException;
 use Maatify\PhpPersistence\Pagination\Repository\PdoPaginator;
 use PDO;
 
@@ -55,27 +54,20 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
     {
         [$where, $parameters] = LanguageDirectorySql::where($criteria);
 
-        try {
-            return (new PdoPaginator())->paginate(
-                $this->pdo,
-                new PdoPaginationQueryDescriptor(
-                    LanguageDirectorySql::COUNT_ALL,
-                    [],
-                    LanguageDirectorySql::COUNT . ' ' . $where,
-                    $parameters,
-                    LanguageDirectorySql::SELECT . ' ' . $where,
-                    $parameters,
-                ),
-                $request,
-                LanguageDirectorySql::paginationConfig(),
-                LanguageRowMapper::directoryEntry(...),
-            );
-        } catch (PaginationExecutionException $failure) {
-            // Convert the paginator's PaginationExecutionException, retaining it as
-            // the cause. A mapper's original LanguageStorageException is not caught or rewrapped here;
-            // other throwable types, including PDOException, are not caught here either.
-            throw LanguageStorageException::statementFailed('searchPage', $failure);
-        }
+        return (new PdoPaginator())->paginate(
+            $this->pdo,
+            new PdoPaginationQueryDescriptor(
+                LanguageDirectorySql::COUNT_ALL,
+                [],
+                LanguageDirectorySql::COUNT . ' ' . $where,
+                $parameters,
+                LanguageDirectorySql::SELECT . ' ' . $where,
+                $parameters,
+            ),
+            $request,
+            LanguageDirectorySql::paginationConfig(),
+            LanguageRowMapper::directoryEntry(...),
+        );
     }
 
     public function getById(int $id): ?LanguageDirectoryEntryDTO

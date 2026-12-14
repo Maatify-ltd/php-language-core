@@ -6,6 +6,7 @@ namespace Maatify\LanguageCore\Exception;
 
 use Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum;
 use Maatify\Exceptions\Contracts\ErrorCodeInterface;
+use Maatify\LanguageCore\Exception\LanguageAlreadyExistsEscalationPolicy;
 
 /**
  * A language code is already taken: raised by `createLanguage` and `updateLanguageCode` when another language owns the
@@ -24,6 +25,7 @@ final class LanguageAlreadyExistsException extends LanguageCoreConflictException
             sprintf('Language with code "%s" already exists.', $code),
             0,
             $previous,
+            escalationPolicy: LanguageAlreadyExistsEscalationPolicy::instance(),
         );
     }
 

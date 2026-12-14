@@ -24,6 +24,7 @@ enum LanguageCoreErrorCodeEnum: string implements ErrorCodeInterface
     case LanguageCreateFailed = 'LANGUAGE_CREATE_FAILED';
     case LanguageUpdateFailed = 'LANGUAGE_UPDATE_FAILED';
     case LanguageStorageFailed = 'LANGUAGE_STORAGE_FAILED';
+    case LanguageErrorPolicyInvalid = 'LANGUAGE_ERROR_POLICY_INVALID';
 
     public function getValue(): string
     {

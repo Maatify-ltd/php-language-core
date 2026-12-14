@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Exception;
 
-use LogicException;
 use Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum;
 use Maatify\Exceptions\Contracts\ErrorCategoryInterface;
 use Maatify\Exceptions\Contracts\ErrorCodeInterface;
@@ -38,7 +37,7 @@ final class LanguageCoreErrorPolicy implements ErrorPolicyInterface
         }
 
         if (!in_array($codeId, $allowed[$categoryId], true)) {
-            throw new LogicException(sprintf(
+            throw new LanguageCoreErrorPolicyException(sprintf(
                 'Error code "%s" is not allowed for category "%s" in LanguageCore policy.',
                 $codeId,
                 $categoryId,
@@ -70,6 +69,7 @@ final class LanguageCoreErrorPolicy implements ErrorPolicyInterface
                 LanguageCoreErrorCodeEnum::LanguageCreateFailed->getValue(),
                 LanguageCoreErrorCodeEnum::LanguageUpdateFailed->getValue(),
                 LanguageCoreErrorCodeEnum::LanguageStorageFailed->getValue(),
+                LanguageCoreErrorCodeEnum::LanguageErrorPolicyInvalid->getValue(),
             ],
         ];
     }

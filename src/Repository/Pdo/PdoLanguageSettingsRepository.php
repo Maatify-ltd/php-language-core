@@ -16,9 +16,7 @@ use Maatify\LanguageCore\Repository\LanguageSettingsRepositoryInterface;
 use Maatify\LanguageCore\DTO\LanguageSettingsDTO;
 use Maatify\LanguageCore\Enum\TextDirectionEnum;
 use Maatify\PhpPersistence\Ordering\Config\ScopedOrderingConfig;
-use Maatify\PhpPersistence\Ordering\Exception\OrderingExecutionException;
 use Maatify\PhpPersistence\Ordering\Repository\ScopedOrderingManager;
-use Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
 use Maatify\LanguageCore\Repository\LanguageColumnLimits;
 use PDO;
@@ -108,27 +106,20 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
     public function moveSortOrder(int $languageId, int $newSortOrder): bool
     {
         LanguageCoreMatchedMutations::fence($this->pdo);
-        try {
-            return $this->ordering->moveWithinScope(
-                $this->pdo,
-                self::orderingConfig(),
-                null,
-                $languageId,
-                $newSortOrder,
-            );
-        } catch (OrderingExecutionException|TransactionExecutionException $failure) {
-            throw LanguageStorageException::statementFailed('moveSortOrder', $failure);
-        }
+
+        return $this->ordering->moveWithinScope(
+            $this->pdo,
+            self::orderingConfig(),
+            null,
+            $languageId,
+            $newSortOrder,
+        );
     }
 
     public function getNextSortOrder(): int
     {
         LanguageCoreMatchedMutations::fence($this->pdo);
-        try {
-            $sortOrder = $this->ordering->getNextPosition($this->pdo, self::orderingConfig());
-        } catch (OrderingExecutionException|TransactionExecutionException $failure) {
-            throw LanguageStorageException::statementFailed('getNextSortOrder', $failure);
-        }
+        $sortOrder = $this->ordering->getNextPosition($this->pdo, self::orderingConfig());
 
         if (!LanguageColumnLimits::sortOrderFits($sortOrder)) {
             throw LanguageStorageException::statementFailed('getNextSortOrder: sort_order column capacity exhausted');

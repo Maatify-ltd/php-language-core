@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **E22-01** `LanguageAlreadyExistsException` now preserves its own CONFLICT/409 category and HTTP status when its `$previous` exception is an `ApiAwareExceptionInterface` with a higher severity (such as `MatchedMutationExecutionException`). A new `LanguageAlreadyExistsEscalationPolicy` noop policy is supplied to prevent the shared `DefaultEscalationPolicy` from escalating the category.
+- **E22-02** `LanguageCoreErrorPolicy::validate()` now raises `LanguageCoreErrorPolicyException` (SYSTEM/500, error code `LANGUAGE_ERROR_POLICY_INVALID`) instead of a bare `LogicException` when an error code / category pair is refused. The new exception implements `LanguageCoreExceptionInterface` and uses the standard package hierarchy.
+- **E22-03** `PdoLanguageSettingsRepository::moveSortOrder()` and `getNextSortOrder()` no longer wrap `OrderingExecutionException` / `TransactionExecutionException` in `LanguageStorageException`. The library exception propagates directly to the caller. `PdoLanguageSearchReader::searchPage()` no longer wraps `PaginationExecutionException` in `LanguageStorageException`; it too propagates directly. `PdoMatchedUpdate::translate()` and `executeTranslated()` are removed; callers decide what to throw from the library exception directly.
+
 ## [1.0.0-rc.1]
 
 First release candidate of the intended `1.0.0`. It is being prepared and is not published.

@@ -24,7 +24,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * Failure and mutation-outcome contract of the PDO repositories, on a mocked connection: a statement that fails
  * without a `PDOException` raises `LanguageStorageException`, an unreadable row raises, an update reports whether a
- * target matched (also when nothing changed), a duplicate code raises `LanguageAlreadyExistsException`.
+ * target matched (also when nothing changed), a duplicate code raises `LanguageAlreadyExistsException`. Ordering and
+ * pagination library exceptions propagate directly without being wrapped in `LanguageStorageException`.
  */
 final class PdoRepositoryFailureSemanticsTest extends TestCase
 {
@@ -390,18 +391,18 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         }
     }
 
-    public function test_a_next_position_read_that_cannot_be_prepared_is_a_storage_failure_with_the_librarys_cause(): void
+    public function test_a_next_position_read_that_cannot_be_prepared_propagates_the_librarys_own_exception(): void
     {
         $pdo = $this->createMock(PDO::class);
         $pdo->expects(self::once())->method('prepare')->willReturn(false);
 
-        $failure = $this->storageFailureOf(static fn(): int => (new PdoLanguageSettingsRepository($pdo))->getNextSortOrder());
+        $failure = $this->libraryFailureOf(OrderingExecutionException::class, static fn(): int => (new PdoLanguageSettingsRepository($pdo))->getNextSortOrder());
 
-        self::assertStringContainsString('getNextSortOrder', $failure->getMessage());
-        self::assertInstanceOf(OrderingExecutionException::class, $failure->getPrevious());
+        self::assertInstanceOf(OrderingExecutionException::class, $failure);
+        self::assertNull($failure->getPrevious(), 'The library exception propagates directly; no package wrapper.');
     }
 
-    public function test_a_move_whose_first_statement_cannot_be_prepared_is_a_storage_failure_with_the_librarys_cause(): void
+    public function test_a_move_whose_first_statement_cannot_be_prepared_propagates_the_librarys_own_exception(): void
     {
         // The transaction opens (true) and the move reaches its first statement, which cannot be prepared: the failure
         // is the ordering operation's own, not the transaction control's.
@@ -409,22 +410,22 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         $pdo->expects(self::once())->method('beginTransaction')->willReturn(true);
         $pdo->expects(self::once())->method('prepare')->willReturn(false);
 
-        $failure = $this->storageFailureOf(static fn(): bool => (new PdoLanguageSettingsRepository($pdo))->moveSortOrder(1, 2));
+        $failure = $this->libraryFailureOf(OrderingExecutionException::class, static fn(): bool => (new PdoLanguageSettingsRepository($pdo))->moveSortOrder(1, 2));
 
-        self::assertStringContainsString('moveSortOrder', $failure->getMessage());
-        self::assertInstanceOf(OrderingExecutionException::class, $failure->getPrevious());
+        self::assertInstanceOf(OrderingExecutionException::class, $failure);
+        self::assertNull($failure->getPrevious(), 'The library exception propagates directly; no package wrapper.');
     }
 
-    public function test_a_move_whose_transaction_cannot_be_opened_is_a_storage_failure_with_the_transaction_cause(): void
+    public function test_a_move_whose_transaction_cannot_be_opened_propagates_the_librarys_own_exception(): void
     {
         $pdo = $this->createMock(PDO::class);
         $pdo->expects(self::once())->method('beginTransaction')->willReturn(false);
         $pdo->expects(self::never())->method('prepare');
 
-        $failure = $this->storageFailureOf(static fn(): bool => (new PdoLanguageSettingsRepository($pdo))->moveSortOrder(1, 2));
+        $failure = $this->libraryFailureOf(TransactionExecutionException::class, static fn(): bool => (new PdoLanguageSettingsRepository($pdo))->moveSortOrder(1, 2));
 
-        self::assertStringContainsString('moveSortOrder', $failure->getMessage());
-        self::assertInstanceOf(TransactionExecutionException::class, $failure->getPrevious());
+        self::assertInstanceOf(TransactionExecutionException::class, $failure);
+        self::assertNull($failure->getPrevious(), 'The library exception propagates directly; no package wrapper.');
     }
 
     /** @return array<string, array{callable(PDO): mixed, string, array<string, int|string>, bool}> */
@@ -564,6 +565,24 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         }
 
         self::fail('Expected LanguageStorageException.');
+    }
+
+    /**
+     * @template T of \Throwable
+     * @param class-string<T> $class
+     * @return T
+     */
+    private function libraryFailureOf(string $class, callable $operation): \Throwable
+    {
+        try {
+            $operation();
+        } catch (\Throwable $failure) {
+            self::assertInstanceOf($class, $failure, 'The library\'s exception propagates directly; no package wrapper.');
+
+            return $failure;
+        }
+
+        self::fail('Expected ' . $class . '.');
     }
 
     /**

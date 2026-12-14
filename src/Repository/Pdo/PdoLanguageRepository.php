@@ -60,16 +60,26 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
                 VALUES (:name, :code, :is_active, :fallback_language_id)';
 
         $stmt = PdoStatements::prepare($this->pdo, $sql);
+        $parameters = [
+            'name' => $name,
+            'code' => $code,
+            'is_active' => $isActive ? 1 : 0,
+            'fallback_language_id' => $fallbackLanguageId,
+        ];
 
         try {
-            PdoStatements::execute($stmt, [
-                'name' => $name,
-                'code' => $code,
-                'is_active' => $isActive ? 1 : 0,
-                'fallback_language_id' => $fallbackLanguageId,
-            ]);
-        } catch (\PDOException|LanguageStorageException $e) {
-            throw $this->duplicateCodeOrOriginal($e, $code);
+            $executed = $stmt->execute($parameters);
+        } catch (\PDOException $e) {
+            // ERRMODE_EXCEPTION threw: classify duplicates from the driver's errorInfo directly.
+            throw PdoStatements::isDuplicateKey($e) ? new LanguageAlreadyExistsException($code, $e) : $e;
+        }
+
+        if ($executed === false) {
+            // ERRMODE_SILENT or ERRMODE_WARNING returned false: classify from the fresh errorInfo.
+            $driverErr = PdoStatements::driverError($stmt->errorInfo());
+            throw ($driverErr !== null && PdoStatements::isDuplicateKey($driverErr))
+                ? new LanguageAlreadyExistsException($code, $driverErr)
+                : LanguageStorageException::statementFailed('execute', $driverErr);
         }
 
         // Outside the duplicate classification: the INSERT already succeeded, so a close failure is never a duplicate code.
@@ -133,10 +143,9 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
         $owner = $gate->owner();
         $operation = PdoMatchedUpdate::operation();
 
-        try {
-            // One resource scope holds the named lock across the locking reads and the matched UPDATE (Basic outside a
-            // root, subordinate inside the Host's root). The lock is acquired and released only by trusted Host work.
-            return $owner->scope(function (PdoMatchedMutationOwner $scope) use ($id, $fallbackLanguageId, $name, $gate, $operation): ?bool {
+        // One resource scope holds the named lock across the locking reads and the matched UPDATE (Basic outside a
+        // root, subordinate inside the Host's root). The lock is acquired and released only by trusted Host work.
+        return $owner->scope(function (PdoMatchedMutationOwner $scope) use ($id, $fallbackLanguageId, $name, $gate, $operation): ?bool {
                 $gate->adoptSchema($scope);
                 $plan = $gate->plan(self::TABLE, 'id', self::WRITABLE);
                 $scope->hostWork(fn(): null => $this->acquireFallbackLock($name));
@@ -180,11 +189,6 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
 
                 return $result;
             });
-        } catch (\Throwable $failure) {
-            // Only the matched update's own first failure is translated (by its evidence); a failure of the scope or of
-            // trusted Host work escapes unchanged.
-            throw $operation->translate($failure);
-        }
     }
 
     /** Only the scalar results `1` and `'1'` prove that MySQL/MariaDB granted or released the named lock. */
@@ -279,20 +283,8 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
             return $operation->execute($this->pdo, self::TABLE, 'id', self::WRITABLE, $id, ['code' => $code]);
         } catch (\Throwable $failure) {
             // A duplicate code only when the persistence evidence proves the intended UPDATE execute raised it.
-            throw $operation->isVerifiedDuplicate($failure) ? new LanguageAlreadyExistsException($code, $failure) : $operation->translate($failure);
+            throw $operation->isVerifiedDuplicate($failure) ? new LanguageAlreadyExistsException($code, $failure) : $failure;
         }
-    }
-
-    /**
-     * MySQL and MariaDB report a duplicate key as driver code 1062, as a thrown `PDOException` or, on a connection that
-     * is not in exception mode, in the error info of the failed statement (carried by `LanguageStorageException`). The
-     * only unique key besides the primary key is the code, so a duplicate on an insert is a code that is already taken
-     * (two writers can pass the service's check at the same time). Any other failure, a foreign-key error included, is
-     * returned unchanged. (A code update decides from the persistence evidence instead: see `updateCode`.)
-     */
-    private function duplicateCodeOrOriginal(\PDOException|LanguageStorageException $failure, string $code): \Throwable
-    {
-        return PdoStatements::isDuplicateKey($failure) ? new LanguageAlreadyExistsException($code, PdoStatements::driverErrorOf($failure)) : $failure;
     }
 
     /**
@@ -329,6 +321,6 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
      */
     private function updateLanguage(int $id, array $assignments): bool
     {
-        return PdoMatchedUpdate::operation()->executeTranslated($this->pdo, self::TABLE, 'id', self::WRITABLE, $id, $assignments);
+        return PdoMatchedUpdate::operation()->execute($this->pdo, self::TABLE, 'id', self::WRITABLE, $id, $assignments);
     }
 }
