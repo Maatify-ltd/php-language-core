@@ -13,7 +13,7 @@ use Maatify\LanguageCore\Exception\LanguageStorageException;
  * needs (id, code, name, free text, active flag, direction, with or without settings), so that the Host never joins its
  * own tables with the Package tables. A Host combines the result with its own rows in memory.
  *
- * The registry has no declared maximum (DEC-009): `search` returns every match, never cut off or refused, and `count`
+ * The registry has no declared maximum: `search` returns every match, never cut off or refused, and `count`
  * is only a number. A page of the same filters is read with
  * `LanguageSearchPageReaderInterface::searchPage`. Failures are raised, never returned (see
  * `Consumer\Repository\LanguageDirectoryReaderInterface`).

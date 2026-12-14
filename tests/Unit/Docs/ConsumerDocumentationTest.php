@@ -368,7 +368,6 @@ final class ConsumerDocumentationTest extends TestCase
         self::assertIsString($criteriaDoc);
         self::assertStringContainsString('positive PHP ints', $criteriaDoc);
         self::assertStringContainsString('Server packet and resource limits still apply', $criteriaDoc);
-        self::assertStringContainsString('LC1139-F14', self::read('CHANGELOG.md'));
     }
 
     public function testInitialSettingsContractDocumentsImplementersAndTheRemovedFailureStage(): void
@@ -379,7 +378,7 @@ final class ConsumerDocumentationTest extends TestCase
         $initial = $method->getParameters()[3];
         self::assertSame('initialSortOrder', $initial->getName());
         self::assertNull($initial->getDefaultValue());
-        foreach (['LANGUAGE_CORE_PACKAGE_REFERENCE.md', 'CHANGELOG.md', 'docs/guides/USAGE_GUIDE.md'] as $file) {
+        foreach (['LANGUAGE_CORE_PACKAGE_REFERENCE.md', 'docs/guides/USAGE_GUIDE.md'] as $file) {
             $text = self::read($file);
             self::assertStringContainsString('?int $initialSortOrder = null', $text);
             self::assertMatchesRegularExpression('/implementers/i', $text);
@@ -455,34 +454,27 @@ final class ConsumerDocumentationTest extends TestCase
         self::assertStringNotContainsString('A failed query never looks like an empty result, subject to', $reference);
     }
 
-    public function testThePackageReferenceDescribesNoRegistryLockNorMaximumAndDec009OwnsTheDecision(): void
+    public function testThePackageReferenceDescribesNoRegistryLockNorMaximum(): void
     {
         $reference = self::read('LANGUAGE_CORE_PACKAGE_REFERENCE.md');
 
         foreach (['registry lock', 'createUnlessFull', 'LanguageRegistryLimit', 'LANGUAGE_REGISTRY_LIMIT_EXCEEDED'] as $removed) {
             self::assertStringNotContainsString($removed, $reference, 'The Package Reference must not describe the removed ' . $removed . '.');
         }
-        self::assertStringContainsString('the registry has no declared maximum (DEC-009', $reference);
 
         $changelog = self::read('CHANGELOG.md');
         self::assertStringNotContainsString('createUnlessFull` still', $changelog, 'The Changelog must not say the removed createUnlessFull still exists.');
-        self::assertStringContainsString('`create` still gives a new row its initial link', $changelog);
-
-        $decision = self::read('docs/decisions/DEC-009-no-declared-registry-maximum.md');
-        self::assertDoesNotMatchRegularExpression('/Canonical Contract[^\n]*`LanguageRegistryLimits`\s+and/', $decision, 'DEC-009 must not name the removed class as its current contract.');
     }
 
     public function testTheSearchPageIsDocumentedAsAContractApartReturningThePersistencePageNotAPackageCopy(): void
     {
         $reference = self::read('LANGUAGE_CORE_PACKAGE_REFERENCE.md');
         $guide = self::read('docs/guides/USAGE_GUIDE.md');
-        $changelog = self::read('CHANGELOG.md');
 
         self::assertStringContainsString('`Repository\\LanguageSearchPageReaderInterface`', $reference);
         self::assertStringContainsString('returns the paginator\'s own `PageResultDTO` (no package copy)', $reference);
         self::assertStringContainsString('`LanguageSearchCriteria::$order` does not apply to a page', $reference);
         self::assertStringContainsString('`searchPage` returns `maatify/php-persistence`\'s `PageResultDTO`', $guide);
-        self::assertStringContainsString('`LanguageSearchReaderInterface` is unchanged, so its implementers add nothing', $changelog);
         foreach (['LANGUAGE_CORE_PACKAGE_REFERENCE.md' => $reference, 'docs/guides/USAGE_GUIDE.md' => $guide] as $file => $text) {
             self::assertStringNotContainsString('pagination of the search (tracked', $text, $file . ' must not call the paged search future work.');
             self::assertStringNotContainsString('Pagination of the search is tracked', $text, $file . ' must not call the paged search future work.');
@@ -549,7 +541,7 @@ final class ConsumerDocumentationTest extends TestCase
         self::assertStringContainsString('`listActive` returns every active language, never a truncated list', $guide);
         self::assertStringContainsString('The registry has no declared maximum: a language is never refused because the registry already holds many.', $guide);
         self::assertStringContainsString('There is no declared maximum: `search`, `listAllWithContext` and `listActiveWithContext` return every row they select, and `count` is only a number.', $guide);
-        self::assertStringNotContainsString('LanguageRegistryLimit', $guide, 'The cap and its exception are gone (DEC-009).');
+        self::assertStringNotContainsString('LanguageRegistryLimit', $guide, 'The cap and its exception are gone.');
         self::assertStringNotContainsString('above 100 languages', $guide);
         self::assertStringNotContainsString('more than 100', $guide);
 

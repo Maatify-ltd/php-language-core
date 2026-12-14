@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Verifies the PER Coding Style 3.1 rules that php-cs-fixer's @PER-CS3x0 set does not cover, over every
-// package-owned PHP file (see docs/verification/CODING_STYLE.md). Read-only; exits non-zero when any file
+// package-owned PHP file. Read-only; exits non-zero when any file
 // violates a rule. An optional argument names another root (used by the fixtures of the composite coverage
 // test); the default is the package root.
 

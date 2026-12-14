@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * HELPER-LEVEL, SIMULATED evidence (statement doubles through Reflection; not the public fallback operation and not native
- * fault injection) for the obligations of the retired PDO-double lifecycle suite that DEC-014 keeps: only an affirmative
+ * fault injection) for the obligations of the retired PDO-double lifecycle suite: only an affirmative
  * acquisition/release result and a confirmed cursor close are a normal result, and a genuine throw keeps its identity.
  * The public operation's native boundaries are in `MatchedMutationFailureIntegrationTest`.
  */

@@ -6,7 +6,9 @@ Contribute reproducible bug reports, documentation corrections, test coverage, o
 
 ## Local verification
 
-Run from the package root with an actual Stable interpreter that passes [the pinned/official PHP security basis](docs/verification/PHP_POLICY.md) and development extensions (the standalone workflow uses `pdo`, `pdo_mysql`, `mbstring`, `xml`, `dom`, `xmlwriter`, `tokenizer`, `phar`, `openssl` and `curl`). Bash, curl, tar, OpenSSL, a SHA-256 utility (`sha256sum` or `shasum`), and Docker with the Compose plugin are needed for the relevant tooling and database gates. PHP runs on the selected local runtime; Compose provisions the disposable database. Unit, Tooling and static checks need no database.
+The PHP security evidence is pinned in `docs/verification/php-8.6-security.json`; the CI workflow verifies it on every run. At release time, confirm that branch evidence is still current against the official PHP branch before tagging.
+
+Run from the package root with an actual Stable interpreter that passes the pinned/official PHP security basis and development extensions (the standalone workflow uses `pdo`, `pdo_mysql`, `mbstring`, `xml`, `dom`, `xmlwriter`, `tokenizer`, `phar`, `openssl` and `curl`). Bash, curl, tar, OpenSSL, a SHA-256 utility (`sha256sum` or `shasum`), and Docker with the Compose plugin are needed for the relevant tooling and database gates. PHP runs on the selected local runtime; Compose provisions the disposable database. Unit, Tooling and static checks need no database.
 
 The source of the commands and supported combinations is [the standalone workflow](.github/workflows/ci.yml); the README [Development/CI section](README.md#ci) describes its matrix. Use a separate clean package checkout for each dependency strategy, without an existing generated `vendor/` or `composer.lock`. Do not commit `composer.lock`. Repeat with the PHP version and engine of the leg being verified: latest dependencies cover Stable PHP 8.4, 8.5 and 8.6 on both engines; the lowest leg is PHP 8.4 with MariaDB 11.8.
 
@@ -87,7 +89,7 @@ LANGUAGE_CORE_INTEGRATION_DB_IMAGE=mysql:8.4 composer verify:examples
 
 Integration runs twice and checks for residue. Each production consumer install is followed by `composer check-platform-reqs --no-dev` in that independent root before the workflow; a failed check stops execution. The Consumer Verification Harness runs twice from clean consumer states, and the examples run on a freshly installed schema. All database-dependent commands share `compose.integration.yaml` and `scripts/with-integration-db.sh`: temporary credentials and a guarded disposable database, service health checks, and teardown including volumes on success and failure. No manual database setup is needed.
 
-These local sequences provide evidence for the state and combination actually run. The Host package gate does not execute the whole standalone matrix; real extracted-repository CI and release qualification remain subject to the [conformance register](docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md), including row 18 and the remaining first-RC boundary.
+These local sequences provide evidence for the state and combination actually run. Release qualification is subject to the [conformance register](docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md).
 
 Cover behavior changes through the relevant public entry point. Use the real database for changes to SQL, constraints, collation or transactions. Capture a failing test before correcting a reproducible defect and a passing result after it.
 

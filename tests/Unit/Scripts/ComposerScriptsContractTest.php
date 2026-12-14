@@ -94,7 +94,7 @@ final class ComposerScriptsContractTest extends TestCase
             self::assertArrayHasKey($tool, $require, $tool);
             self::assertIsString($require[$tool]);
             if ($tool === 'phpunit/phpunit') {
-                self::assertSame('^12.5 || ^13.4', $require[$tool], 'DEC-013 retains a framework eligible on the technical minimum');
+                self::assertSame('^12.5 || ^13.4', $require[$tool], 'The approved compatibility policy retains a framework eligible on the technical minimum');
             } else {
                 self::assertMatchesRegularExpression('/^\^\d+\.\d+$/', $require[$tool], $tool . ' uses a minor caret, never a patch pin');
             }

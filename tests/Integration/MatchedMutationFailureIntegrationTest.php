@@ -26,7 +26,7 @@ use Pdo\Mysql;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
- * Failure provenance, settlement and retirement of the matched updates on the real database (DEC-014): the genuine
+ * Failure provenance, settlement and retirement of the matched updates on the real database: the genuine
  * first failure, the persistence exception as the previous cause only when its source evidence says so, a duplicate
  * code only when verified, and a stopped connection that nothing releases, rolls back, probes or reuses.
  */

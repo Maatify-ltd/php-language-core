@@ -30,7 +30,7 @@ The canonical registry of supported languages.
 *   `PRIMARY KEY (id)`.
 *   `UNIQUE KEY uq_maa_language_core_languages_code (code)`.
 *   `KEY idx_maa_language_core_languages_is_active (is_active)` and `KEY idx_maa_language_core_languages_fallback (fallback_language_id)`.
-*   `fk_maa_language_core_languages_fallback`: `fallback_language_id` references `maa_language_core_languages(id)`, `ON DELETE SET NULL`. The schema does not stop a language from being its own fallback or a fallback cycle (a `CHECK` is impossible on a column with `ON DELETE SET NULL`, and a trigger is not used, `DEC-008`): those guarantees hold for writes that go through the library's guarded interfaces (`linkFallbackUnlessCycle`, `LanguageManagementService::setFallbackLanguage`), and a writer that issues SQL against the table owns the invariant.
+*   `fk_maa_language_core_languages_fallback`: `fallback_language_id` references `maa_language_core_languages(id)`, `ON DELETE SET NULL`. The schema does not stop a language from being its own fallback or a fallback cycle (a `CHECK` is impossible on a column with `ON DELETE SET NULL`, and a trigger is not used): those guarantees hold for writes that go through the library's guarded interfaces (`linkFallbackUnlessCycle`, `LanguageManagementService::setFallbackLanguage`), and a writer that issues SQL against the table owns the invariant.
 
 ## 2. maa_language_core_language_settings
 

@@ -15,7 +15,7 @@ use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
 /**
  * `LanguageDirectoryReaderInterface` on a real database: what each read returns for the stored rows, the pinned
  * ordering (by id) and default-language choice, the absence of a registry maximum (`listActive` returns every active
- * language, DEC-009) and the failure semantics. Every test runs in a transaction that is rolled back; rows that existed
+ * language) and the failure semantics. Every test runs in a transaction that is rolled back; rows that existed
  * before are deactivated inside it (an UPDATE, which no foreign key blocks) so the assertions are exact.
  */
 final class LanguageDirectoryReaderIntegrationTest extends MariaDbTestCase

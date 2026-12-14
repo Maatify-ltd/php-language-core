@@ -25,7 +25,7 @@ final class PerCs31Verifier
 
     /** A clear comment marking a deliberate lack of `break` (3.1 section 5.2), for example "No break". */
     /**
-     * PascalCase for an enum case name (3.1 section 9), under the strict reading the Owner decided (DEC-007): every
+     * PascalCase for an enum case name (3.1 section 9), under the strict reading the Owner decided: every
      * word is a capital letter followed by lower-case letters or digits, so an acronym is not written in capitals
      * (`Ltr`, not `LTR`; `HttpOk`, not `HTTPOk`) and no separator is used. Only the first word may be a single capital
      * letter (`A`).
@@ -263,7 +263,7 @@ final class PerCs31Verifier
      * 8: an anonymous class with attributes has them start on the line after `new`, indented once (4 spaces) deeper than
      * the line that contains `new`; the declaration after the final attribute starts on a new line with the same
      * indentation as the attributes. Several attribute groups: every group that starts a line is indented like the first;
-     * a group that follows another on the same line is left alone (12 is not verified, see CODING_STYLE.md).
+     * a group that follows another on the same line is left alone (12 is not verified).
      *
      * @param array<PhpToken> $tokens
      * @return list<string>

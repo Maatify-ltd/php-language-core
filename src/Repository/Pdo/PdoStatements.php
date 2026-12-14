@@ -153,7 +153,7 @@ final class PdoStatements
     }
 
     /**
-     * Every remaining row of a result, whole: the registry has no declared maximum (DEC-009), so nothing is cut off or refused.
+     * Every remaining row of a result, whole: the registry has no declared maximum, so nothing is cut off or refused.
      *
      * @return list<array<string, mixed>>
      * @throws LanguageStorageException
