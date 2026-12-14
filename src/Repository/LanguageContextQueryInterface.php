@@ -22,20 +22,7 @@ interface LanguageContextQueryInterface
     public function getByIdWithContext(int $id): ?LanguageDTO;
 
     /**
-     * Returns one language by code equality under the column collation (`utf8mb4_unicode_ci`
-     * in the shipped schema, case-insensitive), or `null` when none matches. No substring or
-     * wildcard lookup or input normalization is performed; the returned code keeps its stored casing.
-     * Optional settings (icon, direction) use LEFT JOIN semantics; missing settings do not hide the language.
-     */
-    public function getByCodeWithContext(string $code): ?LanguageDTO;
-
-    /**
      * Returns all languages with optional settings context (icon, direction).
      */
     public function listAllWithContext(): LanguageCollectionDTO;
-
-    /**
-     * Returns active languages with optional settings context (icon, direction).
-     */
-    public function listActiveWithContext(): LanguageCollectionDTO;
 }

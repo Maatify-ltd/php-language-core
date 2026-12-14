@@ -540,7 +540,7 @@ final class ConsumerDocumentationTest extends TestCase
 
         self::assertStringContainsString('`listActive` returns every active language, never a truncated list', $guide);
         self::assertStringContainsString('The registry has no declared maximum: a language is never refused because the registry already holds many.', $guide);
-        self::assertStringContainsString('There is no declared maximum: `search`, `listAllWithContext` and `listActiveWithContext` return every row they select, and `count` is only a number.', $guide);
+        self::assertStringContainsString('There is no declared maximum: `search` and `listAllWithContext` return every row they select, and `count` is only a number.', $guide);
         self::assertStringNotContainsString('LanguageRegistryLimit', $guide, 'The cap and its exception are gone.');
         self::assertStringNotContainsString('above 100 languages', $guide);
         self::assertStringNotContainsString('more than 100', $guide);

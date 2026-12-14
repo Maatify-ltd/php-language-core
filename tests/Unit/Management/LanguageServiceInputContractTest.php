@@ -130,7 +130,6 @@ final class LanguageServiceInputContractTest extends TestCase
         $settings->expects(self::once())->method('getByLanguageId')->with(3)->willReturn(null);
         $settings->method('getNextSortOrder')->willReturn(4);
         $settings->expects(self::once())->method('upsert')->with(3, TextDirectionEnum::Rtl, null, 4)->willReturn(true);
-        $settings->expects(self::never())->method('updateSortOrder');
 
         (new LanguageManagementService($this->existingLanguage(), $settings))
             ->updateLanguageSettings(new UpdateLanguageSettingsCommand(3, TextDirectionEnum::Rtl, null));
@@ -141,7 +140,6 @@ final class LanguageServiceInputContractTest extends TestCase
         $settings = $this->createMock(LanguageSettingsRepositoryInterface::class);
         $settings->expects(self::once())->method('getByLanguageId')->with(3)->willReturn(new LanguageSettingsDTO(3, TextDirectionEnum::Ltr, null, 2));
         $settings->expects(self::never())->method('getNextSortOrder');
-        $settings->expects(self::never())->method('updateSortOrder');
         $settings->expects(self::once())->method('upsert')->with(3, TextDirectionEnum::Rtl, 'a.svg', null)->willReturn(true);
 
         (new LanguageManagementService($this->existingLanguage(), $settings))
@@ -214,7 +212,6 @@ final class LanguageServiceInputContractTest extends TestCase
             return 4;
         });
         $settings->expects(self::never())->method('upsert');
-        $settings->expects(self::never())->method('updateSortOrder');
 
         try {
             (new LanguageManagementService($languages, $settings, createBoundary: static fn(callable $work): mixed => $work()))->createLanguage(
@@ -234,7 +231,6 @@ final class LanguageServiceInputContractTest extends TestCase
         $settings = $this->createMock(LanguageSettingsRepositoryInterface::class);
         $settings->method('getNextSortOrder')->willReturn(4);
         $settings->expects(self::once())->method('upsert')->with(11, TextDirectionEnum::Ltr, null, 4)->willReturn(false);
-        $settings->expects(self::never())->method('updateSortOrder');
 
         $this->expectException(LanguageUpdateFailedException::class);
 
@@ -253,7 +249,6 @@ final class LanguageServiceInputContractTest extends TestCase
             $settings->method('getByLanguageId')->willReturn(null);
             $settings->method('getNextSortOrder')->willReturn(4);
             $settings->expects(self::once())->method('upsert')->with(3, TextDirectionEnum::Ltr, null, 4)->willThrowException($failure);
-            $settings->expects(self::never())->method('updateSortOrder');
             $service = new LanguageManagementService($languages, $settings, createBoundary: static fn(callable $work): mixed => $work());
             try {
                 if ($create) {
@@ -290,7 +285,6 @@ final class LanguageServiceInputContractTest extends TestCase
             throw \Maatify\LanguageCore\Exception\LanguageStorageException::statementFailed('getNextSortOrder');
         });
         $settings->expects(self::never())->method('upsert');
-        $settings->expects(self::never())->method('updateSortOrder');
 
         try {
             (new LanguageManagementService($languages, $settings, createBoundary: static fn(callable $work): mixed => $work()))->createLanguage(

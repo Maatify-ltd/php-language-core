@@ -89,7 +89,6 @@ final class PdoInsertIdentityTest extends TestCase
         $settings = $this->createMock(LanguageSettingsRepositoryInterface::class);
         $settings->expects(self::once())->method('getNextSortOrder')->willReturn(8);
         $settings->expects(self::never())->method('upsert');
-        $settings->expects(self::never())->method('updateSortOrder');
 
         $this->expectException(LanguageStorageException::class);
         (new LanguageManagementService(new PdoLanguageRepository($pdo), $settings, createBoundary: static fn(callable $work): mixed => $work()))

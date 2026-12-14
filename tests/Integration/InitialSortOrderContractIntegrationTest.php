@@ -145,7 +145,6 @@ final class InitialSortOrderContractIntegrationTest extends MariaDbTestCase
         $seam = $this->createMock(LanguageSettingsRepositoryInterface::class);
         $seam->expects(self::once())->method('getNextSortOrder')->willReturnCallback($real->getNextSortOrder(...));
         $seam->expects(self::once())->method('upsert')->with(self::anything(), TextDirectionEnum::Ltr, null, 1)->willReturnCallback($real->upsert(...));
-        $seam->expects(self::never())->method('updateSortOrder');
         // A real settings constraint failure after the identity INSERT succeeded (installed before the registration opens).
         $this->refuseFirstSortPosition();
         try {

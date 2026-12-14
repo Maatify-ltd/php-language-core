@@ -47,29 +47,6 @@ final class PdoLanguageContextQueryIntegrationTest extends MariaDbTestCase
         self::assertNull($this->query->getByIdWithContext(-1));
     }
 
-    public function test_by_code_follows_the_column_collation_and_returns_the_stored_code(): void
-    {
-        $id = $this->addLanguage('Arabic (EG)', 'ar-EG');
-        $this->addSettings($id, 'rtl', null, 1);
-
-        $found = $this->query->getByCodeWithContext('AR-eg');
-
-        self::assertNotNull($found);
-        self::assertSame([$id, 'ar-EG', 'rtl'], [$found->id, $found->code, $found->direction]);
-        self::assertNull($this->query->getByCodeWithContext('ar'));
-        self::assertNull($this->query->getByCodeWithContext(''));
-    }
-
-    public function test_by_code_reads_a_language_without_settings_with_null_icon_and_direction(): void
-    {
-        $id = $this->addLanguage('Bare', 'ba');
-
-        $found = $this->query->getByCodeWithContext('ba');
-
-        self::assertNotNull($found);
-        self::assertSame([$id, null, null], [$found->id, $found->icon, $found->direction]);
-    }
-
     public function test_the_list_of_all_languages_is_ordered_by_position_with_languages_without_settings_last_then_by_id(): void
     {
         $bareLow = $this->addLanguage('Bare low id', 'b1');
@@ -88,26 +65,9 @@ final class PdoLanguageContextQueryIntegrationTest extends MariaDbTestCase
         self::assertSame([$first, $inactive, $second, $tie, $bareLow, $bareHigh], $ids);
     }
 
-    public function test_the_list_of_active_languages_leaves_out_the_inactive_ones_and_keeps_the_same_order(): void
-    {
-        $bare = $this->addLanguage('Bare', 'ba');
-        $second = $this->addLanguage('Second', 'sc');
-        $first = $this->addLanguage('First', 'fi');
-        $inactive = $this->addLanguage('Inactive', 'in', false);
-        $this->addSettings($second, 'ltr', null, 2);
-        $this->addSettings($first, 'rtl', 'f.svg', 1);
-        $this->addSettings($inactive, 'ltr', null, 0);
-
-        $items = $this->query->listActiveWithContext()->items;
-
-        self::assertSame([$first, $second, $bare], $this->ids($items), 'a language without settings is listed (last), an inactive one is not');
-        self::assertSame(['f.svg', 'rtl'], [$items[0]->icon, $items[0]->direction]);
-    }
-
-    public function test_the_lists_are_empty_collections_on_an_empty_registry(): void
+    public function test_the_list_is_an_empty_collection_on_an_empty_registry(): void
     {
         self::assertTrue($this->query->listAllWithContext()->isEmpty());
-        self::assertTrue($this->query->listActiveWithContext()->isEmpty());
     }
 
     /**

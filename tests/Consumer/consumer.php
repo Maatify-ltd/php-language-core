@@ -415,15 +415,13 @@ dropTables($fixture);
         check(!in_array('bare', codes_of($search->search(new LanguageSearchCriteria(requireSettings: true))), true) && in_array('bare', codes_of($search->search(new LanguageSearchCriteria())), true), 'requireSettings keeps only languages with a settings row');
         $sorted = array_map(static fn($language) => $language->code, $context->listAllWithContext()->items);
         check(end($sorted) === 'bare' && array_slice($sorted, 0, 4) === ['de', 'fr-FR', 'en', 'ar'], 'listAllWithContext is ordered by sort position with settings-less languages last: ' . implode(',', $sorted));
-        $activeSorted = array_map(static fn($language) => $language->code, $context->listActiveWithContext()->items);
-        check($activeSorted === ['de', 'en', 'ar', 'bare'], 'listActiveWithContext is the active languages by sort position, settings-less last: ' . implode(',', $activeSorted));
         check(codes_of($search->search(new LanguageSearchCriteria(isActive: true, order: LanguageSearchOrderEnum::BySortOrderThenId))) === ['de', 'en', 'ar', 'bare'], 'BySortOrderThenId puts languages without settings last');
     }
     // Only on success: an exceptional exit takes the single confirmed-disposal path of failClosed, never a local cleanup.
     $fixture->exec("DELETE FROM maa_language_core_languages WHERE code = 'bare'");
 
-    check($context->getByCodeWithContext('en')?->icon === 'flags/en.svg', 'context query returns the settings icon');
-    check($context->getByCodeWithContext('en')?->fallbackLanguageId === $ar, 'context query returns the stored fallback');
+    check($context->getByIdWithContext($en)?->icon === 'flags/en.svg', 'context query returns the settings icon');
+    check($context->getByIdWithContext($en)?->fallbackLanguageId === $ar, 'context query returns the stored fallback');
 
     // Transaction ownership: the service never opens or ends a transaction; the caller owns it.
     $pdo->beginTransaction();
@@ -559,7 +557,6 @@ dropTables($fixture);
     check(count($search->search(new LanguageSearchCriteria(isActive: true))) === $active(), 'a search of active languages returns every one');
     check(count($directory->listActive()) === $active(), 'listActive returns every active language');
     check(count($context->listAllWithContext()->items) === 2000, 'listAllWithContext returns every language');
-    check(count($context->listActiveWithContext()->items) === $active(), 'listActiveWithContext returns every active language');
     check($search->count(new LanguageSearchCriteria(isActive: true)) === $active(), 'count agrees with the search');
 }
 

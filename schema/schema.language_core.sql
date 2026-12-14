@@ -12,7 +12,7 @@
  * - Display order: `maa_language_core_language_settings.sort_order`,
  *   lower = earlier. One global sequence (no scope column), moved with
  *   maatify/php-persistence Ordering (moveSortOrder / getNextSortOrder)
- *   or set directly (updateSortOrder).
+ *   or set at creation (upsert's initial position).
  * - Uniqueness: one row per canonical `code`; one settings row per
  *   language (`language_id` is unique, `id` is the row identity).
  * - Foreign keys, both inside this Package only:

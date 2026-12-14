@@ -31,7 +31,7 @@ final class PdoLanguageSettingsRepositoryIntegrationTest extends MariaDbTestCase
         $id = $this->addLanguage('Arabic', 'ar');
 
         self::assertTrue($this->repository->upsert($id, TextDirectionEnum::Rtl, 'a.svg'));
-        self::assertTrue($this->repository->updateSortOrder($id, 7));
+        $this->pdo->exec('UPDATE maa_language_core_language_settings SET sort_order = 7 WHERE language_id = ' . $id);
         self::assertTrue($this->repository->upsert($id, TextDirectionEnum::Ltr, null));
 
         $settings = $this->repository->getByLanguageId($id);
@@ -115,32 +115,6 @@ final class PdoLanguageSettingsRepositoryIntegrationTest extends MariaDbTestCase
 
         self::assertNotNull($this->repository->getByLanguageId($kept));
         self::assertNull($this->repository->getByLanguageId($gone), 'ON DELETE CASCADE removed the settings');
-    }
-
-    public function test_each_update_changes_one_column_and_reports_a_match(): void
-    {
-        $id = $this->addLanguage('English', 'en');
-        $this->addSettings($id, 'ltr', 'e.svg', 3);
-
-        self::assertTrue($this->repository->updateDirection($id, TextDirectionEnum::Rtl));
-        self::assertTrue($this->repository->updateIcon($id, null));
-        self::assertTrue($this->repository->updateSortOrder($id, 9));
-
-        $settings = $this->repository->getByLanguageId($id);
-        self::assertNotNull($settings);
-        self::assertSame([TextDirectionEnum::Rtl, null, 9], [$settings->direction, $settings->icon, $settings->sortOrder]);
-        self::assertTrue($this->repository->updateDirection($id, TextDirectionEnum::Rtl), 'the same value still matched');
-    }
-
-    public function test_an_update_of_a_language_without_settings_reports_no_match(): void
-    {
-        $bare = $this->addLanguage('Bare', 'ba');
-
-        self::assertFalse($this->repository->updateDirection($bare, TextDirectionEnum::Rtl));
-        self::assertFalse($this->repository->updateIcon($bare, 'x.svg'));
-        self::assertFalse($this->repository->updateSortOrder($bare, 2));
-        self::assertFalse($this->repository->updateDirection(999, TextDirectionEnum::Rtl));
-        self::assertNull($this->repository->getByLanguageId($bare), 'an update never creates the row');
     }
 
     public function test_the_next_position_is_one_on_an_empty_table_and_one_past_the_maximum_otherwise(): void

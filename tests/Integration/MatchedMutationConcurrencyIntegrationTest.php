@@ -9,8 +9,8 @@ use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
- * Real concurrency GREEN for #1 (the historical RED stays in `tests/Diagnostics/MatchedMutationRaceProbe.php`): a
- * second process updates a settings row while another connection holds an uncommitted insert of that very target.
+ * Real concurrency GREEN for #1: a second process updates a language while another connection holds an uncommitted
+ * insert of that very target.
  * The locking lookup waits for the insert's outcome, so the result is decided by what is really there afterwards: the
  * update applies to a committed row (`true`, the requested value stored over the competitor's) and finds nothing after
  * a rollback (`false`, no row). It can no longer report success for a value that was never applied.
@@ -29,10 +29,10 @@ final class MatchedMutationConcurrencyIntegrationTest extends MariaDbTestCase
     #[DataProvider('outcomes')]
     public function test_the_update_waits_for_the_competing_insert_and_reports_what_is_really_there(string $isolation, bool $competitorCommits): void
     {
-        $id = $this->addLanguage('Target', 'tg');
+        $id = 4242;
         $competitor = IntegrationDatabase::another();
         $competitor->beginTransaction();
-        $competitor->exec('INSERT INTO maa_language_core_language_settings (language_id, direction, sort_order) VALUES (' . $id . ", 'ltr', 5)");
+        $competitor->exec('INSERT INTO maa_language_core_languages (id, name, code, is_active) VALUES (' . $id . ", 'Competitor', 'cp', 1)");
 
         $environment = [
             'PATH' => (string) getenv('PATH'),
@@ -54,7 +54,7 @@ final class MatchedMutationConcurrencyIntegrationTest extends MariaDbTestCase
             for ($i = 0; $i < 100 && $witness === null; ++$i) {
                 foreach (IntegrationDatabase::rows($this->pdo, 'SHOW FULL PROCESSLIST') as $thread) {
                     $statement = is_string($thread['Info'] ?? null) ? $thread['Info'] : '';
-                    if (stripos($statement, 'FOR UPDATE') !== false && stripos($statement, 'maa_language_core_language_settings') !== false) {
+                    if (stripos($statement, 'FOR UPDATE') !== false && stripos($statement, 'maa_language_core_languages') !== false) {
                         $witness = $statement;
                     }
                 }
@@ -83,10 +83,10 @@ final class MatchedMutationConcurrencyIntegrationTest extends MariaDbTestCase
         self::assertSame('', $errors);
         if ($competitorCommits) {
             self::assertSame('true', $output, 'the row exists after the commit, so the update is matched and applied');
-            self::assertSame(7, IntegrationDatabase::integer($this->pdo, 'SELECT sort_order FROM maa_language_core_language_settings WHERE language_id = ' . $id), 'the requested value, not the competitor\'s 5, is stored');
+            self::assertSame('Renamed', IntegrationDatabase::scalar($this->pdo, 'SELECT name FROM maa_language_core_languages WHERE id = ' . $id), 'the requested value, not the competitor\'s, is stored');
         } else {
             self::assertSame('false', $output, 'nothing exists after the rollback: no false success');
-            self::assertSame(0, IntegrationDatabase::integer($this->pdo, 'SELECT COUNT(*) FROM maa_language_core_language_settings WHERE language_id = ' . $id));
+            self::assertSame(0, IntegrationDatabase::integer($this->pdo, 'SELECT COUNT(*) FROM maa_language_core_languages WHERE id = ' . $id));
         }
     }
 }

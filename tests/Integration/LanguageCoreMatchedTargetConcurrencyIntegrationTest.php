@@ -6,7 +6,6 @@ namespace Maatify\LanguageCore\Tests\Integration;
 
 use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
-use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
 use Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner;
@@ -80,23 +79,12 @@ final class LanguageCoreMatchedTargetConcurrencyIntegrationTest extends MariaDbT
         });
     }
 
-    public function test_a_settings_row_deleted_by_another_transaction_is_reported_missing_not_matched(): void
-    {
-        $this->inRoot(function (): void {
-            $this->snapshotRead('SELECT direction FROM maa_language_core_language_settings WHERE language_id = ' . self::LANGUAGE_ID);
-            $this->connectionB->exec('DELETE FROM maa_language_core_language_settings WHERE language_id = ' . self::LANGUAGE_ID);
-
-            self::assertFalse((new PdoLanguageSettingsRepository($this->connectionA))->updateIcon(self::LANGUAGE_ID, null));
-        });
-    }
-
     public function test_an_existing_unchanged_language_is_still_a_match_inside_the_snapshot_transaction(): void
     {
         $this->inRoot(function (): void {
             $this->snapshotRead('SELECT name FROM maa_language_core_languages WHERE id = ' . self::LANGUAGE_ID);
 
             self::assertTrue((new PdoLanguageRepository($this->connectionA))->updateName(self::LANGUAGE_ID, self::NAME));
-            self::assertTrue((new PdoLanguageSettingsRepository($this->connectionA))->updateIcon(self::LANGUAGE_ID, null));
         });
     }
 

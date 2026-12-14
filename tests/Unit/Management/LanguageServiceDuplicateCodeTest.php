@@ -70,7 +70,6 @@ final class LanguageServiceDuplicateCodeTest extends TestCase
         $settings = $this->createMock(LanguageSettingsRepositoryInterface::class);
         $settings->expects(self::never())->method('getNextSortOrder');
         $settings->expects(self::never())->method('upsert');
-        $settings->expects(self::never())->method('updateSortOrder');
         $service = new LanguageManagementService($languages, $settings, createBoundary: static fn(callable $work): mixed => $work());
 
         try {

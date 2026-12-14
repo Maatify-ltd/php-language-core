@@ -80,7 +80,6 @@ final class LanguageCoreStoredRowValidationIntegrationTest extends MariaDbTestCa
             'getByCode' => static fn() => $languages->getByCode('zxw'),
             'listAll' => static fn() => $languages->listAll(),
             'getByIdWithContext' => static fn() => $context->getByIdWithContext(self::INVALID_ID),
-            'getByCodeWithContext' => static fn() => $context->getByCodeWithContext('zxw'),
             'listAllWithContext' => static fn() => $context->listAllWithContext(),
         ];
 
@@ -127,9 +126,7 @@ final class LanguageCoreStoredRowValidationIntegrationTest extends MariaDbTestCa
         $reads = [
             'listActiveForSelect' => static fn() => $directory->listActiveForSelect(),
             'getByIdWithContext' => static fn() => $context->getByIdWithContext(self::VALID_ID),
-            'getByCodeWithContext' => static fn() => $context->getByCodeWithContext('zxv'),
             'listAllWithContext' => static fn() => $context->listAllWithContext(),
-            'listActiveWithContext' => static fn() => $context->listActiveWithContext(),
             'getByLanguageId' => fn() => (new PdoLanguageSettingsRepository($this->pdo))->getByLanguageId(self::VALID_ID),
             'findActiveByCode' => static fn() => $directory->findActiveByCode('zxv'),
             'findDefaultActive' => static fn() => $directory->findDefaultActive(),

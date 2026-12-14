@@ -14,7 +14,7 @@ use Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner;
 use PDO;
 
 /**
- * The eight matched updates of the package, delegated to the shared persistence owner: a locking lookup of the target
+ * The five matched updates of the package, delegated to the shared persistence owner: a locking lookup of the target
  * by its unsigned INT identity, then (only when it exists) one UPDATE, settled by the persistence library. Nothing of
  * the matched-mutation engine is reimplemented here, and no SQL is sent before the library admitted the connection.
  *

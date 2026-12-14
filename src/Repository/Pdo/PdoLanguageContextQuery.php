@@ -14,7 +14,6 @@ use PDO;
  */
 final readonly class PdoLanguageContextQuery implements LanguageContextQueryInterface
 {
-    /** The joined read: a language with its optional settings row (the columns `LanguageRowMapper::language` reads). */
     private const SELECT_CONTEXT = '
             SELECT
                 l.id,
@@ -30,7 +29,6 @@ final readonly class PdoLanguageContextQuery implements LanguageContextQueryInte
             LEFT JOIN maa_language_core_language_settings s
                 ON s.language_id = l.id';
 
-    /** Settings-less languages last, then by sort position, then by id. */
     private const ORDER_BY_POSITION = '
             ORDER BY
                 CASE WHEN s.sort_order IS NULL THEN 1 ELSE 0 END ASC,
@@ -46,41 +44,18 @@ final readonly class PdoLanguageContextQuery implements LanguageContextQueryInte
 
     public function getByIdWithContext(int $id): ?LanguageDTO
     {
-        return $this->findOne('l.id = :id', ['id' => $id]);
-    }
+        $stmt = PdoStatements::prepare($this->pdo, self::SELECT_CONTEXT . ' WHERE l.id = :id LIMIT 1');
 
-    public function getByCodeWithContext(string $code): ?LanguageDTO
-    {
-        return $this->findOne('l.code = :code', ['code' => $code]);
-    }
-
-    public function listAllWithContext(): LanguageCollectionDTO
-    {
-        return $this->listOrdered('');
-    }
-
-    public function listActiveWithContext(): LanguageCollectionDTO
-    {
-        return $this->listOrdered(' WHERE l.is_active = 1');
-    }
-
-    /**
-     * @param array<string, int|string> $params
-     */
-    private function findOne(string $condition, array $params): ?LanguageDTO
-    {
-        $stmt = PdoStatements::prepare($this->pdo, self::SELECT_CONTEXT . ' WHERE ' . $condition . ' LIMIT 1');
-
-        PdoStatements::execute($stmt, $params);
+        PdoStatements::execute($stmt, ['id' => $id]);
 
         $row = PdoStatements::fetchRow($stmt);
 
         return $row === null ? null : LanguageRowMapper::language($row);
     }
 
-    private function listOrdered(string $where): LanguageCollectionDTO
+    public function listAllWithContext(): LanguageCollectionDTO
     {
-        $stmt = PdoStatements::query($this->pdo, self::SELECT_CONTEXT . $where . self::ORDER_BY_POSITION);
+        $stmt = PdoStatements::query($this->pdo, self::SELECT_CONTEXT . self::ORDER_BY_POSITION);
 
         return new LanguageCollectionDTO(array_map(LanguageRowMapper::language(...), PdoStatements::allRows($stmt)));
     }

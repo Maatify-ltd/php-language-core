@@ -27,10 +27,10 @@ use WeakMap;
  * $owner = LanguageCoreMatchedMutations::for($pdo)->owner();
  * $root = $owner->newTransaction();
  * try {
- *     $root->run(static function () use ($languages, $settings, $id): void {
+ *     $root->run(static function () use ($languages, $id): void {
  *         // Participating matched updates are called outside hostWork; raw reads and writes of the Host go inside it.
  *         $languages->updateName($id, 'English');
- *         $settings->updateSortOrder($id, 3);
+ *         $languages->setActive($id, true);
  *     });
  * } finally {
  *     $receipt = $root->settlement(); // read its host action before any further SQL on the connection
@@ -42,7 +42,7 @@ use WeakMap;
  * non-persistent `PDO` or `Pdo\Mysql` with the default statement class, multi-statements disabled at construction, a
  * stable session without raw aliases), its serialized use and its disposal.
  *
- * The plans of the eight matched updates need the connection's actual database name. It is read once, as trusted Host
+ * The plans of the five matched updates need the connection's actual database name. It is read once, as trusted Host
  * work inside the persistence resource scope of the first matched update (so after the library admitted the
  * connection), and then kept for the life of the connection together with the reusable plans: the Host must not change
  * the connection's default database afterwards. A Host that opens its own resource scope before the first matched
