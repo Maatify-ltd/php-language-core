@@ -87,59 +87,22 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
 
     public function getById(int $id): ?LanguageDTO
     {
-        LanguageCoreMatchedMutations::fence($this->pdo);
-        $sql = 'SELECT id, name, code, is_active, fallback_language_id, created_at, updated_at
-                FROM maa_language_core_languages WHERE id = :id LIMIT 1';
-
-        $stmt = PdoStatements::prepare($this->pdo, $sql);
-
-        PdoStatements::execute($stmt, ['id' => $id]);
-
-        $row = PdoStatements::fetchRow($stmt);
-        PdoStatements::closeCursor($stmt, 'language read cursor');
-        if ($row === null) {
-            return null;
-        }
-
-        return LanguageRowMapper::language($row);
+        return $this->identityBy('id', $id, false);
     }
 
     public function getByIdForUpdate(int $id): ?LanguageDTO
     {
-        LanguageCoreMatchedMutations::fence($this->pdo);
-        $sql = 'SELECT id, name, code, is_active, fallback_language_id, created_at, updated_at
-                FROM maa_language_core_languages WHERE id = :id LIMIT 1 FOR UPDATE';
-
-        $stmt = PdoStatements::prepare($this->pdo, $sql);
-
-        PdoStatements::execute($stmt, ['id' => $id]);
-
-        $row = PdoStatements::fetchRow($stmt);
-        PdoStatements::closeCursor($stmt, 'language read cursor');
-        if ($row === null) {
-            return null;
-        }
-
-        return LanguageRowMapper::language($row);
+        return $this->identityBy('id', $id, true);
     }
 
     public function getByCode(string $code): ?LanguageDTO
     {
-        LanguageCoreMatchedMutations::fence($this->pdo);
-        $sql = 'SELECT id, name, code, is_active, fallback_language_id, created_at, updated_at
-                FROM maa_language_core_languages WHERE code = :code LIMIT 1';
+        return $this->identityBy('code', $code, false);
+    }
 
-        $stmt = PdoStatements::prepare($this->pdo, $sql);
-
-        PdoStatements::execute($stmt, ['code' => $code]);
-
-        $row = PdoStatements::fetchRow($stmt);
-        PdoStatements::closeCursor($stmt, 'language read cursor');
-        if ($row === null) {
-            return null;
-        }
-
-        return LanguageRowMapper::language($row);
+    public function getByCodeForUpdate(string $code): ?LanguageDTO
+    {
+        return $this->identityBy('code', $code, true);
     }
 
     public function listAll(): LanguageCollectionDTO
@@ -330,6 +293,32 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
     private function duplicateCodeOrOriginal(\PDOException|LanguageStorageException $failure, string $code): \Throwable
     {
         return PdoStatements::isDuplicateKey($failure) ? new LanguageAlreadyExistsException($code, PdoStatements::driverErrorOf($failure)) : $failure;
+    }
+
+    /**
+     * The identity read shared by the id and code lookups: the retirement fence, one SELECT on a fixed identity column
+     * (with a fixed `FOR UPDATE` suffix for the locking reads, which rely on the caller's transaction), the cursor
+     * closed before the row is mapped.
+     *
+     * @param 'id'|'code' $column a fixed identity column chosen by the caller, never input
+     */
+    private function identityBy(string $column, int|string $value, bool $forUpdate): ?LanguageDTO
+    {
+        LanguageCoreMatchedMutations::fence($this->pdo);
+        $sql = 'SELECT id, name, code, is_active, fallback_language_id, created_at, updated_at
+                FROM maa_language_core_languages WHERE ' . $column . ' = :' . $column . ' LIMIT 1' . ($forUpdate ? ' FOR UPDATE' : '');
+
+        $stmt = PdoStatements::prepare($this->pdo, $sql);
+
+        PdoStatements::execute($stmt, [$column => $value]);
+
+        $row = PdoStatements::fetchRow($stmt);
+        PdoStatements::closeCursor($stmt, 'language read cursor');
+        if ($row === null) {
+            return null;
+        }
+
+        return LanguageRowMapper::language($row);
     }
 
     /**

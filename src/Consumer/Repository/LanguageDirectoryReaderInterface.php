@@ -11,12 +11,13 @@ use Maatify\LanguageCore\Exception\LanguageStorageException;
 /**
  * Consumer API of the language registry: the languages available to consumers (the ACTIVE ones) and the default
  * language chosen among them, without the Host querying `maa_language_core_languages` or
- * `maa_language_core_language_settings` itself. Read-only. `findActiveByCode`, `listActive` and `findDefaultActive`
- * return `LanguageDirectoryEntryDTO` (every entry carries the settings row when there is one); `listActiveForSelect`
+ * `maa_language_core_language_settings` itself. Read-only. `findActiveByCode`, `findActiveById`, `listActive` and
+ * `findDefaultActive` return `LanguageDirectoryEntryDTO` (every entry carries the settings row when there is one); `listActiveForSelect`
  * returns a `LanguageCollectionDTO` of `LanguageDTO` (with `direction` and `icon`, without `sortOrder`).
- * Reading a language of any state by id belongs to the Management side (`LanguageSearchReaderInterface::getById`).
+ * Reading a language of any state by id or code belongs to the Management side (`LanguageSearchReaderInterface::getById`
+ * and `getByCode`).
  *
- * A lookup that finds nothing returns `null`; an empty code cannot exist, so it finds nothing without a query. Failures are raised, never returned: with the connection in `ERRMODE_EXCEPTION` a database error is
+ * A lookup that finds nothing returns `null`; an empty code or an id below 1 cannot exist, so it finds nothing without a query. Failures are raised, never returned: with the connection in `ERRMODE_EXCEPTION` a database error is
  * the connection's own `PDOException`, unchanged; otherwise, and for a stored row that cannot be read as a language, it
  * is a `LanguageStorageException` (in `ERRMODE_WARNING` an exception that a Host error handler throws for the `E_WARNING` replaces it). Exact table: the Package Reference, Failure Handling.
  */
@@ -31,6 +32,14 @@ interface LanguageDirectoryReaderInterface
      * @throws LanguageStorageException
      */
     public function findActiveByCode(string $code): ?LanguageDirectoryEntryDTO;
+
+    /**
+     * The ACTIVE language with that id, the same entry `findActiveByCode` returns for its code (the settings row when
+     * there is one). Returns `null` for no match, an inactive match or an id below 1 (without a query).
+     *
+     * @throws LanguageStorageException
+     */
+    public function findActiveById(int $id): ?LanguageDirectoryEntryDTO;
 
     /**
      * Every active language, ordered by id ascending. The registry has no declared maximum, so the whole set is returned, never cut off or refused.

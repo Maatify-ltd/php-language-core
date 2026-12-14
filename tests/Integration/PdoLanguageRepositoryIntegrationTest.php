@@ -147,6 +147,36 @@ final class PdoLanguageRepositoryIntegrationTest extends MariaDbTestCase
         self::assertSame('English', $this->repository->getById($id)?->name);
     }
 
+    public function test_get_by_code_for_update_reads_the_same_row_as_get_by_code_and_holds_its_lock_inside_the_callers_transaction(): void
+    {
+        $id = $this->repository->create('English', 'en-GB', true, null);
+        $other = IntegrationDatabase::another();
+        $other->exec('SET SESSION innodb_lock_wait_timeout = 1');
+
+        $this->pdo->beginTransaction();
+        try {
+            $locked = $this->repository->getByCodeForUpdate('EN-gb');
+            self::assertNotNull($locked);
+            self::assertEquals($this->repository->getByCode('en-GB'), $locked, 'same identity row and mapping as getByCode');
+            self::assertSame('en-GB', $locked->code, 'the stored spelling');
+            self::assertNull($this->repository->getByCodeForUpdate('en'));
+            self::assertNull($this->repository->getByCodeForUpdate(''));
+            self::assertTrue($this->pdo->inTransaction(), 'the caller still owns its transaction');
+
+            try {
+                $other->exec("UPDATE maa_language_core_languages SET name = 'Blocked' WHERE id = " . $id);
+                self::fail('The row must be locked by the caller\'s transaction.');
+            } catch (PDOException $e) {
+                self::assertSame(1205, IntegrationDatabase::driverCode($e), 'lock wait timeout');
+            }
+        } finally {
+            $this->pdo->rollBack();
+        }
+
+        $other->exec("UPDATE maa_language_core_languages SET name = 'Free' WHERE id = " . $id);
+        self::assertSame('Free', $this->repository->getById($id)?->name, 'the lock ended with the caller\'s rollback');
+    }
+
     public function test_list_all_returns_every_language_by_id_and_an_empty_collection_when_there_is_none(): void
     {
         self::assertTrue($this->repository->listAll()->isEmpty());

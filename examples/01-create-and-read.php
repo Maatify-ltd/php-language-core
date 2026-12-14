@@ -53,9 +53,14 @@ echo 'arabic: ' . ($entry->code ?? 'missing') . ' ' . ($entry->direction ?? '-')
 echo 'active: ' . implode(',', array_map(static fn($language): string => $language->code, $directory->listActive())) . PHP_EOL; // en,ar
 echo 'default: ' . ($directory->findDefaultActive()->code ?? 'none') . PHP_EOL;                                                 // en
 
-// Boundary: an inactive language is found by id but not by code; an unknown id reads as null.
+// Each lookup takes either identity: the same entry by id or by code (code equality follows the column collation).
+echo 'ar by id = by code: ' . var_export($directory->findActiveById($arabic) == $directory->findActiveByCode('AR'), true) . PHP_EOL; // true
+
+// Boundary: the Consumer lookups see only active languages; the Management lookups see any state; unknown reads as null.
 echo 'fr by code: ' . var_export($directory->findActiveByCode('fr') !== null, true) . PHP_EOL;                                  // false
+echo 'fr active by id: ' . var_export($directory->findActiveById($french) !== null, true) . PHP_EOL;                         // false
 echo 'fr by id: ' . var_export($search->getById($french)?->fallbackLanguageId === $english, true) . PHP_EOL;                  // true
+echo 'fr by code, any state: ' . var_export($search->getByCode('fr')?->id === $french, true) . PHP_EOL;                      // true
 echo 'unknown: ' . var_export($search->getById(999999) === null, true) . PHP_EOL;                                             // true
 
 if (
@@ -63,7 +68,12 @@ if (
     || array_map(static fn($language): string => $language->code, $directory->listActive()) !== ['en', 'ar']
     || $directory->findDefaultActive()?->code !== 'en'
     || $directory->findActiveByCode('fr') !== null
+    || $directory->findActiveById($french) !== null
+    || $directory->findActiveById($arabic) != $directory->findActiveByCode('AR')
+    || $directory->findActiveById($arabic)?->code !== 'ar'
     || $search->getById($french)?->fallbackLanguageId !== $english
+    || $search->getByCode('fr') != $search->getById($french)
+    || $search->getByCode('fr')?->isActive !== false
     || $search->getById(999999) !== null
 ) {
     fwrite(STDERR, 'Example 01 did not produce the documented results.' . PHP_EOL);

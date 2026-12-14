@@ -78,8 +78,10 @@ final class LanguageCoreStoredRowValidationIntegrationTest extends MariaDbTestCa
                 return $languages->getByIdForUpdate(self::INVALID_ID);
             },
             'getByCode' => static fn() => $languages->getByCode('zxw'),
+            'getByCodeForUpdate' => static fn() => $languages->getByCodeForUpdate('zxw'),
             'listAll' => static fn() => $languages->listAll(),
             'getByIdWithContext' => static fn() => $context->getByIdWithContext(self::INVALID_ID),
+            'getByCodeWithContext' => static fn() => $context->getByCodeWithContext('ZXW'),
             'listAllWithContext' => static fn() => $context->listAllWithContext(),
         ];
 
@@ -128,7 +130,12 @@ final class LanguageCoreStoredRowValidationIntegrationTest extends MariaDbTestCa
             'getByIdWithContext' => static fn() => $context->getByIdWithContext(self::VALID_ID),
             'listAllWithContext' => static fn() => $context->listAllWithContext(),
             'getByLanguageId' => fn() => (new PdoLanguageSettingsRepository($this->pdo))->getByLanguageId(self::VALID_ID),
+            'getByLanguageCode' => fn() => (new PdoLanguageSettingsRepository($this->pdo))->getByLanguageCode('zxv'),
+            'getByCodeWithContext' => static fn() => $context->getByCodeWithContext('zxv'),
             'findActiveByCode' => static fn() => $directory->findActiveByCode('zxv'),
+            'findActiveById' => static fn() => $directory->findActiveById(self::VALID_ID),
+            'search.getByCode' => static fn() => $search->getByCode('zxv'),
+            'search codes' => static fn() => $search->search(new LanguageSearchCriteria(codes: ['zxv'])),
             'findDefaultActive' => static fn() => $directory->findDefaultActive(),
             'listActive' => static fn() => $directory->listActive(),
             'search.getById' => static fn() => $search->getById(self::VALID_ID),

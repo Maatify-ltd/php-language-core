@@ -72,6 +72,15 @@ interface LanguageRepositoryInterface
     public function getByCode(string $code): ?LanguageDTO;
 
     /**
+     * Same as getByCode() but takes a row lock (`SELECT ... FOR UPDATE`), with the same code equality.
+     * Must be called inside a transaction the caller owns, as for getByIdForUpdate(); this method opens,
+     * commits or rolls back nothing. A miss returns `null`; any gap or next-key lock the database takes
+     * for a missing code follows the unique code index and the isolation level, and is not claimed to
+     * match the primary-key lookup of getByIdForUpdate().
+     */
+    public function getByCodeForUpdate(string $code): ?LanguageDTO;
+
+    /**
      * All languages ordered by id; an empty collection only when there are none.
      */
     public function listAll(): LanguageCollectionDTO;

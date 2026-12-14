@@ -84,12 +84,16 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
             return null;
         }
 
-        $statement = PdoStatements::prepare($this->pdo, LanguageDirectorySql::SELECT . ' WHERE l.id = :id LIMIT 1');
-        PdoStatements::execute($statement, ['id' => $id]);
+        return $this->entryBy('id', $id);
+    }
 
-        $row = PdoStatements::fetchRow($statement);
+    public function getByCode(string $code): ?LanguageDirectoryEntryDTO
+    {
+        if ($code === '') {
+            return null;
+        }
 
-        return $row === null ? null : LanguageRowMapper::directoryEntry($row);
+        return $this->entryBy('code', $code);
     }
 
     public function count(LanguageSearchCriteria $criteria): int
@@ -106,5 +110,20 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
         }
 
         return PdoStatements::integer($row['n'] ?? null, 'maa_language_core_languages', 0);
+    }
+
+    /**
+     * The entry of any state whose identity column equals the bound value: one statement.
+     *
+     * @param 'id'|'code' $column a fixed identity column chosen by the caller, never input
+     */
+    private function entryBy(string $column, int|string $value): ?LanguageDirectoryEntryDTO
+    {
+        $statement = PdoStatements::prepare($this->pdo, LanguageDirectorySql::SELECT . ' WHERE l.' . $column . ' = :' . $column . ' LIMIT 1');
+        PdoStatements::execute($statement, [$column => $value]);
+
+        $row = PdoStatements::fetchRow($statement);
+
+        return $row === null ? null : LanguageRowMapper::directoryEntry($row);
     }
 }

@@ -24,6 +24,7 @@ final class LanguageSearchCriteriaTest extends TestCase
         $criteria = new LanguageSearchCriteria();
 
         self::assertSame([], $criteria->ids);
+        self::assertSame([], $criteria->codes);
         self::assertNull($criteria->code);
         self::assertNull($criteria->codeContains);
         self::assertNull($criteria->nameContains);
@@ -71,6 +72,11 @@ final class LanguageSearchCriteriaTest extends TestCase
             'empty code fragment' => [['codeContains' => ''], 'code fragment'],
             'empty name fragment' => [['nameContains' => ''], 'name fragment'],
             'empty text' => [['text' => ''], 'text'],
+            'codes not a list' => [['codes' => [1 => 'en']], 'codes'],
+            'codes with an empty member' => [['codes' => ['en', '']], 'codes'],
+            'codes with an integer member' => [['codes' => ['en', 12]], 'codes'],
+            'codes with a null member' => [['codes' => [null]], 'codes'],
+            'codes with invalid UTF-8' => [['codes' => ["\xC3\x28"]], 'codes'],
         ];
     }
 
@@ -85,6 +91,22 @@ final class LanguageSearchCriteriaTest extends TestCase
             self::assertInstanceOf(LanguageCoreExceptionInterface::class, $e);
             self::assertStringContainsString($field, $e->getMessage());
         }
+    }
+
+    public function test_codes_are_the_last_constructor_parameter_and_are_kept_exactly_as_supplied(): void
+    {
+        $parameters = (new \ReflectionMethod(LanguageSearchCriteria::class, '__construct'))->getParameters();
+        $last = end($parameters);
+        self::assertInstanceOf(\ReflectionParameter::class, $last);
+        self::assertSame('codes', $last->getName());
+        self::assertSame([], $last->getDefaultValue());
+
+        $supplied = ['EN', ' en ', '0123', '1e2', 'e%n_', 'ar-EG', 'en', 'ß', str_repeat('x', 300), 'EN'];
+        $criteria = new LanguageSearchCriteria(ids: [2], code: 'ar', codes: $supplied);
+        self::assertSame($supplied, $criteria->codes, 'no trim, case folding, numeric conversion, truncation or deduplication');
+        self::assertSame([2], $criteria->ids);
+        self::assertSame('ar', $criteria->code);
+        self::assertCount(70000, (new LanguageSearchCriteria(codes: array_fill(0, 70000, 'en')))->codes, 'no declared count cap');
     }
 
     public function test_the_registry_has_no_declared_maximum_so_any_number_of_ids_is_accepted(): void

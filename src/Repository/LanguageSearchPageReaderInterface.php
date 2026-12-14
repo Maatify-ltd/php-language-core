@@ -13,7 +13,7 @@ use Maatify\PhpPersistence\Pagination\DTO\PageResultDTO;
 /**
  * The paged read of the language registry, for a list that must not load the whole match (private integration record).
  * It is a contract of its own, apart from `LanguageSearchReaderInterface`, so the consumers of the whole-set reads
- * (`search`, `count`, `getById`) neither depend on `maatify/php-persistence`'s page types nor have to implement a read
+ * (`search`, `count`, `getById`, `getByCode`) neither depend on `maatify/php-persistence`'s page types nor have to implement a read
  * they do not use. The registry has no declared maximum; a page limit is not a registry limit.
  */
 interface LanguageSearchPageReaderInterface

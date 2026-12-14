@@ -73,10 +73,14 @@ final class LanguageDirectorySql
     }
 
     /**
-     * Keeps ordinary id lists as named placeholders. Beyond the native parameter budget (all filters plus the two
-     * page bindings), the same ids are bound as one integer JSON array and tested by IN over JSON_TABLE. This is a
-     * representation switch, not an input cap; duplicates never multiply rows. Count and data share this predicate,
-     * whatever the caller's prepare mode. Packet, memory and server resource limits still apply.
+     * Keeps ordinary id and code lists as named placeholders. When the two lists together exceed the native parameter
+     * budget (all filters plus the two page bindings), each non-empty list is bound as one JSON array and tested by IN
+     * over JSON_TABLE: the ids as integers, the codes as JSON strings unquoted to `utf8mb4` text of the full length,
+     * which compares as a coercible value under the code column's own collation, exactly as a bound code does. When
+     * both lists are JSON, each is read through its own DISTINCT derived table, which MySQL and MariaDB materialize
+     * instead of merging: two merged JSON_TABLE semi-joins would be joined to each other first, a cross product of the
+     * two lists. This is a representation switch, not an input cap; duplicates never multiply rows. Count and data
+     * share this predicate, whatever the caller's prepare mode. Packet, memory and server resource limits still apply.
      *
      * @return array{0: string, 1: array<string, string|int|null>} the WHERE clause (empty or starting with `WHERE`) and its parameters
      */
@@ -120,18 +124,32 @@ final class LanguageDirectorySql
             $conditions[] = 's.language_id IS NOT NULL';
         }
 
+        $listed = count($criteria->ids) + count($criteria->codes);
+        $json = $listed > self::NATIVE_PARAMETER_LIMIT - self::PAGE_PARAMETERS - count($parameters);
+        $bothJson = $json && $criteria->ids !== [] && $criteria->codes !== [];
+
+        if ($criteria->codes !== []) {
+            if ($json) {
+                array_unshift($conditions, $bothJson
+                    ? 'l.code IN (SELECT code FROM (SELECT DISTINCT JSON_UNQUOTE(codes_json.code) AS code FROM JSON_TABLE(:codes_json, \'$[*]\' COLUMNS (code JSON PATH \'$\')) AS codes_json) AS codes_filter)'
+                    : 'l.code IN (SELECT JSON_UNQUOTE(codes_filter.code) FROM JSON_TABLE(:codes_json, \'$[*]\' COLUMNS (code JSON PATH \'$\')) AS codes_filter)');
+                $parameters = ['codes_json' => json_encode($criteria->codes, JSON_THROW_ON_ERROR)] + $parameters;
+            } else {
+                [$placeholders, $codes] = self::placeholders('code_item', $criteria->codes);
+                array_unshift($conditions, 'l.code IN (' . $placeholders . ')');
+                $parameters = $codes + $parameters;
+            }
+        }
+
         if ($criteria->ids !== []) {
-            if (count($criteria->ids) > self::NATIVE_PARAMETER_LIMIT - self::PAGE_PARAMETERS - count($parameters)) {
-                array_unshift($conditions, 'l.id IN (SELECT id FROM JSON_TABLE(:ids_json, \'$[*]\' COLUMNS (id BIGINT PATH \'$\')) AS ids_filter)');
+            if ($json) {
+                array_unshift($conditions, $bothJson
+                    ? 'l.id IN (SELECT id FROM (SELECT DISTINCT ids_json.id FROM JSON_TABLE(:ids_json, \'$[*]\' COLUMNS (id BIGINT PATH \'$\')) AS ids_json) AS ids_filter)'
+                    : 'l.id IN (SELECT id FROM JSON_TABLE(:ids_json, \'$[*]\' COLUMNS (id BIGINT PATH \'$\')) AS ids_filter)');
                 $parameters = ['ids_json' => json_encode($criteria->ids, JSON_THROW_ON_ERROR)] + $parameters;
             } else {
-                $placeholders = [];
-                $ids = [];
-                foreach ($criteria->ids as $position => $id) {
-                    $placeholders[] = ':id' . $position;
-                    $ids['id' . $position] = $id;
-                }
-                array_unshift($conditions, 'l.id IN (' . implode(', ', $placeholders) . ')');
+                [$placeholders, $ids] = self::placeholders('id', $criteria->ids);
+                array_unshift($conditions, 'l.id IN (' . $placeholders . ')');
                 $parameters = $ids + $parameters;
             }
         }
@@ -147,6 +165,25 @@ final class LanguageDirectorySql
             LanguageSearchOrderEnum::BySortOrderThenId => 'ORDER BY CASE WHEN s.sort_order IS NULL THEN 1 ELSE 0 END ASC, s.sort_order ASC, l.id ASC',
             LanguageSearchOrderEnum::BySortOrderThenName => 'ORDER BY CASE WHEN s.sort_order IS NULL THEN 1 ELSE 0 END ASC, s.sort_order ASC, l.name ASC, l.id ASC',
         };
+    }
+
+    /**
+     * One named placeholder per list member (`:<prefix><position>`), in input order.
+     *
+     * @template T of int|string
+     * @param list<T> $values
+     * @return array{0: string, 1: array<string, T>}
+     */
+    private static function placeholders(string $prefix, array $values): array
+    {
+        $names = [];
+        $bound = [];
+        foreach ($values as $position => $value) {
+            $names[] = ':' . $prefix . $position;
+            $bound[$prefix . $position] = $value;
+        }
+
+        return [implode(', ', $names), $bound];
     }
 
     /**

@@ -44,22 +44,32 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
     public function getByLanguageId(int $languageId): ?LanguageSettingsDTO
     {
         LanguageCoreMatchedMutations::fence($this->pdo);
-        $sql = 'SELECT language_id, direction, icon, sort_order
+
+        return $this->settingsRow(
+            'SELECT language_id, direction, icon, sort_order
                 FROM maa_language_core_language_settings
                 WHERE language_id = :language_id
-                LIMIT 1';
+                LIMIT 1',
+            ['language_id' => $languageId],
+        );
+    }
 
-        $stmt = PdoStatements::prepare($this->pdo, $sql);
-
-        PdoStatements::execute($stmt, ['language_id' => $languageId]);
-
-        $row = PdoStatements::fetchRow($stmt);
-        PdoStatements::closeCursor($stmt, 'settings read cursor');
-        if ($row === null) {
+    public function getByLanguageCode(string $code): ?LanguageSettingsDTO
+    {
+        LanguageCoreMatchedMutations::fence($this->pdo);
+        if ($code === '') {
             return null;
         }
 
-        return LanguageRowMapper::settings($row);
+        return $this->settingsRow(
+            'SELECT s.language_id, s.direction, s.icon, s.sort_order
+                FROM maa_language_core_language_settings s
+                INNER JOIN maa_language_core_languages l
+                    ON l.id = s.language_id
+                WHERE l.code = :code
+                LIMIT 1',
+            ['code' => $code],
+        );
     }
 
     public function upsert(
@@ -125,6 +135,26 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
         }
 
         return $sortOrder;
+    }
+
+    /**
+     * Runs one fixed settings SELECT and maps its row; the cursor is closed before the result is returned.
+     *
+     * @param array<string, int|string> $parameters
+     */
+    private function settingsRow(string $sql, array $parameters): ?LanguageSettingsDTO
+    {
+        $stmt = PdoStatements::prepare($this->pdo, $sql);
+
+        PdoStatements::execute($stmt, $parameters);
+
+        $row = PdoStatements::fetchRow($stmt);
+        PdoStatements::closeCursor($stmt, 'settings read cursor');
+        if ($row === null) {
+            return null;
+        }
+
+        return LanguageRowMapper::settings($row);
     }
 
     /**

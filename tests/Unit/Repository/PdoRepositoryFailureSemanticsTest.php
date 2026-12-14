@@ -8,8 +8,10 @@ use Maatify\LanguageCore\Exception\LanguageAlreadyExistsException;
 use Maatify\LanguageCore\Exception\LanguageCoreExceptionInterface;
 use Maatify\LanguageCore\Exception\LanguageCoreInvalidArgumentException;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
+use Maatify\LanguageCore\Consumer\Repository\Pdo\PdoLanguageDirectoryReader;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageContextQuery;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
+use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSearchReader;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\PhpPersistence\Ordering\Exception\OrderingExecutionException;
 use Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException;
@@ -76,10 +78,15 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
             'create' => static fn() => $languages->create('N', 'c', true, null),
             'getById' => static fn() => $languages->getById(1),
             'getByCode' => static fn() => $languages->getByCode('c'),
+            'getByCodeForUpdate' => static fn() => $languages->getByCodeForUpdate('c'),
             'listAll' => static fn() => $languages->listAll(),
             'listActiveForSelect' => static fn() => (new \Maatify\LanguageCore\Consumer\Repository\Pdo\PdoLanguageDirectoryReader($pdo))->listActiveForSelect(),
+            'findActiveById' => static fn() => (new \Maatify\LanguageCore\Consumer\Repository\Pdo\PdoLanguageDirectoryReader($pdo))->findActiveById(1),
+            'search getByCode' => static fn() => (new \Maatify\LanguageCore\Repository\Pdo\PdoLanguageSearchReader($pdo))->getByCode('c'),
             'getByLanguageId' => static fn() => $settings->getByLanguageId(1),
+            'getByLanguageCode' => static fn() => $settings->getByLanguageCode('c'),
             'getByIdWithContext' => static fn() => $context->getByIdWithContext(1),
+            'getByCodeWithContext' => static fn() => $context->getByCodeWithContext('c'),
             'listAllWithContext' => static fn() => $context->listAllWithContext(),
         ];
 
@@ -101,9 +108,33 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         $pdo = $this->createStub(PDO::class);
         $pdo->method('prepare')->willReturn($statement);
 
-        $this->expectException(LanguageStorageException::class);
+        foreach (self::singleRowLookups($pdo) as $name => $call) {
+            try {
+                $call();
+                self::fail($name . ': a failed execute must raise, never read as no row.');
+            } catch (LanguageStorageException) {
+                self::addToAssertionCount(1);
+            }
+        }
+    }
 
-        (new PdoLanguageRepository($pdo))->getById(1);
+    /**
+     * The single-row lookups by id or code, including the five id/code reads that complete the public read surface.
+     *
+     * @return array<string, callable(): mixed>
+     */
+    private static function singleRowLookups(PDO $pdo): array
+    {
+        return [
+            'getById' => static fn() => (new PdoLanguageRepository($pdo))->getById(1),
+            'getByLanguageId' => static fn() => (new PdoLanguageSettingsRepository($pdo))->getByLanguageId(1),
+            'getByIdWithContext' => static fn() => (new PdoLanguageContextQuery($pdo))->getByIdWithContext(1),
+            'R1 findActiveById' => static fn() => (new PdoLanguageDirectoryReader($pdo))->findActiveById(1),
+            'R2 getByCode' => static fn() => (new PdoLanguageSearchReader($pdo))->getByCode('en'),
+            'R3 getByCodeWithContext' => static fn() => (new PdoLanguageContextQuery($pdo))->getByCodeWithContext('en'),
+            'R4 getByLanguageCode' => static fn() => (new PdoLanguageSettingsRepository($pdo))->getByLanguageCode('en'),
+            'R6 getByCodeForUpdate' => static fn() => (new PdoLanguageRepository($pdo))->getByCodeForUpdate('en'),
+        ];
     }
 
     public function test_a_stored_row_that_cannot_be_read_raises_instead_of_being_skipped(): void
@@ -206,14 +237,10 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         $pdo = $this->createStub(PDO::class);
         $pdo->method('prepare')->willReturnCallback(fn() => $this->statement(errorCode: 'HY000'));
 
-        foreach ([
-            static fn() => (new PdoLanguageRepository($pdo))->getById(1),
-            static fn() => (new PdoLanguageSettingsRepository($pdo))->getByLanguageId(1),
-            static fn() => (new PdoLanguageContextQuery($pdo))->getByIdWithContext(1),
-        ] as $call) {
+        foreach (self::singleRowLookups($pdo) as $name => $call) {
             try {
                 $call();
-                self::fail('Expected LanguageStorageException.');
+                self::fail($name . ': expected LanguageStorageException, never a null result.');
             } catch (LanguageStorageException) {
                 self::addToAssertionCount(1);
             }
@@ -398,6 +425,130 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
 
         self::assertStringContainsString('moveSortOrder', $failure->getMessage());
         self::assertInstanceOf(TransactionExecutionException::class, $failure->getPrevious());
+    }
+
+    /** @return array<string, array{callable(PDO): mixed, string, array<string, int|string>, bool}> */
+    public static function identityLookups(): array
+    {
+        $directory = static fn(PDO $pdo) => new \Maatify\LanguageCore\Consumer\Repository\Pdo\PdoLanguageDirectoryReader($pdo);
+        $search = static fn(PDO $pdo) => new \Maatify\LanguageCore\Repository\Pdo\PdoLanguageSearchReader($pdo);
+
+        return [
+            'R1 findActiveById' => [static fn(PDO $pdo) => $directory($pdo)->findActiveById(7), 'WHERE l.id = :id AND l.is_active = 1 LIMIT 1', ['id' => 7], false],
+            'findActiveByCode' => [static fn(PDO $pdo) => $directory($pdo)->findActiveByCode('en-GB'), 'WHERE l.code = :code AND l.is_active = 1 LIMIT 1', ['code' => 'en-GB'], false],
+            'R2 search getByCode' => [static fn(PDO $pdo) => $search($pdo)->getByCode('0123'), 'WHERE l.code = :code LIMIT 1', ['code' => '0123'], false],
+            'search getById' => [static fn(PDO $pdo) => $search($pdo)->getById(7), 'WHERE l.id = :id LIMIT 1', ['id' => 7], false],
+            'R3 getByCodeWithContext' => [static fn(PDO $pdo) => (new PdoLanguageContextQuery($pdo))->getByCodeWithContext('ar'), 'WHERE l.code = :code LIMIT 1', ['code' => 'ar'], false],
+            'getByIdWithContext' => [static fn(PDO $pdo) => (new PdoLanguageContextQuery($pdo))->getByIdWithContext(7), 'WHERE l.id = :id LIMIT 1', ['id' => 7], false],
+            'R4 getByLanguageCode' => [static fn(PDO $pdo) => (new PdoLanguageSettingsRepository($pdo))->getByLanguageCode('ar'), 'WHERE l.code = :code', ['code' => 'ar'], true],
+            'getByLanguageId' => [static fn(PDO $pdo) => (new PdoLanguageSettingsRepository($pdo))->getByLanguageId(7), 'WHERE language_id = :language_id', ['language_id' => 7], true],
+            'R6 getByCodeForUpdate' => [static fn(PDO $pdo) => (new PdoLanguageRepository($pdo))->getByCodeForUpdate('ar'), 'WHERE code = :code LIMIT 1 FOR UPDATE', ['code' => 'ar'], true],
+            'getByIdForUpdate' => [static fn(PDO $pdo) => (new PdoLanguageRepository($pdo))->getByIdForUpdate(7), 'WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => 7], true],
+            'getByCode' => [static fn(PDO $pdo) => (new PdoLanguageRepository($pdo))->getByCode('ar'), 'WHERE code = :code LIMIT 1', ['code' => 'ar'], true],
+            'getById' => [static fn(PDO $pdo) => (new PdoLanguageRepository($pdo))->getById(7), 'WHERE id = :id LIMIT 1', ['id' => 7], true],
+        ];
+    }
+
+    /**
+     * @param callable(PDO): mixed $lookup
+     * @param array<string, int|string> $parameters
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('identityLookups')]
+    public function test_each_id_and_code_lookup_is_one_statement_with_its_fixed_predicate_and_the_value_bound(callable $lookup, string $predicate, array $parameters, bool $closesCursor): void
+    {
+        $statement = $this->createMock(PDOStatement::class);
+        $statement->expects(self::once())->method('execute')->with($parameters)->willReturn(true);
+        $statement->method('fetch')->willReturn(false);
+        $statement->method('errorCode')->willReturn('00000');
+        if ($closesCursor) {
+            $statement->expects(self::once())->method('closeCursor')->willReturn(true);
+        } else {
+            $statement->method('closeCursor')->willReturn(true);
+        }
+        $pdo = $this->createMock(PDO::class);
+        $sql = null;
+        $pdo->expects(self::once())->method('prepare')->willReturnCallback(static function (string $prepared) use (&$sql, $statement): PDOStatement {
+            $sql = $prepared;
+
+            return $statement;
+        });
+        foreach (['query', 'exec', 'beginTransaction', 'commit', 'rollBack'] as $method) {
+            $pdo->expects(self::never())->method($method);
+        }
+
+        self::assertNull($lookup($pdo), 'a miss is null');
+        self::assertIsString($sql);
+        self::assertStringContainsString($predicate, $sql);
+        self::assertStringEndsWith(str_contains($predicate, 'FOR UPDATE') ? 'FOR UPDATE' : 'LIMIT 1', rtrim($sql));
+        self::assertStringNotContainsString(str_contains($predicate, 'code') ? ':id' : ':code', $sql, 'one identity predicate, no lookup of the other key');
+    }
+
+    public function test_the_code_settings_lookup_joins_the_identity_and_the_id_lookup_does_not(): void
+    {
+        $sql = [];
+        $pdo = $this->createStub(PDO::class);
+        $pdo->method('prepare')->willReturnCallback(function (string $prepared) use (&$sql): PDOStatement {
+            $sql[] = $prepared;
+
+            return $this->statement();
+        });
+        $settings = new PdoLanguageSettingsRepository($pdo);
+        $settings->getByLanguageId(1);
+        $settings->getByLanguageCode('en');
+        self::assertCount(2, $sql);
+        self::assertStringNotContainsString('JOIN', $sql[0]);
+        self::assertStringContainsString('INNER JOIN maa_language_core_languages l', $sql[1]);
+        self::assertStringContainsString('ON l.id = s.language_id', $sql[1]);
+    }
+
+    public function test_an_impossible_id_or_an_empty_code_finds_nothing_without_a_statement_except_the_locking_code_read(): void
+    {
+        $pdo = $this->createMock(PDO::class);
+        foreach (['prepare', 'query', 'exec', 'beginTransaction', 'commit', 'rollBack'] as $method) {
+            $pdo->expects(self::never())->method($method);
+        }
+        $directory = new \Maatify\LanguageCore\Consumer\Repository\Pdo\PdoLanguageDirectoryReader($pdo);
+        self::assertNull($directory->findActiveById(0));
+        self::assertNull($directory->findActiveById(-1));
+        self::assertNull((new \Maatify\LanguageCore\Repository\Pdo\PdoLanguageSearchReader($pdo))->getByCode(''));
+        self::assertNull((new PdoLanguageContextQuery($pdo))->getByCodeWithContext(''));
+        self::assertNull((new PdoLanguageSettingsRepository($pdo))->getByLanguageCode(''));
+
+        $locking = $this->createMock(PDO::class);
+        $locking->expects(self::once())->method('prepare')->willReturn($this->statement());
+        self::assertNull((new PdoLanguageRepository($locking))->getByCodeForUpdate(''), 'no new empty-input fast path in the locking counterpart');
+    }
+
+    public function test_a_required_cursor_close_failure_of_a_found_row_is_a_storage_failure_not_a_result(): void
+    {
+        $language = ['id' => 1, 'name' => 'English', 'code' => 'en', 'is_active' => 1, 'fallback_language_id' => null, 'created_at' => '2026-01-01 00:00:00', 'updated_at' => null];
+        $settingsRow = ['language_id' => 1, 'direction' => 'ltr', 'icon' => '', 'sort_order' => 1];
+        foreach ([
+            'getByCodeForUpdate' => [$language, static fn(PDO $pdo) => (new PdoLanguageRepository($pdo))->getByCodeForUpdate('en')],
+            'getByLanguageCode' => [$settingsRow, static fn(PDO $pdo) => (new PdoLanguageSettingsRepository($pdo))->getByLanguageCode('en')],
+        ] as $name => [$row, $lookup]) {
+            $statement = $this->createStub(PDOStatement::class);
+            $statement->method('execute')->willReturn(true);
+            $statement->method('errorCode')->willReturn('00000');
+            $statement->method('fetch')->willReturnOnConsecutiveCalls($row, false);
+            $statement->method('closeCursor')->willReturn(false);
+            $pdo = $this->createStub(PDO::class);
+            $pdo->method('prepare')->willReturn($statement);
+            try {
+                $lookup($pdo);
+                self::fail($name . ' must raise when its cursor cannot be closed');
+            } catch (LanguageStorageException $failure) {
+                self::assertStringContainsString('cursor', $failure->getMessage(), $name);
+            }
+        }
+    }
+
+    public function test_the_code_settings_lookup_keeps_the_raw_icon_and_direction(): void
+    {
+        $pdo = $this->pdoReturning(['language_id' => 4, 'direction' => 'rtl', 'icon' => '', 'sort_order' => 3], 'prepare');
+        $found = (new PdoLanguageSettingsRepository($pdo))->getByLanguageCode('ar');
+        self::assertNotNull($found);
+        self::assertSame([4, \Maatify\LanguageCore\Enum\TextDirectionEnum::Rtl, '', 3], [$found->languageId, $found->direction, $found->icon, $found->sortOrder]);
     }
 
     private function storageFailureOf(callable $operation): LanguageStorageException

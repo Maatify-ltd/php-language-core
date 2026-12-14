@@ -58,12 +58,12 @@ final class LanguageSearchReaderIntegrationTest extends MariaDbTestCase
         parent::tearDown();
     }
 
-    public function test_the_reader_is_the_contract_with_exactly_search_count_and_get_by_id_and_no_pagination(): void
+    public function test_the_reader_is_the_contract_with_exactly_search_count_get_by_id_and_get_by_code_and_no_pagination(): void
     {
         self::assertInstanceOf(LanguageSearchReaderInterface::class, $this->reader);
         $methods = array_map(static fn(\ReflectionMethod $m): string => $m->getName(), (new \ReflectionClass(LanguageSearchReaderInterface::class))->getMethods());
         sort($methods);
-        self::assertSame(['count', 'getById', 'search'], $methods, 'the contract of this stage: count, getById and search (the paged read is added in a later stage of #1148)');
+        self::assertSame(['count', 'getByCode', 'getById', 'search'], $methods, 'the whole-set reads and the two single-language lookups; the paged read is its own contract');
         self::assertNotContains('page', get_class_methods($this->reader));
         self::assertFalse(class_exists('Maatify\\LanguageCore\\DTO\\LanguageDirectoryPageDTO'));
     }
@@ -101,6 +101,14 @@ final class LanguageSearchReaderIntegrationTest extends MariaDbTestCase
             'settings required' => [['ids' => [self::A, self::B, self::C, self::D], 'requireSettings' => true], [self::A, self::B, self::C]],
             'filters are combined with AND' => [['ids' => [self::A, self::B, self::C, self::D], 'isActive' => true, 'direction' => TextDirectionEnum::Ltr, 'requireSettings' => true], [self::B]],
             'nothing matches' => [['code' => 'zx-none'], []],
+            'codes alone, in any order and case, no duplicate rows' => [['codes' => ['ZXFR', 'zxar', 'zxar', 'zx-none']], [self::A, self::C]],
+            'codes AND ids' => [['ids' => [self::A, self::B], 'codes' => ['zxar', 'zxfr']], [self::A]],
+            'codes AND the scalar code' => [['code' => 'zxen', 'codes' => ['zxar', 'zxen']], [self::B]],
+            'codes AND a disjoint scalar code' => [['code' => 'zxfr', 'codes' => ['zxar', 'zxen']], []],
+            'codes AND active and settings' => [['codes' => ['zxar', 'zxfr', 'zxbr'], 'isActive' => true, 'requireSettings' => true], [self::A]],
+            'codes AND text and direction' => [['codes' => ['zxar', 'zxen'], 'text' => 'ZX', 'direction' => TextDirectionEnum::Ltr], [self::B]],
+            'codes are equality, not a fragment or wildcard' => [['codes' => ['zx', 'zx%', 'zxa_', '%']], []],
+            'an empty codes list omits the filter' => [['ids' => [self::A, self::D], 'codes' => []], [self::A, self::D]],
         ];
     }
 
@@ -138,6 +146,52 @@ final class LanguageSearchReaderIntegrationTest extends MariaDbTestCase
             self::assertSame($ids, array_map(static fn($entry) => $entry->id, $page->data));
             self::assertSame($codes, array_map(static fn($entry) => $entry->code, $page->data));
         }
+    }
+
+    public function test_a_codes_list_keeps_stored_spelling_order_count_and_page_and_compares_literal_text(): void
+    {
+        $this->language(self::D + 40, 'ZX Numeric', '123', true, null);
+        $this->language(self::D + 41, 'ZX Regional', 'zx-GB', true, null);
+        $this->language(self::D + 42, 'ZX Accented', 'zxé', true, null);
+        $ours = [self::A, self::B, self::C, self::D, self::D + 40, self::D + 41, self::D + 42];
+        foreach ([
+            [['123'], [self::D + 40]],
+            [['0123', '123.0', '1e2', '123 0'], []],
+            [['ZX-gb', 'zx-gb', 'ZX-GB'], [self::D + 41]],
+            [['ZXE', 'zx-GB-x'], [self::D + 42]],
+            [[str_repeat('zxar', 10)], []],
+        ] as [$codes, $expected]) {
+            $criteria = new LanguageSearchCriteria(ids: $ours, codes: $codes, order: LanguageSearchOrderEnum::ByCode);
+            $entries = $this->reader->search($criteria);
+            self::assertSame($expected, array_map(static fn($entry) => $entry->id, $entries), json_encode($codes, JSON_THROW_ON_ERROR));
+            self::assertSame(count($expected), $this->reader->count($criteria));
+            foreach ($entries as $entry) {
+                self::assertSame($this->reader->getById($entry->id)?->code, $entry->code, 'the stored spelling is returned');
+            }
+        }
+
+        $criteria = new LanguageSearchCriteria(codes: ['zxen', 'ZXAR', 'zxfr', 'zxbr', 'zxar'], order: LanguageSearchOrderEnum::BySortOrderThenId);
+        self::assertSame([self::B, self::C, self::A, self::D], array_map(static fn($entry) => $entry->id, $this->reader->search($criteria)), 'the criteria order, not the list order');
+        $page = $this->reader->searchPage($criteria, new PageRequest(page: 2, perPage: 2, sortBy: 'code', sortDirection: 'ASC'));
+        self::assertSame([4, 2, 2], [$page->filtered, $page->page, $page->totalPages]);
+        self::assertSame(['zxen', 'zxfr'], array_map(static fn($entry) => $entry->code, $page->data));
+    }
+
+    public function test_get_by_code_is_the_same_entry_as_get_by_id_in_any_state(): void
+    {
+        $this->settings(self::D + 0, 'rtl', '', 9);
+        foreach ([[self::A, 'ZXAR'], [self::B, 'zxen'], [self::C, 'zxFR'], [self::D, 'zxbr']] as [$id, $code]) {
+            $byCode = $this->reader->getByCode($code);
+            self::assertNotNull($byCode);
+            self::assertEquals($this->reader->getById($id), $byCode);
+            self::assertSame($this->reader->getById($id)?->jsonSerialize(), $byCode->jsonSerialize());
+        }
+        self::assertFalse($this->reader->getByCode('zxfr')?->isActive, 'an inactive language is found');
+        self::assertSame([null, true], [$this->reader->getByCode('zxbr')?->icon, $this->reader->getByCode('zxbr')?->hasSettings()], 'an empty icon is normalized as by getById');
+        self::assertSame('zxar', $this->reader->getByCode('ZXAR')?->code, 'the stored spelling');
+        self::assertNull($this->reader->getByCode('zx-none'));
+        self::assertNull($this->reader->getByCode('zx%'));
+        self::assertNull($this->reader->getByCode(''));
     }
 
     public function test_the_text_filter_is_name_or_code_and_the_fragment_filters_are_independent(): void
@@ -285,9 +339,16 @@ final class LanguageSearchReaderIntegrationTest extends MariaDbTestCase
     {
         $this->language(self::D + 51, '', 'zxbad2', true, null);
 
+        try {
+            $this->reader->getById(self::D + 51);
+            self::fail('getById must raise for an unreadable row');
+        } catch (LanguageStorageException) {
+            self::addToAssertionCount(1);
+        }
+
         $this->expectException(LanguageStorageException::class);
 
-        $this->reader->getById(self::D + 51);
+        $this->reader->getByCode('ZXBAD2');
     }
 
     public function test_a_failing_statement_is_the_connections_exception_or_a_storage_exception_by_error_mode(): void
@@ -298,6 +359,8 @@ final class LanguageSearchReaderIntegrationTest extends MariaDbTestCase
                 'search' => fn() => $reader->search(new LanguageSearchCriteria()),
                 'count' => fn() => $reader->count(new LanguageSearchCriteria()),
                 'getById' => fn() => $reader->getById(1),
+                'getByCode' => fn() => $reader->getByCode('en'),
+                'codes' => fn() => $reader->count(new LanguageSearchCriteria(codes: ['en'])),
             ];
 
             foreach ($reads as $name => $read) {

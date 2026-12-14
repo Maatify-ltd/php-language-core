@@ -60,6 +60,11 @@ final class RacingLanguageRepository implements LanguageRepositoryInterface
         return $found;
     }
 
+    public function getByCodeForUpdate(string $code): ?LanguageDTO
+    {
+        return $this->inner->getByCodeForUpdate($code);
+    }
+
     public function listAll(): LanguageCollectionDTO
     {
         return $this->inner->listAll();
