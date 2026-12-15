@@ -552,21 +552,6 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         self::assertSame([4, \Maatify\LanguageCore\Enum\TextDirectionEnum::Rtl, '', 3], [$found->languageId, $found->direction, $found->icon, $found->sortOrder]);
     }
 
-    private function storageFailureOf(callable $operation): LanguageStorageException
-    {
-        try {
-            $operation();
-        } catch (LanguageStorageException $failure) {
-            self::assertInstanceOf(LanguageCoreExceptionInterface::class, $failure);
-            self::assertNotNull($failure->getPrevious(), 'The cause the library reported is kept.');
-            self::assertNotInstanceOf(PDOException::class, $failure->getPrevious(), 'No driver error is invented.');
-
-            return $failure;
-        }
-
-        self::fail('Expected LanguageStorageException.');
-    }
-
     /**
      * @template T of \Throwable
      * @param class-string<T> $class
