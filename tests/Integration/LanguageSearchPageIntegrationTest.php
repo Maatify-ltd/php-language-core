@@ -305,9 +305,9 @@ final class LanguageSearchPageIntegrationTest extends MariaDbTestCase
         self::assertSame([null, null, null], [$page->data[0]->direction, $page->data[0]->icon, $page->data[0]->sortOrder]);
     }
 
-    public function test_a_failing_statement_is_the_connections_exception_or_a_storage_exception_by_error_mode(): void
+    public function test_a_failing_statement_is_the_connections_exception_or_the_paginators_exception_by_error_mode(): void
     {
-        foreach ([PDO::ERRMODE_EXCEPTION => \PDOException::class, PDO::ERRMODE_SILENT => LanguageStorageException::class] as $mode => $expected) {
+        foreach ([PDO::ERRMODE_EXCEPTION => \PDOException::class, PDO::ERRMODE_SILENT => PaginationExecutionException::class] as $mode => $expected) {
             $reader = new PdoLanguageSearchReader(IntegrationDatabase::informationSchema($mode));
 
             try {
@@ -320,9 +320,9 @@ final class LanguageSearchPageIntegrationTest extends MariaDbTestCase
                     self::assertSame(\PDOException::class, $e::class, 'the connection\'s own exception, unchanged');
                     self::assertNull($e->getPrevious());
                 } else {
-                    // The paginator keeps no driver error to hand over, so the cause is its own exception, never an invented PDOException.
-                    self::assertInstanceOf(PaginationExecutionException::class, $e->getPrevious());
-                    self::assertStringContainsString('searchPage', $e->getMessage());
+                    // PaginationExecutionException propagates directly; no LanguageStorageException wrapper.
+                    self::assertInstanceOf(PaginationExecutionException::class, $e, 'the paginator\'s exception propagates directly');
+                    self::assertNull($e->getPrevious(), 'no driver error is invented');
                 }
             }
         }

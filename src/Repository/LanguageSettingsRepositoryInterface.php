@@ -18,24 +18,18 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
 /**
  * Persistence of language presentation settings (table `maa_language_core_language_settings`).
  *
- * Failures are raised, never returned, as described in `LanguageRepositoryInterface`: the connection's `PDOException` in
- * `ERRMODE_EXCEPTION`, `LanguageStorageException` in the other modes (in `ERRMODE_WARNING` a Host error handler that turns the `E_WARNING` into
- * an exception supplies the exception itself) and for a stored row that cannot be read.
- * `moveSortOrder()` and `getNextSortOrder()` follow the same rule: a statement that fails on a connection that does not
- * throw raises `LanguageStorageException` whose previous exception is the `maatify/php-persistence` execution exception
- * (the library does not expose the driver's error, so none is invented). The matched updates of the settings row keep
- * the genuine first failure and decide from the persistence evidence (a library-detected or driver-returned failure is a
- * `LanguageStorageException` with the real library exception as previous; an external or unattributed Throwable escapes
- * unchanged). A move that fails after one of its statements
+ * Ordinary read/upsert failures follow `LanguageRepositoryInterface`: the connection's own PDOException propagates
+ * unchanged when thrown; a statement reported failed without throwing raises LanguageStorageException, as does an
+ * unreadable stored row. In ERRMODE_WARNING a throwing Host error handler supplies the original throwable. In
+ * moveSortOrder() and getNextSortOrder(), actual maatify/php-persistence execution exceptions propagate directly,
+ * with no package wrapper; native PDO and Host throwables still escape unchanged. A returned next position outside
+ * signed INT column capacity raises LanguageStorageException (no previous) after the shared next-position read and
+ * before any subsequent write; PHP integer exhaustion inside the shared engine raises OrderingExecutionException
+ * first. A move that fails after one of its statements
  * ran is undone on a best-effort basis (its own transaction is rolled back, or the savepoint inside the caller's transaction
  * is rolled back to). Stable Persistence preserves the original throwable when secondary cleanup fails;
  * this does not prove rollback succeeded or the connection is reusable.
- * A server that ended the caller's transaction (deadlock, lock timeout) cannot be undone. The update
- * operations report whether a target settings row matched (`true` also when nothing changed, `false` when the language
- * has no settings row). They run through the shared `maatify/php-persistence`
- * matched-mutation owner (a settled locking lookup, then one UPDATE only when the row exists), which closes the former
- * zero-row-update window of F07 (PR #9 merged, #1 closed); a raw caller-owned transaction is refused, the Host's
- * root is used instead (Package Reference, Matched updates and connection qualification).
+ * A server that ended the caller's transaction (deadlock, lock timeout) cannot be undone.
  */
 interface LanguageSettingsRepositoryInterface
 {
@@ -74,18 +68,21 @@ interface LanguageSettingsRepositoryInterface
      * case nothing changed. Inside a Host transaction, an initial locking-read miss returns before creating an operation
      * savepoint. A target-update miss after the mutation window requires confirmed rollback to and release of that
      * savepoint; an owned `false` requires confirmed rollback. A failed mandatory settlement raises and does not
-     * prove connection reusability. `$newSortOrder` must be at least 1. A database error is the connection's `PDOException` in
-     * `ERRMODE_EXCEPTION` and a `LanguageStorageException` in the other modes (see the interface description for the undo).
+     * prove connection reusability. `$newSortOrder` must be at least 1. A database error is the connection's
+     * `PDOException` in `ERRMODE_EXCEPTION` and the `maatify/php-persistence` execution exception propagated directly
+     * in the other modes (no package wrapper; see the interface description for the undo).
      */
     public function moveSortOrder(int $languageId, int $newSortOrder): bool;
 
     /**
      * `MAX(sort_order) + 1`, or `1` when the table is empty, delegated to `maatify/php-persistence`. A plain read that
-     * takes no lock. A database error is the connection's `PDOException` in `ERRMODE_EXCEPTION` and a
-     * `LanguageStorageException` in the other modes. A next position outside the signed INT column range raises
-     * `LanguageStorageException` before a caller starts writing. On 64-bit PHP this capacity failure has no previous
-     * exception; on 32-bit PHP the persistence engine rejects PHP integer exhaustion first and its execution
-     * exception remains the previous exception. This is a storage limit, not a maximum number of languages.
+     * takes no lock. A database or statement error propagates as the connection's own `PDOException` in
+     * `ERRMODE_EXCEPTION`, or as the `maatify/php-persistence` execution exception (`OrderingExecutionException`)
+     * directly in the other modes (no package wrapper; no previous exception is invented). A next position outside the
+     * signed INT column capacity raises `LanguageStorageException` (the local capacity guard; no previous exception) on
+     * 64-bit PHP before any subsequent write. On 32-bit PHP, PHP integer exhaustion inside the shared engine raises
+     * `OrderingExecutionException` before the local guard fires. This is a storage limit, not a maximum number of
+     * languages.
      */
     public function getNextSortOrder(): int;
 

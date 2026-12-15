@@ -4,22 +4,25 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Tests\Unit\Exception;
 
-use LogicException;
 use Maatify\Exceptions\Enum\ErrorCategoryEnum;
 use Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum;
 use Maatify\LanguageCore\Exception\LanguageAlreadyExistsException;
 use Maatify\LanguageCore\Exception\LanguageCoreErrorPolicy;
+use Maatify\LanguageCore\Exception\LanguageCoreErrorPolicyException;
 use Maatify\LanguageCore\Exception\LanguageCoreExceptionInterface;
 use Maatify\LanguageCore\Exception\LanguageCoreInvalidArgumentException;
 use Maatify\LanguageCore\Exception\LanguageCreateFailedException;
 use Maatify\LanguageCore\Exception\LanguageInvalidFallbackException;
 use Maatify\LanguageCore\Exception\LanguageNotFoundException;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
+use Maatify\LanguageCore\Exception\LanguageCoreConflictException;
 use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Throwable;
+use Maatify\Exceptions\Contracts\ApiAwareExceptionInterface;
+use Maatify\Exceptions\Exception\MaatifyException;
 
 /**
  * The package exceptions and their error policy (Unit): each exception keeps its error code, category, HTTP status and
@@ -45,6 +48,7 @@ final class PackageExceptionsTest extends TestCase
             'storage: ordering statement failed' => [LanguageStorageException::statementFailed('getNextSortOrder'), 'LANGUAGE_STORAGE_FAILED', 'SYSTEM', 500, false, 'Language storage operation failed (getNextSortOrder).'],
             'storage: unreadable row' => [LanguageStorageException::unreadableRow('maa_language_core_languages'), 'LANGUAGE_STORAGE_FAILED', 'SYSTEM', 500, false, 'A stored row of "maa_language_core_languages" cannot be read as a language record.'],
             'invalid argument' => [new LanguageCoreInvalidArgumentException('ids', 'bad'), 'INVALID_ARGUMENT', 'VALIDATION', 400, true, 'Invalid ids: bad.'],
+            'error policy invalid' => [new LanguageCoreErrorPolicyException('Error code "LANGUAGE_NOT_FOUND" is not allowed for category "SYSTEM" in LanguageCore policy.'), 'LANGUAGE_ERROR_POLICY_INVALID', 'SYSTEM', 500, false, 'Error code "LANGUAGE_NOT_FOUND" is not allowed for category "SYSTEM" in LanguageCore policy.'],
         ];
     }
 
@@ -70,6 +74,62 @@ final class PackageExceptionsTest extends TestCase
         self::assertNull(LanguageStorageException::statementFailed('update')->getPrevious());
     }
 
+    public function test_already_exists_keeps_conflict_category_and_409_when_its_previous_is_an_api_aware_system_exception(): void
+    {
+        $previous = LanguageStorageException::statementFailed('update');
+        self::assertInstanceOf(ApiAwareExceptionInterface::class, $previous, 'LanguageStorageException is SYSTEM/500 and ApiAwareExceptionInterface');
+
+        // E22-01 BASE regression (narrow execution against BASE 10622f6c2d9e in an isolated worktree, 2026-12-16):
+        // `new LanguageAlreadyExistsException('en', $previous)` with a SYSTEM/500 LanguageStorageException previous
+        // → category SYSTEM, HTTP 500 (RED — DefaultEscalationPolicy escalated CONFLICT to SYSTEM when the previous
+        // exception was ApiAwareExceptionInterface with SYSTEM severity). HEAD GREEN: CONFLICT/409 preserved below.
+        // The anonymous structural control demonstrates the same DefaultEscalationPolicy escalation path directly.
+        $red = new class ('', 0, $previous) extends LanguageCoreConflictException {
+            protected function defaultErrorCode(): \Maatify\Exceptions\Contracts\ErrorCodeInterface
+            {
+                return \Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum::LanguageAlreadyExists;
+            }
+        };
+        self::assertSame('SYSTEM', $red->getCategory()->getValue(), 'RED: DefaultEscalationPolicy escalates CONFLICT to SYSTEM when previous is SYSTEM/500');
+        self::assertSame(500, $red->getHttpStatus(), 'RED: status escalates to 500');
+
+        // GREEN (E22-01 fix): LanguageAlreadyExistsEscalationPolicy keeps CONFLICT/409 regardless of previous severity.
+        $exception = new LanguageAlreadyExistsException('en', $previous);
+
+        self::assertSame('CONFLICT', $exception->getCategory()->getValue(), 'GREEN: noop policy preserves CONFLICT regardless of previous severity');
+        self::assertSame(409, $exception->getHttpStatus(), 'GREEN: 409 is preserved regardless of previous HTTP status');
+        self::assertSame($previous, $exception->getPrevious());
+    }
+
+    public function test_constructing_a_package_exception_with_a_mismatched_code_raises_a_policy_exception(): void
+    {
+        // E22-02 BASE regression (same isolated worktree 10622f6c2d9e, 2026-12-16): the anonymous SYSTEM subclass
+        // with LanguageNotFound override raised LogicException (RED — no LanguageCoreErrorPolicyException at BASE).
+        // HEAD GREEN: LanguageCoreErrorPolicyException raised with SYSTEM/500 and LANGUAGE_ERROR_POLICY_INVALID code.
+        // E22-02: MaatifyException::validateErrorCodeOverride calls the injected LanguageCoreErrorPolicy.
+        // LanguageNotFound (NOT_FOUND) is not allowed for a SYSTEM exception; the policy raises LanguageCoreErrorPolicyException
+        // (before E22-02 this was LogicException — a non-package, non-API-aware exception).
+        try {
+            new class ('', 0, null, \Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum::LanguageNotFound) extends \Maatify\LanguageCore\Exception\LanguageCoreSystemException {
+                protected function defaultErrorCode(): \Maatify\Exceptions\Contracts\ErrorCodeInterface
+                {
+                    return \Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum::LanguageStorageFailed;
+                }
+            };
+            self::fail('Expected LanguageCoreErrorPolicyException for a SYSTEM exception with a NOT_FOUND override code.');
+        } catch (LanguageCoreErrorPolicyException $e) {
+            self::assertSame('LANGUAGE_ERROR_POLICY_INVALID', $e->getErrorCode()->getValue());
+            self::assertSame('SYSTEM', $e->getCategory()->getValue());
+            self::assertSame(500, $e->getHttpStatus());
+            self::assertFalse($e->isSafe());
+            self::assertFalse($e->isRetryable());
+            self::assertInstanceOf(LanguageCoreExceptionInterface::class, $e);
+            self::assertInstanceOf(MaatifyException::class, $e, 'policy exception is on the common Maatify hierarchy');
+            self::assertStringContainsString('LANGUAGE_NOT_FOUND', $e->getMessage(), 'diagnostic: rejected code named in message');
+            self::assertStringContainsString('SYSTEM', $e->getMessage(), 'diagnostic: target category named in message');
+        }
+    }
+
     public function test_every_error_code_belongs_to_exactly_one_category_of_the_policy(): void
     {
         $policy = LanguageCoreErrorPolicy::instance();
@@ -81,7 +141,7 @@ final class PackageExceptionsTest extends TestCase
                 try {
                     $policy->validate($code, $category);
                     $accepted[] = $category->value;
-                } catch (LogicException) {
+                } catch (LanguageCoreErrorPolicyException) {
                     // not allowed in this category
                 }
             }
@@ -92,7 +152,7 @@ final class PackageExceptionsTest extends TestCase
 
     public function test_the_policy_names_the_code_and_the_category_when_it_refuses_a_pair(): void
     {
-        $this->expectException(LogicException::class);
+        $this->expectException(LanguageCoreErrorPolicyException::class);
         $this->expectExceptionMessage('Error code "LANGUAGE_NOT_FOUND" is not allowed for category "SYSTEM" in LanguageCore policy.');
 
         LanguageCoreErrorPolicy::instance()->validate(LanguageCoreErrorCodeEnum::LanguageNotFound, ErrorCategoryEnum::SYSTEM);

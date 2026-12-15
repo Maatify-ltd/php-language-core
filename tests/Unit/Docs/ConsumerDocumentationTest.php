@@ -428,7 +428,7 @@ final class ConsumerDocumentationTest extends TestCase
             self::assertStringContainsString('`getErrorCode()->getValue()`', $text);
             self::assertStringContainsString('`INVALID_ARGUMENT`', $text);
             self::assertStringContainsString('shared `Maatify\\Exceptions\\Enum\\ErrorCodeEnum`', $text);
-            self::assertStringContainsString('marker declares no error-code methods', $text);
+            self::assertStringContainsString('declares no error-code methods', $text);
         }
         self::assertStringNotContainsString('`getErrorCode()` returns the package error code (`LanguageCoreErrorCodeEnum`', $guide);
     }
@@ -515,14 +515,15 @@ final class ConsumerDocumentationTest extends TestCase
         self::assertStringContainsString('rows written between two page reads can move between pages', $pageContract);
         self::assertStringNotContainsString('(anything else falls back to `sort_order` ascending)', $guide);
 
-        self::assertStringContainsString('previous exception is the paginator\'s `PaginationExecutionException`', $pageContract);
-        self::assertStringContainsString('`searchPage`', substr($reference, (int) strpos($reference, '| A database error on a statement or a read')));
-        self::assertStringContainsString('`PaginationExecutionException`, which carries no driver error', $reference);
+        self::assertStringContainsString('`PaginationExecutionException` directly (no package wrapper', $pageContract);
+
+        self::assertMatchesRegularExpression('/\| `searchPage`[^\n]*no package wrapper/', $reference, 'The searchPage table row must state direct propagation with no package wrapper.');
+        self::assertStringContainsString('`PaginationExecutionException`', $reference);
 
         self::assertMatchesRegularExpression('/\| A read that ends with an error code instead[^\n]*`searchPage`[^\n]*`PaginationExecutionException`/', $reference, 'The fetch row must say what searchPage keeps as the cause.');
 
         $storage = self::read('src/Exception/LanguageStorageException.php');
-        self::assertStringContainsString('except `searchPage`, whose previous exception is the paginator\'s `PaginationExecutionException`', $storage);
+        self::assertStringContainsString('Actual `maatify/php-persistence` execution failures during pagination and sort-order operations', $storage);
         $register = self::read('docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md');
         self::assertMatchesRegularExpression('/\| 25 \|[^\n]*`searchPage`[^\n]*`PaginationExecutionException`/', $register);
 

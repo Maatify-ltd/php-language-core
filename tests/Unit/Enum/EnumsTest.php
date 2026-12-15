@@ -57,6 +57,7 @@ final class EnumsTest extends TestCase
             'LanguageCreateFailed' => 'LANGUAGE_CREATE_FAILED',
             'LanguageUpdateFailed' => 'LANGUAGE_UPDATE_FAILED',
             'LanguageStorageFailed' => 'LANGUAGE_STORAGE_FAILED',
+            'LanguageErrorPolicyInvalid' => 'LANGUAGE_ERROR_POLICY_INVALID',
         ];
 
         $actual = [];

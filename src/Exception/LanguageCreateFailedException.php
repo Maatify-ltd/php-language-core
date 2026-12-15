@@ -9,8 +9,9 @@ use Maatify\Exceptions\Contracts\ErrorCodeInterface;
 
 /**
  * `LanguageManagementService::createLanguage` received no positive id from the repository's `create`. The PDO
- * implementation never returns one (a failed insert raises), so this reaches a caller only through another
- * implementation of the contract. System category, error code `LANGUAGE_CREATE_FAILED`.
+ * implementation never returns one (a failed insert raises), so this reaches a caller through another implementation
+ * of the contract or through a custom `createBoundary` whose return is non-positive. System category, error code
+ * `LANGUAGE_CREATE_FAILED`.
  */
 final class LanguageCreateFailedException extends LanguageCoreSystemException
 {

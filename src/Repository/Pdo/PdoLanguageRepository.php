@@ -60,16 +60,47 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
                 VALUES (:name, :code, :is_active, :fallback_language_id)';
 
         $stmt = PdoStatements::prepare($this->pdo, $sql);
+        $parameters = [
+            'name' => $name,
+            'code' => $code,
+            'is_active' => $isActive ? 1 : 0,
+            'fallback_language_id' => $fallbackLanguageId,
+        ];
+
+        // Read the mode before execute so a handler cannot change it between the execute and the check.
+        $errMode = $this->pdo->getAttribute(\PDO::ATTR_ERRMODE);
 
         try {
-            PdoStatements::execute($stmt, [
-                'name' => $name,
-                'code' => $code,
-                'is_active' => $isActive ? 1 : 0,
-                'fallback_language_id' => $fallbackLanguageId,
-            ]);
-        } catch (\PDOException|LanguageStorageException $e) {
-            throw $this->duplicateCodeOrOriginal($e, $code);
+            $executed = $stmt->execute($parameters);
+        } catch (\PDOException $e) {
+            // Only classify as a duplicate when the connection is in EXCEPTION mode (the driver threw, not a handler),
+            // the exception itself carries the 23000/1062 pair, and the statement's fresh errorInfo confirms the same
+            // pair. Any failure of the confirmation step preserves the original exception unchanged.
+            if ($errMode === \PDO::ERRMODE_EXCEPTION && PdoStatements::isDuplicateKeyRaw($e->errorInfo ?? [])) {
+                // Separate the evidence check (inside try/catch) from the domain-exception throw (outside it):
+                // any Throwable the confirmation step produces — including a LanguageAlreadyExistsException
+                // thrown by an externally supplied statement — must not replace $e.
+                $confirmed = false;
+                try {
+                    $confirmed = PdoStatements::isDuplicateKeyRaw($stmt->errorInfo());
+                } catch (\Throwable) {
+                    // Confirmation step threw; preserve $e unchanged.
+                }
+                if ($confirmed) {
+                    throw new LanguageAlreadyExistsException($code, $e);
+                }
+            }
+
+            throw $e;
+        }
+
+        if ($executed === false) {
+            // ERRMODE_SILENT or ERRMODE_WARNING returned false: classify from the statement's fresh errorInfo directly.
+            $info = $stmt->errorInfo();
+            if (PdoStatements::isDuplicateKeyRaw($info)) {
+                throw new LanguageAlreadyExistsException($code, PdoStatements::driverError($info));
+            }
+            throw LanguageStorageException::statementFailed('execute', PdoStatements::driverError($info));
         }
 
         // Outside the duplicate classification: the INSERT already succeeded, so a close failure is never a duplicate code.
@@ -133,58 +164,52 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
         $owner = $gate->owner();
         $operation = PdoMatchedUpdate::operation();
 
-        try {
-            // One resource scope holds the named lock across the locking reads and the matched UPDATE (Basic outside a
-            // root, subordinate inside the Host's root). The lock is acquired and released only by trusted Host work.
-            return $owner->scope(function (PdoMatchedMutationOwner $scope) use ($id, $fallbackLanguageId, $name, $gate, $operation): ?bool {
-                $gate->adoptSchema($scope);
-                $plan = $gate->plan(self::TABLE, 'id', self::WRITABLE);
-                $scope->hostWork(fn(): null => $this->acquireFallbackLock($name));
+        // One resource scope holds the named lock across the locking reads and the matched UPDATE (Basic outside a
+        // root, subordinate inside the Host's root). The lock is acquired and released only by trusted Host work.
+        return $owner->scope(function (PdoMatchedMutationOwner $scope) use ($id, $fallbackLanguageId, $name, $gate, $operation): ?bool {
+            $gate->adoptSchema($scope);
+            $plan = $gate->plan(self::TABLE, 'id', self::WRITABLE);
+            $scope->hostWork(fn(): null => $this->acquireFallbackLock($name));
 
-                try {
-                    // Locking reads (current reads, whatever the isolation level): inside a Host root the row locks of the
-                    // language and of every link followed are held until the root ends, so a concurrent change of any of
-                    // them waits (or, crossing ours, is rolled back by the database as a deadlock) instead of being missed.
-                    if ($scope->hostWork(fn(): int|false|null => $this->lockedFallbackOf($id)) === false) {
-                        $result = false;
-                    } else {
-                        $visited = [];
-                        $current = $fallbackLanguageId;
-                        $cycle = false;
+            try {
+                // Locking reads (current reads, whatever the isolation level): inside a Host root the row locks of the
+                // language and of every link followed are held until the root ends, so a concurrent change of any of
+                // them waits (or, crossing ours, is rolled back by the database as a deadlock) instead of being missed.
+                if ($scope->hostWork(fn(): int|false|null => $this->lockedFallbackOf($id)) === false) {
+                    $result = false;
+                } else {
+                    $visited = [];
+                    $current = $fallbackLanguageId;
+                    $cycle = false;
 
-                        while ($current !== null && !isset($visited[$current])) {
-                            if ($current === $id) {
-                                $cycle = true;
-                                break;
-                            }
-
-                            $visited[$current] = true;
-                            $next = $scope->hostWork(fn(): int|false|null => $this->lockedFallbackOf($current));
-                            $current = $next === false ? null : $next;
+                    while ($current !== null && !isset($visited[$current])) {
+                        if ($current === $id) {
+                            $cycle = true;
+                            break;
                         }
 
-                        $result = $cycle ? null : $operation->run($this->pdo, $scope, $plan, $id, ['fallback_language_id' => $fallbackLanguageId]);
-                    }
-                } catch (\Throwable $first) {
-                    // Only the matched update's own first failure can qualify the cleanup (a confirmed rollback and idle
-                    // end in Basic use, or a confirmed local undo inside the Host's root); a failure of trusted Host work has already stopped the resource. The release runs at most
-                    // once and only on the persistence library's proof: never a blind release, retry or reuse.
-                    if ($operation->isOwnFailure($first)) {
-                        $scope->stopAfterCompositeFailure($first, fn() => $this->releaseFallbackLock($name));
+                        $visited[$current] = true;
+                        $next = $scope->hostWork(fn(): int|false|null => $this->lockedFallbackOf($current));
+                        $current = $next === false ? null : $next;
                     }
 
-                    throw $first;
+                    $result = $cycle ? null : $operation->run($this->pdo, $scope, $plan, $id, ['fallback_language_id' => $fallbackLanguageId]);
+                }
+            } catch (\Throwable $first) {
+                // Only the matched update's own first failure can qualify the cleanup (a confirmed rollback and idle
+                // end in Basic use, or a confirmed local undo inside the Host's root); a failure of trusted Host work has already stopped the resource. The release runs at most
+                // once and only on the persistence library's proof: never a blind release, retry or reuse.
+                if ($operation->isOwnFailure($first)) {
+                    $scope->stopAfterCompositeFailure($first, fn() => $this->releaseFallbackLock($name));
                 }
 
-                $scope->hostWork(fn(): null => $this->releaseFallbackLock($name));
+                throw $first;
+            }
 
-                return $result;
-            });
-        } catch (\Throwable $failure) {
-            // Only the matched update's own first failure is translated (by its evidence); a failure of the scope or of
-            // trusted Host work escapes unchanged.
-            throw $operation->translate($failure);
-        }
+            $scope->hostWork(fn(): null => $this->releaseFallbackLock($name));
+
+            return $result;
+        });
     }
 
     /** Only the scalar results `1` and `'1'` prove that MySQL/MariaDB granted or released the named lock. */
@@ -279,20 +304,8 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
             return $operation->execute($this->pdo, self::TABLE, 'id', self::WRITABLE, $id, ['code' => $code]);
         } catch (\Throwable $failure) {
             // A duplicate code only when the persistence evidence proves the intended UPDATE execute raised it.
-            throw $operation->isVerifiedDuplicate($failure) ? new LanguageAlreadyExistsException($code, $failure) : $operation->translate($failure);
+            throw $operation->isVerifiedDuplicate($failure) ? new LanguageAlreadyExistsException($code, $failure) : $failure;
         }
-    }
-
-    /**
-     * MySQL and MariaDB report a duplicate key as driver code 1062, as a thrown `PDOException` or, on a connection that
-     * is not in exception mode, in the error info of the failed statement (carried by `LanguageStorageException`). The
-     * only unique key besides the primary key is the code, so a duplicate on an insert is a code that is already taken
-     * (two writers can pass the service's check at the same time). Any other failure, a foreign-key error included, is
-     * returned unchanged. (A code update decides from the persistence evidence instead: see `updateCode`.)
-     */
-    private function duplicateCodeOrOriginal(\PDOException|LanguageStorageException $failure, string $code): \Throwable
-    {
-        return PdoStatements::isDuplicateKey($failure) ? new LanguageAlreadyExistsException($code, PdoStatements::driverErrorOf($failure)) : $failure;
     }
 
     /**
@@ -329,6 +342,6 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
      */
     private function updateLanguage(int $id, array $assignments): bool
     {
-        return PdoMatchedUpdate::operation()->executeTranslated($this->pdo, self::TABLE, 'id', self::WRITABLE, $id, $assignments);
+        return PdoMatchedUpdate::operation()->execute($this->pdo, self::TABLE, 'id', self::WRITABLE, $id, $assignments);
     }
 }

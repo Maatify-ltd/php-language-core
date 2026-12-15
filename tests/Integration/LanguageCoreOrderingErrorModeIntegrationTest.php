@@ -6,7 +6,8 @@ namespace Maatify\LanguageCore\Tests\Integration;
 
 use ErrorException;
 use Maatify\LanguageCore\Enum\TextDirectionEnum;
-use Maatify\LanguageCore\Exception\LanguageStorageException;
+use Maatify\PhpPersistence\Ordering\Exception\OrderingExecutionException;
+use Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
 use Maatify\LanguageCore\Management\Service\LanguageManagementService;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
@@ -26,8 +27,8 @@ use Throwable;
  * statement of the same move already ran), never mocked.
  *
  * In `ERRMODE_EXCEPTION` the connection's `PDOException` reaches the caller unchanged; in `ERRMODE_SILENT` and
- * `ERRMODE_WARNING` the caller gets `LanguageStorageException` whose previous exception is the library's execution
- * exception (no driver error is invented: the library does not expose one).
+ * `ERRMODE_WARNING` the library's own execution exception propagates directly (no driver error is invented: the library
+ * does not expose one, and the package no longer wraps it in a `LanguageStorageException`).
  */
 final class LanguageCoreOrderingErrorModeIntegrationTest extends MariaDbTestCase
 {
@@ -247,10 +248,10 @@ final class LanguageCoreOrderingErrorModeIntegrationTest extends MariaDbTestCase
             return;
         }
 
-        self::assertInstanceOf(LanguageStorageException::class, $failure);
-        self::assertNotInstanceOf(PDOException::class, $failure->getPrevious(), 'No driver error is invented: the library does not expose one.');
-        self::assertNotNull($failure->getPrevious(), 'The cause the library reported is kept.');
-        self::assertStringContainsString('Ordering', $failure->getPrevious()::class);
+        self::assertTrue(
+            $failure instanceof OrderingExecutionException || $failure instanceof TransactionExecutionException,
+            'The library\'s exception propagates directly; no driver error or package wrapper. Got: ' . $failure::class,
+        );
     }
 
     private function connectionWithTableLocked(int $mode): PDO

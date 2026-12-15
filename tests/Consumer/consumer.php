@@ -34,6 +34,9 @@ use Maatify\LanguageCore\Consumer\Repository\Pdo\PdoLanguageDirectoryReader;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSearchReader;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
+use Maatify\LanguageCore\Exception\LanguageCoreExceptionInterface;
+use Maatify\Exceptions\Exception\MaatifyException;
+use Maatify\PhpPersistence\Ordering\Exception\OrderingExecutionException;
 
 // Destructive-run guard. Deliberately self-contained (no autoload-dev, no test classes): the harness drops the package
 // tables, so it must first prove the connection is the disposable instance of this run created by
@@ -557,6 +560,36 @@ dropTables($fixture);
     $silentService->updateLanguageSortOrder($en, $total);
     check(entry($search, $en)->sortOrder === $total && entry($search, $mover)->sortOrder === 1, 'the move back on a silent connection did not restore the positions');
     check($silent->getAttribute(PDO::ATTR_ERRMODE) === PDO::ERRMODE_SILENT && !$silent->inTransaction(), 'the silent connection was changed or left in a transaction');
+
+    // Cross-library catch witness: a real shared persistence failure on a registered silent connection under lock
+    // contention is caught via MaatifyException (the common root) but NOT via LanguageCoreExceptionInterface (the local
+    // package marker) — proving the distinction at runtime from an actual installed public call. A consumer that catches
+    // only LanguageCoreExceptionInterface misses ordering and matched-update failures entirely.
+    $crossLibSession = WorkloadDisposal::register(
+        $workloadSessions,
+        static fn(): PDO => new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]),
+        static fn(PDO $connection): int => count_of($connection, 'SELECT CONNECTION_ID()'),
+    );
+    check($crossLibSession->exec('SET SESSION innodb_lock_wait_timeout = 1') !== false, 'failed to set lock_wait_timeout on the cross-library session; the contention witness would not trigger');
+    $crossLibService = LanguageManagementService::fromPdo($crossLibSession);
+    $pdo->beginTransaction();
+    $service->updateLanguageSortOrder($mover, $total);
+    $sharedCaughtViaRoot = false;
+    try {
+        $crossLibService->updateLanguageSortOrder($en, 1);
+    } catch (LanguageCoreExceptionInterface) {
+        fail('a shared persistence failure must not carry LanguageCoreExceptionInterface');
+    } catch (MaatifyException $failure) {
+        $sharedCaughtViaRoot = $failure instanceof OrderingExecutionException;
+    } finally {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+    }
+    check($sharedCaughtViaRoot, 'the shared persistence failure was not caught via MaatifyException');
+    // LanguageAlreadyExistsException carries both the local marker and the common root (the race above proved it throws).
+    check(is_a(LanguageAlreadyExistsException::class, MaatifyException::class, true), 'LanguageAlreadyExistsException is not on the common Maatify hierarchy'); // @phpstan-ignore function.alreadyNarrowedType
+    check(is_a(LanguageAlreadyExistsException::class, LanguageCoreExceptionInterface::class, true), 'LanguageAlreadyExistsException does not carry the local marker'); // @phpstan-ignore function.alreadyNarrowedType
 
     // No registry maximum. Creation never refuses a language because the registry is "full", and every read
     // returns the whole set: a registry of thousands of languages (far past the old maximum of 100) is created through the service and read back whole.

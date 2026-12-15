@@ -4,12 +4,8 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Repository\Pdo;
 
-use Maatify\LanguageCore\Exception\LanguageStorageException;
 use Maatify\PhpPersistence\Transaction\Criteria\SafeMatchedIdentityMutationPlan;
 use Maatify\PhpPersistence\Transaction\DTO\MatchedMutationFailureEvidenceDTO;
-use Maatify\PhpPersistence\Transaction\Enum\MatchedMutationFailureSourceEnum;
-use Maatify\PhpPersistence\Transaction\Exception\MatchedMutationExecutionException;
-use Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException;
 use Maatify\PhpPersistence\Transaction\Repository\PdoMatchedMutationOwner;
 use PDO;
 
@@ -64,21 +60,6 @@ final class PdoMatchedUpdate
     }
 
     /**
-     * {@see self::execute()} whose own first failure leaves as the package's translated failure (see `translate`).
-     *
-     * @param list<string> $writable
-     * @param array<string, int|string|bool|null> $assignments
-     */
-    public function executeTranslated(PDO $pdo, string $table, string $keyColumn, array $writable, int $id, array $assignments): bool
-    {
-        try {
-            return $this->execute($pdo, $table, $keyColumn, $writable, $id, $assignments);
-        } catch (\Throwable $failure) {
-            throw $this->translate($failure);
-        }
-    }
-
-    /**
      * Runs the matched update through `$owner` (the shared owner or the scope/root context it passed): `true` when the
      * target exists (also when no value changed), `false` when the settled lookup found none (no UPDATE is sent).
      * The exact first failure is rethrown unchanged after its evidence is recorded for the Host.
@@ -115,27 +96,5 @@ final class PdoMatchedUpdate
     public function isVerifiedDuplicate(\Throwable $failure): bool
     {
         return $this->failure === $failure && $this->evidence?->verifiedTargetExecuteDuplicate === true;
-    }
-
-    /**
-     * The package's failure for a throwable: only this operation's own first failure that the persistence evidence
-     * attributes to the library or to a driver-returned failure becomes a `LanguageStorageException` whose previous
-     * cause is that real exception. The library raises two types for such failures: `MatchedMutationExecutionException`
-     * (the engine's own) and `TransactionExecutionException` (its attempt's detected paths, such as an admission
-     * contradiction or a missing terminal handoff); both are mapped only on the evidence of this operation's own first
-     * failure, never by type alone. An external Throwable (a warning handler's, a driver's), an unattributed failure,
-     * a configuration or lifecycle refusal and anything of the trusted Host work escape unchanged.
-     */
-    public function translate(\Throwable $failure): \Throwable
-    {
-        if ($this->failure !== $failure || !($failure instanceof MatchedMutationExecutionException || $failure instanceof TransactionExecutionException)) {
-            return $failure;
-        }
-
-        $source = $this->evidence?->source;
-
-        return $source === MatchedMutationFailureSourceEnum::LibraryDetected || $source === MatchedMutationFailureSourceEnum::DriverReturnedFailure
-            ? LanguageStorageException::statementFailed('update', $failure)
-            : $failure;
     }
 }

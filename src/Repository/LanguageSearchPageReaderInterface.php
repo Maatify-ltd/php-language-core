@@ -41,13 +41,14 @@ interface LanguageSearchPageReaderInterface
      * (the package uses the connection as given).
      *
      * Failures follow the package's error modes: on a connection in `PDO::ERRMODE_EXCEPTION` the `PDOException` is the
-     * connection's own, unchanged; on a connection that does not throw, a failed statement raises
-     * `LanguageStorageException` (in `ERRMODE_WARNING` an exception that a Host error handler throws for the `E_WARNING` replaces it), and its previous exception is the paginator's `PaginationExecutionException`.
-     * That exception carries no driver error (the paginator does not expose its statement), so unlike the other reads
-     * there is no driver `PDOException` to keep, and none is invented.
+     * connection's own, unchanged; on a connection that does not throw, a failed statement propagates the paginator's
+     * `PaginationExecutionException` directly (no package wrapper; in `ERRMODE_WARNING` an exception that a Host error
+     * handler throws for the `E_WARNING` replaces it). The paginator does not expose its statement's driver error, so
+     * unlike the other reads there is no driver `PDOException` to keep, and none is invented.
      *
      * @return PageResultDTO<LanguageDirectoryEntryDTO>
-     * @throws LanguageStorageException
+     * @throws \Maatify\PhpPersistence\Pagination\Exception\PaginationExecutionException
+     * @throws \Maatify\LanguageCore\Exception\LanguageStorageException when a row cannot be read as a language (no previous exception)
      */
     public function searchPage(LanguageSearchCriteria $criteria, PageRequest $request): PageResultDTO;
 }

@@ -14,9 +14,9 @@ use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
 
 /**
- * A duplicate code and a foreign-key error are classified the same way whether the connection throws
- * (`ERRMODE_EXCEPTION`) or stays silent (`ERRMODE_SILENT`, where `execute()` returns `false` and the driver's error is
- * in the statement's error info), on a real database with the real unique key and foreign key.
+ * A duplicate code and a foreign-key error are classified the same way in all three PDO error modes, on a real
+ * database with the real unique key and foreign key. `ERRMODE_WARNING` with a handler that throws a PDOException
+ * carrying a 23000/1062 pair from a foreign-key E_WARNING must not be reclassified as a duplicate code.
  */
 final class LanguageCoreErrorModeIntegrationTest extends MariaDbTestCase
 {
@@ -49,7 +49,7 @@ final class LanguageCoreErrorModeIntegrationTest extends MariaDbTestCase
     /** @return array<string, array{0: int}> */
     public static function errorModes(): array
     {
-        return ['exceptions' => [PDO::ERRMODE_EXCEPTION], 'silent' => [PDO::ERRMODE_SILENT]];
+        return ['exceptions' => [PDO::ERRMODE_EXCEPTION], 'silent' => [PDO::ERRMODE_SILENT], 'warning' => [PDO::ERRMODE_WARNING]];
     }
 
     #[DataProvider('errorModes')]
@@ -57,7 +57,7 @@ final class LanguageCoreErrorModeIntegrationTest extends MariaDbTestCase
     {
         $this->expectException(LanguageAlreadyExistsException::class);
 
-        (new PdoLanguageRepository($this->connection($mode)))->create('ZX Again', 'zxf', true, null);
+        $this->suppressingWarnings($mode, fn() => (new PdoLanguageRepository($this->connection($mode)))->create('ZX Again', 'zxf', true, null));
     }
 
     #[DataProvider('errorModes')]
@@ -66,7 +66,7 @@ final class LanguageCoreErrorModeIntegrationTest extends MariaDbTestCase
         $repository = new PdoLanguageRepository($this->connection($mode));
 
         try {
-            $repository->updateCode(self::SECOND_ID, 'zxf');
+            $this->suppressingWarnings($mode, fn() => $repository->updateCode(self::SECOND_ID, 'zxf'));
             self::fail('Expected LanguageAlreadyExistsException.');
         } catch (LanguageAlreadyExistsException) {
             self::assertSame('zxg', IntegrationDatabase::scalar($this->setup, 'SELECT code FROM maa_language_core_languages WHERE id = ' . self::SECOND_ID), 'the code stays unchanged');
@@ -79,7 +79,7 @@ final class LanguageCoreErrorModeIntegrationTest extends MariaDbTestCase
         $repository = new PdoLanguageRepository($this->connection($mode));
 
         try {
-            $repository->create('ZX Orphan', 'zxh', true, 999999);
+            $this->suppressingWarnings($mode, fn() => $repository->create('ZX Orphan', 'zxh', true, 999999));
             self::fail('Expected the foreign-key failure.');
         } catch (LanguageAlreadyExistsException) {
             self::fail('A foreign-key error must not become a duplicate-code error.');
@@ -89,6 +89,90 @@ final class LanguageCoreErrorModeIntegrationTest extends MariaDbTestCase
             self::assertSame(1452, $driverError->errorInfo[1] ?? null);
             self::assertSame($mode === PDO::ERRMODE_EXCEPTION, $e instanceof PDOException);
         }
+    }
+
+    private function suppressingWarnings(int $mode, callable $fn): mixed
+    {
+        if ($mode === PDO::ERRMODE_WARNING) {
+            set_error_handler(static fn(): bool => true, E_WARNING);
+        }
+        try {
+            return $fn();
+        } finally {
+            if ($mode === PDO::ERRMODE_WARNING) {
+                restore_error_handler();
+            }
+        }
+    }
+
+    /**
+     * @return array<string, array{0: ?\Throwable}>
+     */
+    public static function fkWarningHandlerExceptions(): array
+    {
+        $pdoException = new PDOException('handler threw for FK warning');
+        $pdoException->errorInfo = ['23000', 1062, 'fake duplicate pair'];
+
+        $pdoPrevious = new PDOException('pdo previous carried by storage exception');
+        $pdoPrevious->errorInfo = ['23000', 1062, 'fake pair'];
+
+        return [
+            'suppressed' => [null],
+            'handler throws PDOException with fake 23000/1062 pair' => [$pdoException],
+            'handler throws LanguageStorageException with PDO previous 23000/1062' => [LanguageStorageException::statementFailed('handler', $pdoPrevious)],
+        ];
+    }
+
+    #[DataProvider('fkWarningHandlerExceptions')]
+    public function test_a_fk_warning_in_errmode_warning_escapes_correctly_regardless_of_handler_type(?\Throwable $handlerException): void
+    {
+        // The same real FK failure (invalid fallback id 999999) in ERRMODE_WARNING with three handler configurations:
+        // - suppressed: warning is suppressed; create() sees false → LanguageStorageException with PDO previous 1452.
+        // - handler-PDOException: handler throws PDOException 23000/1062; mode guard prevents reclassification → exact object escapes.
+        // - handler-LanguageStorageException: handler throws LanguageStorageException with PDO previous 23000/1062; not
+        //   caught by the PDOException catch branch → exact object escapes unchanged.
+        // In every case: error mode is unchanged and no row is stored.
+        if ($handlerException !== null) {
+            set_error_handler(static function () use ($handlerException): never {
+                throw $handlerException;
+            }, E_WARNING);
+        } else {
+            set_error_handler(static fn(): bool => true, E_WARNING);
+        }
+
+        $connection = $this->connection(PDO::ERRMODE_WARNING);
+
+        try {
+            (new PdoLanguageRepository($connection))->create('ZX FK WH', 'zxh', true, 999999);
+            self::fail('Expected the foreign-key failure.');
+        } catch (LanguageAlreadyExistsException) {
+            self::fail('A FK warning must never become LanguageAlreadyExistsException.');
+        } catch (LanguageStorageException $e) {
+            if ($handlerException === null) {
+                // suppressed configuration: library wraps the false return with the driver PDO cause
+                $previous = $e->getPrevious();
+                self::assertInstanceOf(PDOException::class, $previous);
+                self::assertSame(1452, $previous->errorInfo[1] ?? null, 'driver code 1452 is preserved as the PDO previous');
+            } else {
+                // handler threw LanguageStorageException — exact same object must escape unchanged
+                self::assertSame($handlerException, $e, 'the exact handler throwable escapes unchanged');
+                $previous = $e->getPrevious();
+                self::assertInstanceOf(PDOException::class, $previous, 'the handler exception carries its PDO previous');
+                self::assertSame('23000', $previous->errorInfo[0] ?? null, 'fake SQLSTATE is preserved in the PDO previous');
+                self::assertSame(1062, $previous->errorInfo[1] ?? null, 'fake driver code is preserved in the PDO previous');
+            }
+        } catch (\Throwable $e) {
+            self::assertNotNull($handlerException, 'only handler-throws configurations raise a non-storage throwable');
+            self::assertSame($handlerException, $e, 'the exact handler throwable escapes unchanged');
+        } finally {
+            restore_error_handler();
+        }
+
+        self::assertSame(PDO::ERRMODE_WARNING, $connection->getAttribute(PDO::ATTR_ERRMODE), 'error mode is unchanged after the failure');
+        self::assertFalse(
+            IntegrationDatabase::scalar($this->setup, "SELECT id FROM maa_language_core_languages WHERE code = 'zxh'"),
+            'a failed FK insert stores no row',
+        );
     }
 
     /** @return array<string, array{0: int}> */

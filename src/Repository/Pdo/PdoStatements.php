@@ -52,41 +52,26 @@ final class PdoStatements
     }
 
     /**
-     * Whether a failure is a MySQL/MariaDB duplicate-key error (driver code 1062), in either error mode: a thrown
-     * `PDOException`, or the `LanguageStorageException` raised for a statement that failed silently, which carries the
-     * driver's error as its previous exception. Any other failure, including a foreign-key error, is not a duplicate.
+     * Whether a raw `errorInfo` array from `PDOStatement::errorInfo()` or `PDO::errorInfo()` describes a MySQL/MariaDB
+     * duplicate-key (SQLSTATE 23000, driver code 1062 as int or string). Foreign-key errors share the same SQLSTATE
+     * but use driver code 1452, so the driver code must be checked strictly.
+     *
+     * @param array<array-key, mixed> $errorInfo
      */
-    public static function isDuplicateKey(\Throwable $failure): bool
+    public static function isDuplicateKeyRaw(array $errorInfo): bool
     {
-        $driverError = self::driverErrorOf($failure);
-
-        if ($driverError === null) {
-            return false;
-        }
-
-        $code = $driverError->errorInfo[1] ?? null;
-
-        return is_scalar($code) && (int) $code === 1062;
-    }
-
-    /**
-     * The driver's error behind a failure: the `PDOException` itself, or the one a silent-mode `LanguageStorageException`
-     * carries as its previous exception. Used to keep the cause when a failure is converted to a domain exception.
-     */
-    public static function driverErrorOf(\Throwable $failure): ?\PDOException
-    {
-        $driverError = $failure instanceof \PDOException ? $failure : $failure->getPrevious();
-
-        return $driverError instanceof \PDOException ? $driverError : null;
+        return ($errorInfo[0] ?? null) === '23000'
+            && (($errorInfo[1] ?? null) === 1062 || ($errorInfo[1] ?? null) === '1062');
     }
 
     /**
      * The driver's error of a failed statement as a `PDOException` (to travel as the previous exception), or `null`
-     * when the driver reported none.
+     * when the driver reported none. Used by callers that read `errorInfo` directly (the false-return path in silent
+     * and warning modes) rather than catching a thrown exception.
      *
      * @param array<array-key, mixed> $errorInfo
      */
-    private static function driverError(array $errorInfo): ?\PDOException
+    public static function driverError(array $errorInfo): ?\PDOException
     {
         if (!isset($errorInfo[0], $errorInfo[1]) || !is_string($errorInfo[0]) || !is_numeric($errorInfo[1])) {
             return null;

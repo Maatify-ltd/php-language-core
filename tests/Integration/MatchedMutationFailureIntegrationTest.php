@@ -6,6 +6,7 @@ namespace Maatify\LanguageCore\Tests\Integration;
 
 use Maatify\LanguageCore\Exception\LanguageAlreadyExistsException;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
+use Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException;
 use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoMatchedUpdate;
@@ -26,9 +27,10 @@ use Pdo\Mysql;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
- * Failure provenance, settlement and retirement of the matched updates on the real database: the genuine
- * first failure, the persistence exception as the previous cause only when its source evidence says so, a duplicate
- * code only when verified, and a stopped connection that nothing releases, rolls back, probes or reuses.
+ * Failure provenance, settlement and retirement of the matched updates on the real database: shared
+ * `maatify/php-persistence` execution exceptions propagate directly (no package wrapper), the genuine first failure
+ * is preserved, a duplicate code is raised only when verified, and a stopped connection that nothing releases, rolls
+ * back, probes or reuses.
  */
 final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
 {
@@ -80,7 +82,15 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         $pdo = $this->connection($mode);
         $repository = new PdoLanguageRepository($pdo);
 
+        /** @var LanguageAlreadyExistsException $failure */
         $failure = $this->capture(static fn(): bool => $repository->updateCode($second, 'aa'), LanguageAlreadyExistsException::class);
+
+        // Outward contract: category, status, code, safety, retryability.
+        self::assertSame('CONFLICT', $failure->getCategory()->getValue(), 'duplicate code is CONFLICT');
+        self::assertSame(409, $failure->getHttpStatus(), 'duplicate code is 409');
+        self::assertSame('LANGUAGE_ALREADY_EXISTS', $failure->getErrorCode()->getValue());
+        self::assertTrue($failure->isSafe(), 'duplicate code is safe to surface to the caller');
+        self::assertFalse($failure->isRetryable(), 'duplicate code is not retryable without changing the input');
 
         $cause = $failure->getPrevious();
         if ($mode === PDO::ERRMODE_EXCEPTION) {
@@ -124,20 +134,20 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
     }
 
     #[DataProvider('modes')]
-    public function test_a_library_or_driver_returned_failure_becomes_the_package_failure_with_the_real_cause(int $mode): void
+    public function test_a_library_or_driver_returned_failure_propagates_as_the_direct_failure_with_the_real_cause(int $mode): void
     {
         $id = $this->addLanguage('Target', 'tg');
         $pdo = $this->connection($mode);
         $repository = new PdoLanguageRepository($pdo);
 
         // A foreign-key failure of the fallback write: neither a duplicate nor missing.
-        $failure = $this->capture(static fn(): ?bool => $repository->linkFallbackUnlessCycle($id, 5000000), $mode === PDO::ERRMODE_EXCEPTION ? PDOException::class : LanguageStorageException::class);
+        $failure = $this->capture(static fn(): ?bool => $repository->linkFallbackUnlessCycle($id, 5000000), $mode === PDO::ERRMODE_EXCEPTION ? PDOException::class : MatchedMutationExecutionException::class);
 
         if ($mode === PDO::ERRMODE_EXCEPTION) {
             self::assertInstanceOf(PDOException::class, $failure);
             self::assertSame(1452, IntegrationDatabase::driverCode($failure), 'the genuine first PDOException, never a duplicate code');
         } else {
-            self::assertInstanceOf(MatchedMutationExecutionException::class, $failure->getPrevious(), 'the persistence exception is the real cause');
+            self::assertInstanceOf(MatchedMutationExecutionException::class, $failure, 'the persistence exception is the failure itself; no package wrapper');
             self::assertContains(LanguageCoreMatchedMutations::for($pdo)->lastFailureEvidence()?->source, [MatchedMutationFailureSourceEnum::DriverReturnedFailure, MatchedMutationFailureSourceEnum::LibraryDetected]);
         }
     }
@@ -149,7 +159,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         $pdo = $this->connection($mode);
         $repository = new PdoLanguageRepository($pdo);
 
-        $this->capture(static fn(): ?bool => $repository->linkFallbackUnlessCycle($id, 5000000), $mode === PDO::ERRMODE_EXCEPTION ? PDOException::class : LanguageStorageException::class);
+        $this->capture(static fn(): ?bool => $repository->linkFallbackUnlessCycle($id, 5000000), $mode === PDO::ERRMODE_EXCEPTION ? PDOException::class : MatchedMutationExecutionException::class);
 
         $gate = LanguageCoreMatchedMutations::for($pdo);
         self::assertNotNull($gate->lastAttemptSettlement(), 'the receipt reaches the Host');
@@ -297,7 +307,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
     }
 
     #[DataProvider('nonExceptionModes')]
-    public function test_updateCode_translates_a_verified_non_duplicate_library_or_driver_failure_with_the_real_cause(int $mode): void
+    public function test_updateCode_propagates_a_non_duplicate_library_or_driver_failure_unchanged_with_the_real_cause(int $mode): void
     {
         $id = $this->addLanguage('Target', 'tg');
         $holder = $this->registered(IntegrationDatabase::another());
@@ -308,20 +318,20 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         $repository = new PdoLanguageRepository($pdo);
 
         try {
-            $failure = $this->capture(static fn(): bool => $repository->updateCode($id, 'zz'), LanguageStorageException::class);
+            $failure = $this->capture(static fn(): bool => $repository->updateCode($id, 'zz'), MatchedMutationExecutionException::class);
         } finally {
             $holder->rollBack();
         }
 
         self::assertNotInstanceOf(LanguageAlreadyExistsException::class, $failure);
-        self::assertInstanceOf(MatchedMutationExecutionException::class, $failure->getPrevious(), 'the real persistence exception, no fabricated cause');
+        self::assertInstanceOf(MatchedMutationExecutionException::class, $failure, 'the persistence exception is the failure itself; no package wrapper');
         $evidence = LanguageCoreMatchedMutations::for($pdo)->lastFailureEvidence();
         self::assertContains($evidence?->source, [MatchedMutationFailureSourceEnum::DriverReturnedFailure, MatchedMutationFailureSourceEnum::LibraryDetected]);
         self::assertInstanceOf(\Maatify\PhpPersistence\Transaction\DTO\MatchedMutationFailureEvidenceDTO::class, $evidence);
         self::assertFalse($evidence->verifiedTargetExecuteDuplicate);
     }
 
-    public function test_a_same_class_external_throwable_escapes_unchanged_on_a_path_that_invokes_translate(): void
+    public function test_a_same_class_external_throwable_from_a_warning_handler_escapes_unchanged_from_the_matched_update(): void
     {
         $id = $this->addLanguage('Target', 'tg');
         $holder = $this->registered(IntegrationDatabase::another());
@@ -339,13 +349,58 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
             $repository->updateName($id, 'Renamed');
             self::fail('The handler\'s throwable must escape.');
         } catch (\Throwable $caught) {
-            self::assertSame($external, $caught, 'updateName translates only by evidence: an external Throwable is never wrapped');
+            self::assertSame($external, $caught, 'an external Throwable is never wrapped by the matched update');
         } finally {
             restore_error_handler();
             $holder->rollBack();
         }
 
         self::assertSame(MatchedMutationFailureSourceEnum::ExternalCallThrew, LanguageCoreMatchedMutations::for($pdo)->lastFailureEvidence()?->source);
+    }
+
+    public function test_is_own_failure_checks_exact_instance_identity_not_class_or_evidence(): void
+    {
+        // F27-03: source-level predicate witness — positive exact own + verified evidence, negative same-type distinct
+        // instance (even when evidence says verified), and own but unverified (non-duplicate failure).
+        $this->addLanguage('Alpha', 'aa');
+        $second = $this->addLanguage('Beta', 'bb');
+        $pdo = $this->connection(PDO::ERRMODE_EXCEPTION);
+        $writable = ['name', 'code', 'is_active', 'fallback_language_id'];
+
+        // Positive: exact own instance + verified evidence (duplicate key UPDATE).
+        $op = PdoMatchedUpdate::operation();
+        try {
+            $op->execute($pdo, 'maa_language_core_languages', 'id', $writable, $second, ['code' => 'aa']);
+            self::fail('Expected duplicate-key failure.');
+        } catch (\Throwable $first) {
+            self::assertTrue($op->isOwnFailure($first), 'exact own first failure is own');
+            self::assertTrue($op->isVerifiedDuplicate($first), 'duplicate key failure with verified evidence is a verified duplicate');
+
+            // Negative same-type distinct instance: even with verified duplicate evidence on the operation,
+            // a different object of the same class is not own.
+            $other = new PDOException('different instance of PDOException');
+            self::assertFalse($op->isOwnFailure($other), 'same-type but different instance is not own');
+            self::assertFalse($op->isVerifiedDuplicate($other), 'different instance is not a verified duplicate even when evidence is verified');
+        }
+
+        // Own but unverified: a lock-timeout failure is recorded as own but is not a verified duplicate.
+        $holder = $this->registered(IntegrationDatabase::another());
+        $holder->beginTransaction();
+        IntegrationDatabase::rows($holder, 'SELECT * FROM maa_language_core_languages WHERE id = ' . $second . ' FOR UPDATE');
+        $pdo2 = $this->connection(PDO::ERRMODE_WARNING);
+        $pdo2->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $opB = PdoMatchedUpdate::operation();
+        set_error_handler(static fn(): bool => true, E_WARNING);
+        try {
+            $opB->execute($pdo2, 'maa_language_core_languages', 'id', $writable, $second, ['code' => 'cc']);
+            self::fail('Expected lock-timeout failure.');
+        } catch (\Throwable $lockFailure) {
+            self::assertTrue($opB->isOwnFailure($lockFailure), 'own lock-timeout failure is own');
+            self::assertFalse($opB->isVerifiedDuplicate($lockFailure), 'own but unverified (lock timeout) is not a verified duplicate');
+        } finally {
+            restore_error_handler();
+            $holder->rollBack();
+        }
     }
 
     public function test_create_and_upsert_on_a_stopped_connection_are_refused_before_any_statement_and_leave_the_data_unchanged(): void
@@ -428,7 +483,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         $repository = new PdoLanguageRepository($pdo);
 
         $failure = $this->capture(static fn(): ?bool => $repository->linkFallbackUnlessCycle($id, $other), \Throwable::class);
-        self::assertTrue($failure instanceof PDOException || $failure instanceof LanguageStorageException || $failure instanceof \Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException, 'an admission failure, never a result');
+        self::assertTrue($failure instanceof PDOException || $failure instanceof MatchedMutationExecutionException || $failure instanceof TransactionExecutionException, 'an admission failure, never a result');
 
         self::assertTrue(LanguageCoreMatchedMutations::for($pdo)->isRetired(), 'a connection lost before admission stops the resource (this is admission, not evidence of an acquisition, fetch or close failure; those are covered by the helper and release witnesses)');
         self::assertNull(IntegrationDatabase::scalar($this->pdo, 'SELECT fallback_language_id FROM maa_language_core_languages WHERE id = ' . $id), 'no UPDATE could be sent');

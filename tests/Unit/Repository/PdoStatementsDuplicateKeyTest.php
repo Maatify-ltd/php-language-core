@@ -4,16 +4,14 @@ declare(strict_types=1);
 
 namespace Maatify\LanguageCore\Tests\Unit\Repository;
 
-use Maatify\LanguageCore\Exception\LanguageStorageException;
 use Maatify\LanguageCore\Repository\Pdo\PdoStatements;
-use PDOException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use RuntimeException;
 
 /**
- * `PdoStatements::isDuplicateKey` (Unit, no database): only the MariaDB driver code 1062 is a duplicate key, whatever
- * the type the driver (or a test double) reports it in, and a failure without a readable driver error is never one.
+ * `PdoStatements::isDuplicateKeyRaw` (Unit, no database): only SQLSTATE 23000 with driver code 1062 (int or string) is
+ * a duplicate key; a float, an alternative numeric string, a foreign-key code 1452, any other state, or a missing or
+ * null field is never one.
  */
 final class PdoStatementsDuplicateKeyTest extends TestCase
 {
@@ -25,7 +23,7 @@ final class PdoStatementsDuplicateKeyTest extends TestCase
         return [
             'integer 1062' => [1062, true],
             'numeric string 1062' => ['1062', true],
-            'float 1062' => [1062.0, true],
+            'float 1062' => [1062.0, false],
             'integer 1452 (foreign key)' => [1452, false],
             'integer 0' => [0, false],
             'numeric string of another code' => ['1452', false],
@@ -33,41 +31,29 @@ final class PdoStatementsDuplicateKeyTest extends TestCase
             'empty string' => ['', false],
             'null' => [null, false],
             'an array' => [[1062], false],
+            'non-canonical float string 1062.0' => ['1062.0', false],
+            'scientific notation 1.062e3' => ['1.062e3', false],
+            'float with fraction 1062.9' => [1062.9, false],
         ];
     }
 
     #[DataProvider('driverCodes')]
-    public function test_a_thrown_driver_error_is_a_duplicate_key_only_for_code_1062(mixed $code, bool $expected): void
+    public function test_isDuplicateKeyRaw_checks_the_same_codes_on_a_raw_errorInfo_array(mixed $code, bool $expected): void
     {
-        $failure = $this->driverError($code);
-
-        self::assertSame($expected, PdoStatements::isDuplicateKey($failure));
+        self::assertSame($expected, PdoStatements::isDuplicateKeyRaw(['23000', $code, 'message']));
     }
 
-    #[DataProvider('driverCodes')]
-    public function test_the_same_holds_for_the_driver_error_behind_a_storage_exception(mixed $code, bool $expected): void
+    public function test_isDuplicateKeyRaw_on_empty_or_missing_state_is_not_a_duplicate_key(): void
     {
-        $failure = LanguageStorageException::statementFailed('create', $this->driverError($code));
-
-        self::assertSame($expected, PdoStatements::isDuplicateKey($failure));
+        self::assertFalse(PdoStatements::isDuplicateKeyRaw([]));
+        self::assertFalse(PdoStatements::isDuplicateKeyRaw(['00000']));
     }
 
-    public function test_a_failure_without_a_driver_error_is_not_a_duplicate_key(): void
+    public function test_isDuplicateKeyRaw_requires_the_exact_state_23000(): void
     {
-        self::assertFalse(PdoStatements::isDuplicateKey(new RuntimeException('not a database error')));
-        self::assertFalse(PdoStatements::isDuplicateKey(LanguageStorageException::statementFailed('create')));
+        self::assertFalse(PdoStatements::isDuplicateKeyRaw(['42000', 1062, 'wrong state']));
+        self::assertFalse(PdoStatements::isDuplicateKeyRaw([null, 1062, 'null state']));
     }
 
-    public function test_a_driver_error_without_error_info_is_not_a_duplicate_key(): void
-    {
-        self::assertFalse(PdoStatements::isDuplicateKey(new PDOException('no error info')));
-    }
 
-    private function driverError(mixed $code): PDOException
-    {
-        $error = new PDOException('driver error');
-        $error->errorInfo = ['23000', $code, 'message'];
-
-        return $error;
-    }
 }

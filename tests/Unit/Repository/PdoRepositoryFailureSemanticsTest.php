@@ -24,7 +24,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * Failure and mutation-outcome contract of the PDO repositories, on a mocked connection: a statement that fails
  * without a `PDOException` raises `LanguageStorageException`, an unreadable row raises, an update reports whether a
- * target matched (also when nothing changed), a duplicate code raises `LanguageAlreadyExistsException`.
+ * target matched (also when nothing changed), a duplicate code raises `LanguageAlreadyExistsException`. Ordering and
+ * pagination library exceptions propagate directly without being wrapped in `LanguageStorageException`.
  */
 final class PdoRepositoryFailureSemanticsTest extends TestCase
 {
@@ -152,6 +153,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
     {
         $pdo = $this->createStub(PDO::class);
         $pdo->method('prepare')->willReturn($this->throwingStatement(1062));
+        $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_EXCEPTION);
         $repository = new PdoLanguageRepository($pdo);
 
         foreach ([static fn() => $repository->create('N', 'en', true, null)] as $call) {
@@ -207,6 +209,165 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
             self::fail('Expected the original PDOException.');
         } catch (PDOException $e) {
             self::assertSame($original, $e);
+        }
+    }
+
+    public function test_a_thrown_duplicate_pair_on_a_non_exception_mode_connection_escapes_unchanged(): void
+    {
+        // A handler may throw a PDOException with 23000/1062 in ERRMODE_WARNING. The mode guard must prevent this
+        // from being reclassified: the original throwable escapes unchanged as the library's execute never ran on a
+        // connection that threw (the driver-threw/handler-threw distinction is the ERRMODE_EXCEPTION mode check).
+        $handlerException = new PDOException('handler threw');
+        $handlerException->errorInfo = ['23000', 1062, 'fake duplicate pair'];
+
+        $statement = $this->createMock(PDOStatement::class);
+        $statement->expects(self::once())->method('execute')->willThrowException($handlerException);
+        $statement->expects(self::never())->method('errorInfo');
+
+        $pdo = $this->createStub(PDO::class);
+        $pdo->method('prepare')->willReturn($statement);
+        $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_WARNING);
+
+        try {
+            (new PdoLanguageRepository($pdo))->create('N', 'en', true, null);
+            self::fail('Expected the handler exception to escape.');
+        } catch (LanguageAlreadyExistsException) {
+            self::fail('A handler PDOException must not be reclassified when the mode is not ERRMODE_EXCEPTION.');
+        } catch (PDOException $e) {
+            self::assertSame($handlerException, $e, 'the exact throwable escapes; errorInfo() is never called on the statement');
+        }
+    }
+
+    public function test_a_thrown_duplicate_pair_on_a_silent_or_unknown_mode_connection_escapes_unchanged(): void
+    {
+        // A handler may throw a PDOException with 23000/1062 on a connection that is not in ERRMODE_EXCEPTION (silent
+        // or an unknown mode value). The mode guard must prevent reclassification in both cases: the original throwable
+        // escapes unchanged, execute() runs exactly once, and lastInsertId() is never called.
+        foreach (['silent' => PDO::ERRMODE_SILENT, 'unknown mode 999' => 999] as $modeName => $mode) {
+            $handlerException = new PDOException('handler threw in ' . $modeName);
+            $handlerException->errorInfo = ['23000', 1062, 'fake duplicate pair'];
+
+            $statement = $this->createMock(PDOStatement::class);
+            $statement->expects(self::once())->method('execute')->willThrowException($handlerException);
+            $statement->expects(self::never())->method('errorInfo');
+            $statement->expects(self::never())->method('closeCursor');
+
+            $pdo = $this->createMock(PDO::class);
+            $pdo->method('prepare')->willReturn($statement);
+            $pdo->method('getAttribute')->willReturn($mode);
+            $pdo->expects(self::never())->method('lastInsertId');
+
+            try {
+                (new PdoLanguageRepository($pdo))->create('N', 'en', true, null);
+                self::fail($modeName . ': expected the handler exception to escape.');
+            } catch (LanguageAlreadyExistsException) {
+                self::fail($modeName . ': a handler PDOException must not be reclassified when mode is not ERRMODE_EXCEPTION.');
+            } catch (PDOException $e) {
+                self::assertSame($handlerException, $e, $modeName . ': exact throwable escapes unchanged');
+            }
+        }
+    }
+
+    public function test_a_failed_insert_executes_once_and_never_reads_the_id_or_closes_the_cursor(): void
+    {
+        // After a failed INSERT (exception or false return) the statement execute() runs exactly once; closeCursor()
+        // and lastInsertId() are never called because the INSERT did not succeed.
+        foreach ([
+            'thrown duplicate pair' => static function (self $t): PDOStatement {
+                $e = new PDOException('duplicate');
+                $e->errorInfo = ['23000', 1062, 'duplicate'];
+                $stmt = $t->createMock(PDOStatement::class);
+                $stmt->expects($t->once())->method('execute')->willThrowException($e);
+                $stmt->method('errorInfo')->willReturn(['23000', 1062, 'duplicate']);
+                $stmt->expects($t->never())->method('closeCursor');
+
+                return $stmt;
+            },
+            'false return with FK errorInfo' => static function (self $t): PDOStatement {
+                $stmt = $t->createMock(PDOStatement::class);
+                $stmt->expects($t->once())->method('execute')->willReturn(false);
+                $stmt->method('errorInfo')->willReturn(['23000', 1452, 'foreign key']);
+                $stmt->expects($t->never())->method('closeCursor');
+
+                return $stmt;
+            },
+        ] as $scenario => $makeStatement) {
+            $statement = $makeStatement($this);
+            $pdo = $this->createMock(PDO::class);
+            $pdo->method('prepare')->willReturn($statement);
+            $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_EXCEPTION);
+            $pdo->expects($this->never())->method('lastInsertId');
+
+            try {
+                (new PdoLanguageRepository($pdo))->create('N', 'en', true, null);
+                self::fail($scenario . ': expected an exception.');
+            } catch (LanguageAlreadyExistsException|LanguageStorageException|PDOException) {
+                self::addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function test_a_disagreeing_or_missing_fresh_statement_errorInfo_preserves_the_original_exception(): void
+    {
+        // A thrown exception carrying 23000/1062 must escape unchanged when fresh statement errorInfo disagrees
+        // (returns a different pair) or is missing (empty array — no pair at all). In every case: execute runs
+        // exactly once; lastInsertId and closeCursor are never called; the original exception is preserved.
+        $original = new PDOException('might be duplicate');
+        $original->errorInfo = ['23000', 1062, 'possible duplicate'];
+
+        foreach ([
+            'disagreeing pair 23000/1452' => ['23000', 1452, 'foreign key — disagreement'],
+            'empty fresh errorInfo' => [],
+        ] as $scenario => $freshInfo) {
+            $statement = $this->createMock(PDOStatement::class);
+            $statement->expects(self::once())->method('execute')->willThrowException($original);
+            $statement->expects($this->never())->method('closeCursor');
+            $statement->method('errorInfo')->willReturn($freshInfo);
+
+            $pdo = $this->createMock(PDO::class);
+            $pdo->method('prepare')->willReturn($statement);
+            $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_EXCEPTION);
+            $pdo->expects($this->never())->method('lastInsertId');
+
+            try {
+                (new PdoLanguageRepository($pdo))->create('N', 'en', true, null);
+                self::fail($scenario . ': Expected the original PDOException.');
+            } catch (LanguageAlreadyExistsException) {
+                self::fail($scenario . ': Disagreeing or missing evidence must not confirm the duplicate.');
+            } catch (PDOException $e) {
+                self::assertSame($original, $e, $scenario . ': the original exception escapes when fresh evidence disagrees or is missing');
+            }
+        }
+    }
+
+    public function test_a_confirmation_step_that_throws_preserves_the_original_exception(): void
+    {
+        // If the confirmation step (calling errorInfo() on the statement) itself throws — including a
+        // LanguageAlreadyExistsException from an externally supplied statement — the original PDOException is
+        // preserved and that throwable does not replace it.
+        $original = new PDOException('might be duplicate');
+        $original->errorInfo = ['23000', 1062, 'possible duplicate'];
+
+        foreach ([
+            'errorInfo throws RuntimeException' => new \RuntimeException('errorInfo failed'),
+            'errorInfo throws LanguageAlreadyExistsException' => new LanguageAlreadyExistsException('en', null),
+        ] as $scenario => $confirmationThrowable) {
+            $statement = $this->createMock(PDOStatement::class);
+            $statement->expects(self::once())->method('execute')->willThrowException($original);
+            $statement->method('errorInfo')->willThrowException($confirmationThrowable);
+
+            $pdo = $this->createStub(PDO::class);
+            $pdo->method('prepare')->willReturn($statement);
+            $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_EXCEPTION);
+
+            try {
+                (new PdoLanguageRepository($pdo))->create('N', 'en', true, null);
+                self::fail($scenario . ': expected the original PDOException.');
+            } catch (LanguageAlreadyExistsException) {
+                self::fail($scenario . ': a confirmation throwable must not replace the original PDOException.');
+            } catch (PDOException $e) {
+                self::assertSame($original, $e, $scenario . ': the original exception escapes when confirmation throws');
+            }
         }
     }
 
@@ -390,18 +551,18 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         }
     }
 
-    public function test_a_next_position_read_that_cannot_be_prepared_is_a_storage_failure_with_the_librarys_cause(): void
+    public function test_a_next_position_read_that_cannot_be_prepared_propagates_the_librarys_own_exception(): void
     {
         $pdo = $this->createMock(PDO::class);
         $pdo->expects(self::once())->method('prepare')->willReturn(false);
 
-        $failure = $this->storageFailureOf(static fn(): int => (new PdoLanguageSettingsRepository($pdo))->getNextSortOrder());
+        $failure = $this->libraryFailureOf(OrderingExecutionException::class, static fn(): int => (new PdoLanguageSettingsRepository($pdo))->getNextSortOrder());
 
-        self::assertStringContainsString('getNextSortOrder', $failure->getMessage());
-        self::assertInstanceOf(OrderingExecutionException::class, $failure->getPrevious());
+        self::assertInstanceOf(OrderingExecutionException::class, $failure);
+        self::assertNull($failure->getPrevious(), 'The library exception propagates directly; no package wrapper.');
     }
 
-    public function test_a_move_whose_first_statement_cannot_be_prepared_is_a_storage_failure_with_the_librarys_cause(): void
+    public function test_a_move_whose_first_statement_cannot_be_prepared_propagates_the_librarys_own_exception(): void
     {
         // The transaction opens (true) and the move reaches its first statement, which cannot be prepared: the failure
         // is the ordering operation's own, not the transaction control's.
@@ -409,22 +570,22 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         $pdo->expects(self::once())->method('beginTransaction')->willReturn(true);
         $pdo->expects(self::once())->method('prepare')->willReturn(false);
 
-        $failure = $this->storageFailureOf(static fn(): bool => (new PdoLanguageSettingsRepository($pdo))->moveSortOrder(1, 2));
+        $failure = $this->libraryFailureOf(OrderingExecutionException::class, static fn(): bool => (new PdoLanguageSettingsRepository($pdo))->moveSortOrder(1, 2));
 
-        self::assertStringContainsString('moveSortOrder', $failure->getMessage());
-        self::assertInstanceOf(OrderingExecutionException::class, $failure->getPrevious());
+        self::assertInstanceOf(OrderingExecutionException::class, $failure);
+        self::assertNull($failure->getPrevious(), 'The library exception propagates directly; no package wrapper.');
     }
 
-    public function test_a_move_whose_transaction_cannot_be_opened_is_a_storage_failure_with_the_transaction_cause(): void
+    public function test_a_move_whose_transaction_cannot_be_opened_propagates_the_librarys_own_exception(): void
     {
         $pdo = $this->createMock(PDO::class);
         $pdo->expects(self::once())->method('beginTransaction')->willReturn(false);
         $pdo->expects(self::never())->method('prepare');
 
-        $failure = $this->storageFailureOf(static fn(): bool => (new PdoLanguageSettingsRepository($pdo))->moveSortOrder(1, 2));
+        $failure = $this->libraryFailureOf(TransactionExecutionException::class, static fn(): bool => (new PdoLanguageSettingsRepository($pdo))->moveSortOrder(1, 2));
 
-        self::assertStringContainsString('moveSortOrder', $failure->getMessage());
-        self::assertInstanceOf(TransactionExecutionException::class, $failure->getPrevious());
+        self::assertInstanceOf(TransactionExecutionException::class, $failure);
+        self::assertNull($failure->getPrevious(), 'The library exception propagates directly; no package wrapper.');
     }
 
     /** @return array<string, array{callable(PDO): mixed, string, array<string, int|string>, bool}> */
@@ -551,19 +712,22 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         self::assertSame([4, \Maatify\LanguageCore\Enum\TextDirectionEnum::Rtl, '', 3], [$found->languageId, $found->direction, $found->icon, $found->sortOrder]);
     }
 
-    private function storageFailureOf(callable $operation): LanguageStorageException
+    /**
+     * @template T of \Throwable
+     * @param class-string<T> $class
+     * @return T
+     */
+    private function libraryFailureOf(string $class, callable $operation): \Throwable
     {
         try {
             $operation();
-        } catch (LanguageStorageException $failure) {
-            self::assertInstanceOf(LanguageCoreExceptionInterface::class, $failure);
-            self::assertNotNull($failure->getPrevious(), 'The cause the library reported is kept.');
-            self::assertNotInstanceOf(PDOException::class, $failure->getPrevious(), 'No driver error is invented.');
+        } catch (\Throwable $failure) {
+            self::assertInstanceOf($class, $failure, 'The library\'s exception propagates directly; no package wrapper.');
 
             return $failure;
         }
 
-        self::fail('Expected LanguageStorageException.');
+        self::fail('Expected ' . $class . '.');
     }
 
     /**
@@ -605,6 +769,8 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         $statement = $this->createStub(PDOStatement::class);
         $statement->method('closeCursor')->willReturn(true);
         $statement->method('execute')->willThrowException($exception);
+        // Confirmation step in create() calls errorInfo() after catching the exception; return the same pair.
+        $statement->method('errorInfo')->willReturn(['23000', $driverCode, 'duplicate']);
 
         return $statement;
     }

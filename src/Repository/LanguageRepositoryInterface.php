@@ -23,9 +23,9 @@ use Maatify\LanguageCore\DTO\LanguageDTO;
  * statement with the driver's error as its previous exception; in `ERRMODE_WARNING` a Host error handler that turns the
  * `E_WARNING` into an exception supplies the exception itself). The matched updates (`setActive`, `updateName`,
  * `updateCode`, `clearFallbackLanguage`, the fallback write) keep the genuine first failure and decide from the
- * persistence evidence instead: a library-detected or driver-returned failure is a `LanguageStorageException` whose
- * previous exception is the real `maatify/php-persistence` exception (no driver `PDOException` is invented), an external
- * or unattributed Throwable escapes unchanged. A stored row that cannot be read as a language raises
+ * persistence evidence instead: a library-detected or driver-returned failure propagates as the
+ * `maatify/php-persistence` execution exception directly (no package wrapper; no driver `PDOException` is invented),
+ * an external or unattributed Throwable escapes unchanged. A stored row that cannot be read as a language raises
  * `LanguageStorageException` in every mode. Exact table: the Package Reference, Failure Handling.
  *
  * Every mutator reports whether a target row matched: `true` when the language exists, also when the values did not

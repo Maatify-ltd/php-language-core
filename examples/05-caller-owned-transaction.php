@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // Example 05 — one business unit of several writes: the Host retains the shared matched-mutation owner's root.
 //
-// The package's matched updates (name, code, active, fallback, direction, icon, sort position) join a root opened by
+// The package's matched updates (name, code, active, fallback) join a root opened by
 // the Host through `LanguageCoreMatchedMutations`; they do not join a raw `beginTransaction()` (they refuse it before
 // any write). The service takes the root's `hostWork` as its trusted-work boundary: its pre-reads and creation run as
 // trusted work while its matched updates run outside it, so every management rule is kept. Retain the root and read
