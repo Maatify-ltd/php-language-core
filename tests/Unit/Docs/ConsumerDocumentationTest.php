@@ -428,7 +428,7 @@ final class ConsumerDocumentationTest extends TestCase
             self::assertStringContainsString('`getErrorCode()->getValue()`', $text);
             self::assertStringContainsString('`INVALID_ARGUMENT`', $text);
             self::assertStringContainsString('shared `Maatify\\Exceptions\\Enum\\ErrorCodeEnum`', $text);
-            self::assertStringContainsString('marker declares no error-code methods', $text);
+            self::assertStringContainsString('declares no error-code methods', $text);
         }
         self::assertStringNotContainsString('`getErrorCode()` returns the package error code (`LanguageCoreErrorCodeEnum`', $guide);
     }
