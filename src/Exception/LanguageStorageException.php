@@ -12,12 +12,15 @@ use Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum;
  * ended with an error on a connection that does not use `PDO::ERRMODE_EXCEPTION` (a failed `prepare`, `query` or
  * `execute` carries the driver's error as its previous exception), a stored row cannot be read as a language (a
  * required column is missing or invalid), or an insert yielded no valid positive identity representable without loss as
- * a PHP int. On a connection in `ERRMODE_EXCEPTION` the connection's own `PDOException` propagates unchanged and is
- * not wrapped in this type, and in `ERRMODE_WARNING` an exception that a Host error handler throws for the `E_WARNING`
- * is not wrapped either. Pagination and sort-order failures propagate as `maatify/php-persistence` execution exceptions
- * directly (not wrapped here). The fallback lock path raises it too when `GET_LOCK`/`RELEASE_LOCK` is not the scalar
- * `1` or `'1'` or a fallback cursor close returns `false` (no previous exception in those cases); a query or fetch
- * that throws still propagates its own throwable. Exact table: the Package Reference, Failure Handling.
+ * a PHP int (the INSERT already ran, so the identity may exist in the database). On a connection in `ERRMODE_EXCEPTION`
+ * the connection's own `PDOException` propagates unchanged and is not wrapped in this type, and in `ERRMODE_WARNING`
+ * an exception that a Host error handler throws for the `E_WARNING` is not wrapped either. The local `getNextSortOrder`
+ * capacity guard raises this type (no previous exception) when the next position would exceed the signed INT column
+ * range on 64-bit PHP; on 32-bit PHP, PHP integer exhaustion inside the shared engine raises `OrderingExecutionException`
+ * before the local guard fires. Pagination and sort-order failures propagate as `maatify/php-persistence` execution exceptions
+ * directly (not wrapped here). The fallback lock path raises it too when `GET_LOCK`/`RELEASE_LOCK` is not
+ * the scalar `1` or `'1'` or a fallback cursor close returns `false` (no previous exception in those cases); a query
+ * or fetch that throws still propagates its own throwable. Exact table: the Package Reference, Failure Handling.
  */
 final class LanguageStorageException extends LanguageCoreSystemException
 {

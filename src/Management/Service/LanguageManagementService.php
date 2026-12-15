@@ -102,7 +102,6 @@ final readonly class LanguageManagementService
      * stopped or retired; it runs when `createLanguage` is called (not at `fromPdo` construction time), is not an
      * admission check, and does not detect an active root or lease.
      *
-     * @throws InvalidTransactionConfigurationException when the connection was stopped or retired by a failed matched mutation (checked inside the create boundary, before any SQL)
      */
     public static function fromPdo(PDO $pdo): self
     {
@@ -149,7 +148,7 @@ final readonly class LanguageManagementService
      * @throws LanguageCreateFailedException when the repository returns no positive id (the PDO implementation raises on a failed insert instead), or a custom creation boundary returns a result that is not a positive `int`
      * @throws LanguageUpdateFailedException when settings upsert returns false (through `fromPdo` its rollback is best effort; in a joined caller transaction or under trusted work the identity is pending until its owner's outcome)
      * @throws \Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException when the owned BEGIN or COMMIT returns `false` (a thrown driver failure keeps its original type): no id is returned
-     * @throws InvalidTransactionConfigurationException when the service has neither a creation boundary nor trusted work (before any work)
+     * @throws InvalidTransactionConfigurationException when the service has neither a creation boundary nor trusted work (before any work), or when the connection was stopped or retired by a failed matched mutation (checked inside the create boundary, before any SQL)
      * @throws \PDOException a database failure in `PDO::ERRMODE_EXCEPTION`, raised unchanged; the registration is rolled back when that rollback is confirmed (see Failure Handling for the other error modes)
      */
     public function createLanguage(CreateLanguageCommand $command): int

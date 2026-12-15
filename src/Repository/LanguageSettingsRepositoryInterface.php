@@ -74,12 +74,13 @@ interface LanguageSettingsRepositoryInterface
 
     /**
      * `MAX(sort_order) + 1`, or `1` when the table is empty, delegated to `maatify/php-persistence`. A plain read that
-     * takes no lock. A database or statement error propagates as the `maatify/php-persistence` execution exception
-     * directly (no package wrapper). A next position outside the signed INT column capacity raises
-     * `LanguageStorageException` (the capacity guard is local; no previous exception). On 32-bit PHP, PHP integer
-     * exhaustion inside the shared engine raises `OrderingExecutionException` before the local guard fires; on 64-bit
-     * PHP the value exceeds the column range and the local guard fires. This is a storage limit, not a maximum number
-     * of languages.
+     * takes no lock. A database or statement error propagates as the connection's own `PDOException` in
+     * `ERRMODE_EXCEPTION`, or as the `maatify/php-persistence` execution exception (`OrderingExecutionException`)
+     * directly in the other modes (no package wrapper; no previous exception is invented). A next position outside the
+     * signed INT column capacity raises `LanguageStorageException` (the local capacity guard; no previous exception) on
+     * 64-bit PHP before any subsequent write. On 32-bit PHP, PHP integer exhaustion inside the shared engine raises
+     * `OrderingExecutionException` before the local guard fires. This is a storage limit, not a maximum number of
+     * languages.
      */
     public function getNextSortOrder(): int;
 

@@ -8,8 +8,9 @@ use Maatify\Exceptions\Contracts\ErrorCodeInterface;
 use Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum;
 
 /**
- * The LanguageCore error policy rejected a code/category pair that the package itself assembled; always a programming
- * error in the package, never an external input error. SYSTEM category, error code `LANGUAGE_ERROR_POLICY_INVALID`.
+ * The LanguageCore error policy rejected a code/category pair: either a programming error in the package, or an
+ * integrator-supplied error-code override whose category does not match the exception's own category. SYSTEM category,
+ * error code `LANGUAGE_ERROR_POLICY_INVALID`.
  */
 final class LanguageCoreErrorPolicyException extends LanguageCoreSystemException
 {

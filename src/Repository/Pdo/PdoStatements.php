@@ -52,17 +52,6 @@ final class PdoStatements
     }
 
     /**
-     * Whether a failure is a MySQL/MariaDB duplicate-key error (SQLSTATE 23000, driver code 1062), read directly from
-     * a `PDOException` the driver itself threw. Any other failure, including a foreign-key error (SQLSTATE 23000,
-     * driver code 1452), is not a duplicate. Does NOT look through previous exceptions: a handler-thrown PDOException
-     * with a fake 23000/1062 pair from a foreign-key E_WARNING would otherwise be misclassified.
-     */
-    public static function isDuplicateKey(\Throwable $failure): bool
-    {
-        return $failure instanceof \PDOException && self::isDuplicateKeyRaw($failure->errorInfo ?? []);
-    }
-
-    /**
      * Whether a raw `errorInfo` array from `PDOStatement::errorInfo()` or `PDO::errorInfo()` describes a MySQL/MariaDB
      * duplicate-key (SQLSTATE 23000, driver code 1062 as int or string). Foreign-key errors share the same SQLSTATE
      * but use driver code 1452, so the driver code must be checked strictly.

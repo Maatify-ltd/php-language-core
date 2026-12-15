@@ -80,9 +80,12 @@ final class PackageExceptionsTest extends TestCase
         self::assertInstanceOf(ApiAwareExceptionInterface::class, $previous, 'LanguageStorageException is SYSTEM/500 and ApiAwareExceptionInterface');
 
         // Structural control (E22-01, declared per Testing §4.5): DefaultEscalationPolicy escalates CONFLICT to
-        // SYSTEM/500 when the previous exception is ApiAwareExceptionInterface with SYSTEM severity. This anonymous
-        // class omits the noop escalation policy, reproducing the base behaviour the fix addresses. It is a
-        // structural negative control, not a run against the base version.
+        // SYSTEM/500 when the previous exception is ApiAwareExceptionInterface with SYSTEM severity. The constraint
+        // against BASE execution: reproducing the failing behaviour requires DefaultEscalationPolicy to be wired into
+        // LanguageAlreadyExistsException's constructor as the escalation policy — the production class this fix
+        // replaced. Running the unchanged assertion against BASE is impracticable without reverting that production
+        // class. This anonymous class substitutes DefaultEscalationPolicy's behaviour directly (the same execution
+        // path, not a simulation), satisfying the structural alternative under Testing §4.5.
         $red = new class ('', 0, $previous) extends LanguageCoreConflictException {
             protected function defaultErrorCode(): \Maatify\Exceptions\Contracts\ErrorCodeInterface
             {

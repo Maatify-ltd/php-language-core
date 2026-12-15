@@ -238,6 +238,75 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         }
     }
 
+    public function test_a_thrown_duplicate_pair_on_a_silent_or_unknown_mode_connection_escapes_unchanged(): void
+    {
+        // A handler may throw a PDOException with 23000/1062 on a connection that is not in ERRMODE_EXCEPTION (silent
+        // or an unknown mode value). The mode guard must prevent reclassification in both cases: the original throwable
+        // escapes unchanged, execute() runs exactly once, and lastInsertId() is never called.
+        foreach (['silent' => PDO::ERRMODE_SILENT, 'unknown mode 999' => 999] as $modeName => $mode) {
+            $handlerException = new PDOException('handler threw in ' . $modeName);
+            $handlerException->errorInfo = ['23000', 1062, 'fake duplicate pair'];
+
+            $statement = $this->createMock(PDOStatement::class);
+            $statement->expects(self::once())->method('execute')->willThrowException($handlerException);
+            $statement->expects(self::never())->method('errorInfo');
+            $statement->expects(self::never())->method('closeCursor');
+
+            $pdo = $this->createMock(PDO::class);
+            $pdo->method('prepare')->willReturn($statement);
+            $pdo->method('getAttribute')->willReturn($mode);
+            $pdo->expects(self::never())->method('lastInsertId');
+
+            try {
+                (new PdoLanguageRepository($pdo))->create('N', 'en', true, null);
+                self::fail($modeName . ': expected the handler exception to escape.');
+            } catch (LanguageAlreadyExistsException) {
+                self::fail($modeName . ': a handler PDOException must not be reclassified when mode is not ERRMODE_EXCEPTION.');
+            } catch (PDOException $e) {
+                self::assertSame($handlerException, $e, $modeName . ': exact throwable escapes unchanged');
+            }
+        }
+    }
+
+    public function test_a_failed_insert_executes_once_and_never_reads_the_id_or_closes_the_cursor(): void
+    {
+        // After a failed INSERT (exception or false return) the statement execute() runs exactly once; closeCursor()
+        // and lastInsertId() are never called because the INSERT did not succeed.
+        foreach ([
+            'thrown duplicate pair' => static function (self $t): PDOStatement {
+                $e = new PDOException('duplicate');
+                $e->errorInfo = ['23000', 1062, 'duplicate'];
+                $stmt = $t->createMock(PDOStatement::class);
+                $stmt->expects($t->once())->method('execute')->willThrowException($e);
+                $stmt->method('errorInfo')->willReturn(['23000', 1062, 'duplicate']);
+                $stmt->expects($t->never())->method('closeCursor');
+
+                return $stmt;
+            },
+            'false return with FK errorInfo' => static function (self $t): PDOStatement {
+                $stmt = $t->createMock(PDOStatement::class);
+                $stmt->expects($t->once())->method('execute')->willReturn(false);
+                $stmt->method('errorInfo')->willReturn(['23000', 1452, 'foreign key']);
+                $stmt->expects($t->never())->method('closeCursor');
+
+                return $stmt;
+            },
+        ] as $scenario => $makeStatement) {
+            $statement = $makeStatement($this);
+            $pdo = $this->createMock(PDO::class);
+            $pdo->method('prepare')->willReturn($statement);
+            $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_EXCEPTION);
+            $pdo->expects($this->never())->method('lastInsertId');
+
+            try {
+                (new PdoLanguageRepository($pdo))->create('N', 'en', true, null);
+                self::fail($scenario . ': expected an exception.');
+            } catch (LanguageAlreadyExistsException|LanguageStorageException|PDOException) {
+                self::addToAssertionCount(1);
+            }
+        }
+    }
+
     public function test_a_disagreeing_fresh_statement_errorInfo_preserves_the_original_exception(): void
     {
         // The thrown exception carries 23000/1062 but the statement's fresh errorInfo returns 23000/1452 (a FK).

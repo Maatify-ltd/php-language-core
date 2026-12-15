@@ -25,6 +25,7 @@ use Maatify\LanguageCore\Management\Service\LanguageManagementService;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSearchReader;
+use Maatify\Exceptions\Exception\MaatifyException;
 
 $dsn = (string) getenv('LANGUAGE_CORE_EXAMPLE_DSN');
 $user = (string) getenv('LANGUAGE_CORE_EXAMPLE_USER');
@@ -67,10 +68,22 @@ foreach ([$taken, $unknown, $selfFallback, $invalid] as $failure) {
 }
 echo 'error code of the first: ' . ($taken instanceof LanguageAlreadyExistsException ? $taken->getErrorCode()->getValue() : '-') . PHP_EOL; // LANGUAGE_ALREADY_EXISTS
 
+// Common-root catch: MaatifyException is the shared root of both local package exceptions (LanguageCoreExceptionInterface)
+// and shared maatify/php-persistence exceptions (OrderingExecutionException, PaginationExecutionException,
+// MatchedMutationExecutionException, TransactionExecutionException). The same catch block works for both failure kinds;
+// re-throwing $taken here makes the pattern executable with the exception already in hand.
+$caughtViaRoot = null;
+try {
+    throw $taken;
+} catch (MaatifyException $f) {
+    $caughtViaRoot = $f;
+}
+echo 'caught via common root: ' . ($caughtViaRoot instanceof LanguageCoreExceptionInterface ? 'local-marker' : 'shared') . PHP_EOL; // local-marker
+
 // Boundary: the sort-order operations also run on a connection that does not throw. This call is a move that succeeds
 // (a no-op here) and leaves the error mode alone. A statement failure in sort-order operations propagates the
-// shared maatify/php-persistence execution exception directly (no package wrapper; not LanguageCoreExceptionInterface).
-// Real failures are proved in the integration tests.
+// shared maatify/php-persistence execution exception directly (no package wrapper; not LanguageCoreExceptionInterface)
+// and is caught via MaatifyException, not LanguageCoreExceptionInterface.
 $silent = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]);
 $silentService = LanguageManagementService::fromPdo($silent);
 $silentService->updateLanguageSortOrder($english, 1);
