@@ -52,27 +52,33 @@ final class PdoStatements
     }
 
     /**
-     * Whether a failure is a MySQL/MariaDB duplicate-key error (SQLSTATE 23000, driver code 1062), from a thrown
-     * `PDOException`. Any other failure, including a foreign-key error (SQLSTATE 23000, driver code 1452), is not a
-     * duplicate.
+     * Whether a failure is a MySQL/MariaDB duplicate-key error (SQLSTATE 23000, driver code 1062), read directly from
+     * a `PDOException` the driver itself threw. Any other failure, including a foreign-key error (SQLSTATE 23000,
+     * driver code 1452), is not a duplicate. Does NOT look through previous exceptions: a handler-thrown PDOException
+     * with a fake 23000/1062 pair from a foreign-key E_WARNING would otherwise be misclassified.
      */
     public static function isDuplicateKey(\Throwable $failure): bool
     {
-        $driverError = self::driverErrorOf($failure);
-
-        if ($driverError === null) {
-            return false;
-        }
-
-        $sqlState = $driverError->errorInfo[0] ?? null;
-        $code = $driverError->errorInfo[1] ?? null;
-
-        return $sqlState === '23000' && is_scalar($code) && (int) $code === 1062;
+        return $failure instanceof \PDOException && self::isDuplicateKeyRaw($failure->errorInfo ?? []);
     }
 
     /**
-     * The driver's error behind a failure: the `PDOException` itself, or the one a silent-mode `LanguageStorageException`
-     * carries as its previous exception. Used to keep the cause when a failure is converted to a domain exception.
+     * Whether a raw `errorInfo` array from `PDOStatement::errorInfo()` or `PDO::errorInfo()` describes a MySQL/MariaDB
+     * duplicate-key (SQLSTATE 23000, driver code 1062 as int or string). Foreign-key errors share the same SQLSTATE
+     * but use driver code 1452, so the driver code must be checked strictly.
+     *
+     * @param array<array-key, mixed> $errorInfo
+     */
+    public static function isDuplicateKeyRaw(array $errorInfo): bool
+    {
+        return ($errorInfo[0] ?? null) === '23000'
+            && (($errorInfo[1] ?? null) === 1062 || ($errorInfo[1] ?? null) === '1062');
+    }
+
+    /**
+     * The driver's error behind a failure: the `PDOException` itself when the failure IS a `PDOException`, or the one
+     * a silent/warning-mode caller synthesised via `driverError()` and stored as previous. Used to keep the cause when
+     * a failure is forwarded as the previous exception of a domain exception.
      */
     public static function driverErrorOf(\Throwable $failure): ?\PDOException
     {

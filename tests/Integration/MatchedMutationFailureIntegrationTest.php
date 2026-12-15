@@ -81,7 +81,15 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         $pdo = $this->connection($mode);
         $repository = new PdoLanguageRepository($pdo);
 
+        /** @var LanguageAlreadyExistsException $failure */
         $failure = $this->capture(static fn(): bool => $repository->updateCode($second, 'aa'), LanguageAlreadyExistsException::class);
+
+        // Outward contract: category, status, code, safety, retryability.
+        self::assertSame('CONFLICT', $failure->getCategory()->getValue(), 'duplicate code is CONFLICT');
+        self::assertSame(409, $failure->getHttpStatus(), 'duplicate code is 409');
+        self::assertSame('LANGUAGE_ALREADY_EXISTS', $failure->getErrorCode()->getValue());
+        self::assertTrue($failure->isSafe(), 'duplicate code is safe to surface to the caller');
+        self::assertFalse($failure->isRetryable(), 'duplicate code is not retryable without changing the input');
 
         $cause = $failure->getPrevious();
         if ($mode === PDO::ERRMODE_EXCEPTION) {
@@ -125,7 +133,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
     }
 
     #[DataProvider('modes')]
-    public function test_a_library_or_driver_returned_failure_becomes_the_package_failure_with_the_real_cause(int $mode): void
+    public function test_a_library_or_driver_returned_failure_propagates_as_the_direct_failure_with_the_real_cause(int $mode): void
     {
         $id = $this->addLanguage('Target', 'tg');
         $pdo = $this->connection($mode);
@@ -298,7 +306,7 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
     }
 
     #[DataProvider('nonExceptionModes')]
-    public function test_updateCode_translates_a_verified_non_duplicate_library_or_driver_failure_with_the_real_cause(int $mode): void
+    public function test_updateCode_propagates_a_non_duplicate_library_or_driver_failure_unchanged_with_the_real_cause(int $mode): void
     {
         $id = $this->addLanguage('Target', 'tg');
         $holder = $this->registered(IntegrationDatabase::another());
@@ -347,6 +355,51 @@ final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
         }
 
         self::assertSame(MatchedMutationFailureSourceEnum::ExternalCallThrew, LanguageCoreMatchedMutations::for($pdo)->lastFailureEvidence()?->source);
+    }
+
+    public function test_is_own_failure_checks_exact_instance_identity_not_class_or_evidence(): void
+    {
+        // F27-03: source-level predicate witness — positive exact own + verified evidence, negative same-type distinct
+        // instance (even when evidence says verified), and own but unverified (non-duplicate failure).
+        $this->addLanguage('Alpha', 'aa');
+        $second = $this->addLanguage('Beta', 'bb');
+        $pdo = $this->connection(PDO::ERRMODE_EXCEPTION);
+        $writable = ['name', 'code', 'is_active', 'fallback_language_id'];
+
+        // Positive: exact own instance + verified evidence (duplicate key UPDATE).
+        $op = PdoMatchedUpdate::operation();
+        try {
+            $op->execute($pdo, 'maa_language_core_languages', 'id', $writable, $second, ['code' => 'aa']);
+            self::fail('Expected duplicate-key failure.');
+        } catch (\Throwable $first) {
+            self::assertTrue($op->isOwnFailure($first), 'exact own first failure is own');
+            self::assertTrue($op->isVerifiedDuplicate($first), 'duplicate key failure with verified evidence is a verified duplicate');
+
+            // Negative same-type distinct instance: even with verified duplicate evidence on the operation,
+            // a different object of the same class is not own.
+            $other = new PDOException('different instance of PDOException');
+            self::assertFalse($op->isOwnFailure($other), 'same-type but different instance is not own');
+            self::assertFalse($op->isVerifiedDuplicate($other), 'different instance is not a verified duplicate even when evidence is verified');
+        }
+
+        // Own but unverified: a lock-timeout failure is recorded as own but is not a verified duplicate.
+        $holder = $this->registered(IntegrationDatabase::another());
+        $holder->beginTransaction();
+        IntegrationDatabase::rows($holder, 'SELECT * FROM maa_language_core_languages WHERE id = ' . $second . ' FOR UPDATE');
+        $pdo2 = $this->connection(PDO::ERRMODE_WARNING);
+        $pdo2->exec('SET SESSION innodb_lock_wait_timeout = 1');
+        $opB = PdoMatchedUpdate::operation();
+        set_error_handler(static fn(): bool => true, E_WARNING);
+        try {
+            $opB->execute($pdo2, 'maa_language_core_languages', 'id', $writable, $second, ['code' => 'cc']);
+            self::fail('Expected lock-timeout failure.');
+        } catch (\Throwable $lockFailure) {
+            self::assertTrue($opB->isOwnFailure($lockFailure), 'own lock-timeout failure is own');
+            self::assertFalse($opB->isVerifiedDuplicate($lockFailure), 'own but unverified (lock timeout) is not a verified duplicate');
+        } finally {
+            restore_error_handler();
+            $holder->rollBack();
+        }
     }
 
     public function test_create_and_upsert_on_a_stopped_connection_are_refused_before_any_statement_and_leave_the_data_unchanged(): void

@@ -67,19 +67,37 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
             'fallback_language_id' => $fallbackLanguageId,
         ];
 
+        // Read the mode before execute so a handler cannot change it between the execute and the check.
+        $errMode = $this->pdo->getAttribute(\PDO::ATTR_ERRMODE);
+
         try {
             $executed = $stmt->execute($parameters);
         } catch (\PDOException $e) {
-            // ERRMODE_EXCEPTION threw: classify duplicates from the driver's errorInfo directly.
-            throw PdoStatements::isDuplicateKey($e) ? new LanguageAlreadyExistsException($code, $e) : $e;
+            // Only classify as a duplicate when the connection is in EXCEPTION mode (the driver threw, not a handler),
+            // the exception itself carries the 23000/1062 pair, and the statement's fresh errorInfo confirms the same
+            // pair. Any failure of the confirmation step preserves the original exception unchanged.
+            if ($errMode === \PDO::ERRMODE_EXCEPTION && PdoStatements::isDuplicateKeyRaw($e->errorInfo ?? [])) {
+                try {
+                    if (PdoStatements::isDuplicateKeyRaw($stmt->errorInfo())) {
+                        throw new LanguageAlreadyExistsException($code, $e);
+                    }
+                } catch (LanguageAlreadyExistsException $dup) {
+                    throw $dup;
+                } catch (\Throwable) {
+                    // Confirmation step threw or disagreed; preserve $e unchanged.
+                }
+            }
+
+            throw $e;
         }
 
         if ($executed === false) {
-            // ERRMODE_SILENT or ERRMODE_WARNING returned false: classify from the fresh errorInfo.
-            $driverErr = PdoStatements::driverError($stmt->errorInfo());
-            throw ($driverErr !== null && PdoStatements::isDuplicateKey($driverErr))
-                ? new LanguageAlreadyExistsException($code, $driverErr)
-                : LanguageStorageException::statementFailed('execute', $driverErr);
+            // ERRMODE_SILENT or ERRMODE_WARNING returned false: classify from the statement's fresh errorInfo directly.
+            $info = $stmt->errorInfo();
+            if (PdoStatements::isDuplicateKeyRaw($info)) {
+                throw new LanguageAlreadyExistsException($code, PdoStatements::driverError($info));
+            }
+            throw LanguageStorageException::statementFailed('execute', PdoStatements::driverError($info));
         }
 
         // Outside the duplicate classification: the INSERT already succeeded, so a close failure is never a duplicate code.

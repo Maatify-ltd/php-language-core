@@ -12,8 +12,9 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
 /**
- * `PdoStatements::isDuplicateKey` (Unit, no database): only the MariaDB driver code 1062 is a duplicate key, whatever
- * the type the driver (or a test double) reports it in, and a failure without a readable driver error is never one.
+ * `PdoStatements::isDuplicateKey` and `isDuplicateKeyRaw` (Unit, no database): only the MariaDB driver code 1062 is a
+ * duplicate key (integer or string), and a float, a foreign-key code, or a failure that is not a PDOException is never
+ * one. `isDuplicateKey` does not look through previous exceptions.
  */
 final class PdoStatementsDuplicateKeyTest extends TestCase
 {
@@ -25,7 +26,7 @@ final class PdoStatementsDuplicateKeyTest extends TestCase
         return [
             'integer 1062' => [1062, true],
             'numeric string 1062' => ['1062', true],
-            'float 1062' => [1062.0, true],
+            'float 1062' => [1062.0, false],
             'integer 1452 (foreign key)' => [1452, false],
             'integer 0' => [0, false],
             'numeric string of another code' => ['1452', false],
@@ -45,11 +46,9 @@ final class PdoStatementsDuplicateKeyTest extends TestCase
     }
 
     #[DataProvider('driverCodes')]
-    public function test_the_same_holds_for_the_driver_error_behind_a_storage_exception(mixed $code, bool $expected): void
+    public function test_isDuplicateKeyRaw_checks_the_same_codes_on_a_raw_errorInfo_array(mixed $code, bool $expected): void
     {
-        $failure = LanguageStorageException::statementFailed('create', $this->driverError($code));
-
-        self::assertSame($expected, PdoStatements::isDuplicateKey($failure));
+        self::assertSame($expected, PdoStatements::isDuplicateKeyRaw(['23000', $code, 'message']));
     }
 
     public function test_a_failure_without_a_driver_error_is_not_a_duplicate_key(): void
@@ -58,9 +57,28 @@ final class PdoStatementsDuplicateKeyTest extends TestCase
         self::assertFalse(PdoStatements::isDuplicateKey(LanguageStorageException::statementFailed('create')));
     }
 
+    public function test_isDuplicateKey_does_not_look_through_previous_exceptions(): void
+    {
+        // isDuplicateKey only inspects the exception itself, not its previous: a handler may throw a PDOException with
+        // a 23000/1062 pair wrapping a FK error, and that must not be misclassified as a duplicate key.
+        $driver = $this->driverError(1062);
+        $wrapper = LanguageStorageException::statementFailed('create', $driver);
+
+        self::assertTrue(PdoStatements::isDuplicateKey($driver), 'the PDOException itself is a duplicate key');
+        self::assertFalse(PdoStatements::isDuplicateKey($wrapper), 'a wrapper that is not a PDOException is never a duplicate key, even with a 1062 previous');
+    }
+
     public function test_a_driver_error_without_error_info_is_not_a_duplicate_key(): void
     {
         self::assertFalse(PdoStatements::isDuplicateKey(new PDOException('no error info')));
+        self::assertFalse(PdoStatements::isDuplicateKeyRaw([]));
+        self::assertFalse(PdoStatements::isDuplicateKeyRaw(['00000']));
+    }
+
+    public function test_isDuplicateKeyRaw_requires_the_exact_state_23000(): void
+    {
+        self::assertFalse(PdoStatements::isDuplicateKeyRaw(['42000', 1062, 'wrong state']));
+        self::assertFalse(PdoStatements::isDuplicateKeyRaw([null, 1062, 'null state']));
     }
 
     private function driverError(mixed $code): PDOException

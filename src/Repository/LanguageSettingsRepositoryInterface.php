@@ -22,11 +22,10 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
  * `ERRMODE_EXCEPTION`, `LanguageStorageException` in the other modes (in `ERRMODE_WARNING` a Host error handler that turns the `E_WARNING` into
  * an exception supplies the exception itself) and for a stored row that cannot be read.
  * `moveSortOrder()` and `getNextSortOrder()` follow the same rule: a statement that fails on a connection that does not
- * throw raises `LanguageStorageException` whose previous exception is the `maatify/php-persistence` execution exception
- * (the library does not expose the driver's error, so none is invented). The matched updates of the settings row keep
- * the genuine first failure and decide from the persistence evidence (a library-detected or driver-returned failure is a
- * `LanguageStorageException` with the real library exception as previous; an external or unattributed Throwable escapes
- * unchanged). A move that fails after one of its statements
+ * throw propagates the `maatify/php-persistence` execution exception directly (no package wrapper; the library does not
+ * expose the driver's error, so none is invented). The matched updates of the settings row keep the genuine first
+ * failure and decide from the persistence evidence (a library-detected or driver-returned failure propagates as the
+ * library's execution exception directly; an external or unattributed Throwable escapes unchanged). A move that fails after one of its statements
  * ran is undone on a best-effort basis (its own transaction is rolled back, or the savepoint inside the caller's transaction
  * is rolled back to). Stable Persistence preserves the original throwable when secondary cleanup fails;
  * this does not prove rollback succeeded or the connection is reusable.
@@ -74,18 +73,20 @@ interface LanguageSettingsRepositoryInterface
      * case nothing changed. Inside a Host transaction, an initial locking-read miss returns before creating an operation
      * savepoint. A target-update miss after the mutation window requires confirmed rollback to and release of that
      * savepoint; an owned `false` requires confirmed rollback. A failed mandatory settlement raises and does not
-     * prove connection reusability. `$newSortOrder` must be at least 1. A database error is the connection's `PDOException` in
-     * `ERRMODE_EXCEPTION` and a `LanguageStorageException` in the other modes (see the interface description for the undo).
+     * prove connection reusability. `$newSortOrder` must be at least 1. A database error is the connection's
+     * `PDOException` in `ERRMODE_EXCEPTION` and the `maatify/php-persistence` execution exception propagated directly
+     * in the other modes (no package wrapper; see the interface description for the undo).
      */
     public function moveSortOrder(int $languageId, int $newSortOrder): bool;
 
     /**
      * `MAX(sort_order) + 1`, or `1` when the table is empty, delegated to `maatify/php-persistence`. A plain read that
-     * takes no lock. A database error is the connection's `PDOException` in `ERRMODE_EXCEPTION` and a
-     * `LanguageStorageException` in the other modes. A next position outside the signed INT column range raises
-     * `LanguageStorageException` before a caller starts writing. On 64-bit PHP this capacity failure has no previous
-     * exception; on 32-bit PHP the persistence engine rejects PHP integer exhaustion first and its execution
-     * exception remains the previous exception. This is a storage limit, not a maximum number of languages.
+     * takes no lock. A database error is the connection's `PDOException` in `ERRMODE_EXCEPTION` and the
+     * `maatify/php-persistence` execution exception propagated directly in the other modes (no package wrapper). A next
+     * position outside the signed INT column range raises `OrderingExecutionException` before a caller starts writing.
+     * On 64-bit PHP this capacity failure has no previous exception; on 32-bit PHP the persistence engine rejects PHP
+     * integer exhaustion first and its execution exception remains the previous exception. This is a storage limit, not
+     * a maximum number of languages.
      */
     public function getNextSortOrder(): int;
 

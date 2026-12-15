@@ -15,6 +15,7 @@ use Maatify\LanguageCore\Exception\LanguageCreateFailedException;
 use Maatify\LanguageCore\Exception\LanguageInvalidFallbackException;
 use Maatify\LanguageCore\Exception\LanguageNotFoundException;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
+use Maatify\LanguageCore\Exception\LanguageCoreConflictException;
 use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -74,16 +75,49 @@ final class PackageExceptionsTest extends TestCase
 
     public function test_already_exists_keeps_conflict_category_and_409_when_its_previous_is_an_api_aware_system_exception(): void
     {
-        // A LanguageStorageException is ApiAwareExceptionInterface with SYSTEM/500. Without a scoped noop escalation
-        // policy, the DefaultEscalationPolicy would escalate LanguageAlreadyExistsException to SYSTEM/500.
         $previous = LanguageStorageException::statementFailed('update');
-        self::assertInstanceOf(ApiAwareExceptionInterface::class, $previous);
+        self::assertInstanceOf(ApiAwareExceptionInterface::class, $previous, 'LanguageStorageException is SYSTEM/500 and ApiAwareExceptionInterface');
 
+        // RED (E22-01): without the noop escalation policy, DefaultEscalationPolicy escalates CONFLICT to SYSTEM/500
+        // when the previous exception is ApiAwareExceptionInterface with SYSTEM severity.
+        $red = new class ('', 0, $previous) extends LanguageCoreConflictException {
+            protected function defaultErrorCode(): \Maatify\Exceptions\Contracts\ErrorCodeInterface
+            {
+                return \Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum::LanguageAlreadyExists;
+            }
+        };
+        self::assertSame('SYSTEM', $red->getCategory()->getValue(), 'RED: DefaultEscalationPolicy escalates CONFLICT to SYSTEM when previous is SYSTEM/500');
+        self::assertSame(500, $red->getHttpStatus(), 'RED: status escalates to 500');
+
+        // GREEN (E22-01 fix): LanguageAlreadyExistsEscalationPolicy keeps CONFLICT/409 regardless of previous severity.
         $exception = new LanguageAlreadyExistsException('en', $previous);
 
-        self::assertSame('CONFLICT', $exception->getCategory()->getValue(), 'CONFLICT is preserved regardless of the previous exception\'s severity');
-        self::assertSame(409, $exception->getHttpStatus(), '409 is preserved regardless of the previous exception\'s HTTP status');
+        self::assertSame('CONFLICT', $exception->getCategory()->getValue(), 'GREEN: noop policy preserves CONFLICT regardless of previous severity');
+        self::assertSame(409, $exception->getHttpStatus(), 'GREEN: 409 is preserved regardless of previous HTTP status');
         self::assertSame($previous, $exception->getPrevious());
+    }
+
+    public function test_constructing_a_package_exception_with_a_mismatched_code_raises_a_policy_exception(): void
+    {
+        // E22-02: MaatifyException::validateErrorCodeOverride calls the injected LanguageCoreErrorPolicy.
+        // LanguageNotFound (NOT_FOUND) is not allowed for a SYSTEM exception; the policy raises LanguageCoreErrorPolicyException
+        // (before E22-02 this was LogicException — a non-package, non-API-aware exception).
+        try {
+            new class ('', 0, null, \Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum::LanguageNotFound) extends \Maatify\LanguageCore\Exception\LanguageCoreSystemException {
+                protected function defaultErrorCode(): \Maatify\Exceptions\Contracts\ErrorCodeInterface
+                {
+                    return \Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum::LanguageStorageFailed;
+                }
+            };
+            self::fail('Expected LanguageCoreErrorPolicyException for a SYSTEM exception with a NOT_FOUND override code.');
+        } catch (LanguageCoreErrorPolicyException $e) {
+            self::assertSame('LANGUAGE_ERROR_POLICY_INVALID', $e->getErrorCode()->getValue());
+            self::assertSame('SYSTEM', $e->getCategory()->getValue());
+            self::assertSame(500, $e->getHttpStatus());
+            self::assertFalse($e->isSafe());
+            self::assertFalse($e->isRetryable());
+            self::assertInstanceOf(LanguageCoreExceptionInterface::class, $e);
+        }
     }
 
     public function test_every_error_code_belongs_to_exactly_one_category_of_the_policy(): void

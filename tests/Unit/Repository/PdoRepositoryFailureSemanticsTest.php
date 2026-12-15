@@ -153,6 +153,7 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
     {
         $pdo = $this->createStub(PDO::class);
         $pdo->method('prepare')->willReturn($this->throwingStatement(1062));
+        $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_EXCEPTION);
         $repository = new PdoLanguageRepository($pdo);
 
         foreach ([static fn() => $repository->create('N', 'en', true, null)] as $call) {
@@ -609,6 +610,8 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         $statement = $this->createStub(PDOStatement::class);
         $statement->method('closeCursor')->willReturn(true);
         $statement->method('execute')->willThrowException($exception);
+        // Confirmation step in create() calls errorInfo() after catching the exception; return the same pair.
+        $statement->method('errorInfo')->willReturn(['23000', $driverCode, 'duplicate']);
 
         return $statement;
     }
