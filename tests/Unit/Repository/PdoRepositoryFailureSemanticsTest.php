@@ -212,6 +212,88 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         }
     }
 
+    public function test_a_thrown_duplicate_pair_on_a_non_exception_mode_connection_escapes_unchanged(): void
+    {
+        // A handler may throw a PDOException with 23000/1062 in ERRMODE_WARNING. The mode guard must prevent this
+        // from being reclassified: the original throwable escapes unchanged as the library's execute never ran on a
+        // connection that threw (the driver-threw/handler-threw distinction is the ERRMODE_EXCEPTION mode check).
+        $handlerException = new PDOException('handler threw');
+        $handlerException->errorInfo = ['23000', 1062, 'fake duplicate pair'];
+
+        $statement = $this->createMock(PDOStatement::class);
+        $statement->expects(self::once())->method('execute')->willThrowException($handlerException);
+        $statement->expects(self::never())->method('errorInfo');
+
+        $pdo = $this->createStub(PDO::class);
+        $pdo->method('prepare')->willReturn($statement);
+        $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_WARNING);
+
+        try {
+            (new PdoLanguageRepository($pdo))->create('N', 'en', true, null);
+            self::fail('Expected the handler exception to escape.');
+        } catch (LanguageAlreadyExistsException) {
+            self::fail('A handler PDOException must not be reclassified when the mode is not ERRMODE_EXCEPTION.');
+        } catch (PDOException $e) {
+            self::assertSame($handlerException, $e, 'the exact throwable escapes; errorInfo() is never called on the statement');
+        }
+    }
+
+    public function test_a_disagreeing_fresh_statement_errorInfo_preserves_the_original_exception(): void
+    {
+        // The thrown exception carries 23000/1062 but the statement's fresh errorInfo returns 23000/1452 (a FK).
+        // Evidence disagreement means the duplicate attribution cannot be confirmed; the original exception is preserved.
+        $original = new PDOException('might be duplicate');
+        $original->errorInfo = ['23000', 1062, 'possible duplicate'];
+
+        $statement = $this->createMock(PDOStatement::class);
+        $statement->expects(self::once())->method('execute')->willThrowException($original);
+        $statement->method('errorInfo')->willReturn(['23000', 1452, 'foreign key — disagreement']);
+
+        $pdo = $this->createStub(PDO::class);
+        $pdo->method('prepare')->willReturn($statement);
+        $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_EXCEPTION);
+
+        try {
+            (new PdoLanguageRepository($pdo))->create('N', 'en', true, null);
+            self::fail('Expected the original PDOException.');
+        } catch (LanguageAlreadyExistsException) {
+            self::fail('A disagreeing fresh errorInfo must not confirm the duplicate.');
+        } catch (PDOException $e) {
+            self::assertSame($original, $e, 'the original exception escapes when fresh evidence disagrees');
+        }
+    }
+
+    public function test_a_confirmation_step_that_throws_preserves_the_original_exception(): void
+    {
+        // If the confirmation step (calling errorInfo() on the statement) itself throws — including a
+        // LanguageAlreadyExistsException from an externally supplied statement — the original PDOException is
+        // preserved and that throwable does not replace it.
+        $original = new PDOException('might be duplicate');
+        $original->errorInfo = ['23000', 1062, 'possible duplicate'];
+
+        foreach ([
+            'errorInfo throws RuntimeException' => new \RuntimeException('errorInfo failed'),
+            'errorInfo throws LanguageAlreadyExistsException' => new LanguageAlreadyExistsException('en', null),
+        ] as $scenario => $confirmationThrowable) {
+            $statement = $this->createMock(PDOStatement::class);
+            $statement->expects(self::once())->method('execute')->willThrowException($original);
+            $statement->method('errorInfo')->willThrowException($confirmationThrowable);
+
+            $pdo = $this->createStub(PDO::class);
+            $pdo->method('prepare')->willReturn($statement);
+            $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_EXCEPTION);
+
+            try {
+                (new PdoLanguageRepository($pdo))->create('N', 'en', true, null);
+                self::fail($scenario . ': expected the original PDOException.');
+            } catch (LanguageAlreadyExistsException) {
+                self::fail($scenario . ': a confirmation throwable must not replace the original PDOException.');
+            } catch (PDOException $e) {
+                self::assertSame($original, $e, $scenario . ': the original exception escapes when confirmation throws');
+            }
+        }
+    }
+
     public function test_an_error_after_a_successfully_read_row_is_not_the_end_of_the_results(): void
     {
         $row = ['id' => 1, 'name' => 'English', 'code' => 'en', 'is_active' => 1, 'created_at' => '2026-01-01 00:00:00'];

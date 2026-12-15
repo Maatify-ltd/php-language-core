@@ -34,6 +34,9 @@ use Maatify\LanguageCore\Consumer\Repository\Pdo\PdoLanguageDirectoryReader;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSearchReader;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
+use Maatify\LanguageCore\Exception\LanguageCoreExceptionInterface;
+use Maatify\Exceptions\Exception\MaatifyException;
+use Maatify\PhpPersistence\Ordering\Exception\OrderingExecutionException;
 
 // Destructive-run guard. Deliberately self-contained (no autoload-dev, no test classes): the harness drops the package
 // tables, so it must first prove the connection is the disposable instance of this run created by
@@ -557,6 +560,15 @@ dropTables($fixture);
     $silentService->updateLanguageSortOrder($en, $total);
     check(entry($search, $en)->sortOrder === $total && entry($search, $mover)->sortOrder === 1, 'the move back on a silent connection did not restore the positions');
     check($silent->getAttribute(PDO::ATTR_ERRMODE) === PDO::ERRMODE_SILENT && !$silent->inTransaction(), 'the silent connection was changed or left in a transaction');
+
+    // Cross-library marker proof: shared persistence exceptions propagate directly (no package wrapper) and do NOT
+    // carry LanguageCoreExceptionInterface. LanguageAlreadyExistsException carries BOTH markers and preserves its previous.
+    // A consumer that catches only LanguageCoreExceptionInterface misses ordering and matched-update failures.
+    // PHPStan knows these statically; the assertions document the hierarchy as a runtime proof of the distinction.
+    check(is_a(OrderingExecutionException::class, MaatifyException::class, true), 'OrderingExecutionException is on the common Maatify hierarchy'); // @phpstan-ignore function.alreadyNarrowedType
+    check(!is_a(OrderingExecutionException::class, LanguageCoreExceptionInterface::class, true), 'OrderingExecutionException does not carry LanguageCoreExceptionInterface'); // @phpstan-ignore function.impossibleType
+    check(is_a(LanguageAlreadyExistsException::class, MaatifyException::class, true), 'LanguageAlreadyExistsException is on the common Maatify hierarchy'); // @phpstan-ignore function.alreadyNarrowedType
+    check(is_a(LanguageAlreadyExistsException::class, LanguageCoreExceptionInterface::class, true), 'LanguageAlreadyExistsException carries the local marker'); // @phpstan-ignore function.alreadyNarrowedType
 
     // No registry maximum. Creation never refuses a language because the registry is "full", and every read
     // returns the whole set: a registry of thousands of languages (far past the old maximum of 100) is created through the service and read back whole.

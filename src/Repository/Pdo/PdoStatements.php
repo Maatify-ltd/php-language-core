@@ -76,18 +76,6 @@ final class PdoStatements
     }
 
     /**
-     * The driver's error behind a failure: the `PDOException` itself when the failure IS a `PDOException`, or the one
-     * a silent/warning-mode caller synthesised via `driverError()` and stored as previous. Used to keep the cause when
-     * a failure is forwarded as the previous exception of a domain exception.
-     */
-    public static function driverErrorOf(\Throwable $failure): ?\PDOException
-    {
-        $driverError = $failure instanceof \PDOException ? $failure : $failure->getPrevious();
-
-        return $driverError instanceof \PDOException ? $driverError : null;
-    }
-
-    /**
      * The driver's error of a failed statement as a `PDOException` (to travel as the previous exception), or `null`
      * when the driver reported none. Used by callers that read `errorInfo` directly (the false-return path in silent
      * and warning modes) rather than catching a thrown exception.

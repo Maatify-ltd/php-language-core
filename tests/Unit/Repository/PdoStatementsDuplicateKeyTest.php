@@ -34,6 +34,9 @@ final class PdoStatementsDuplicateKeyTest extends TestCase
             'empty string' => ['', false],
             'null' => [null, false],
             'an array' => [[1062], false],
+            'non-canonical float string 1062.0' => ['1062.0', false],
+            'scientific notation 1.062e3' => ['1.062e3', false],
+            'float with fraction 1062.9' => [1062.9, false],
         ];
     }
 

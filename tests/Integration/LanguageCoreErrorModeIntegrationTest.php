@@ -105,6 +105,47 @@ final class LanguageCoreErrorModeIntegrationTest extends MariaDbTestCase
         }
     }
 
+    /** @return array<string, array{0: bool}> */
+    public static function fkWarningHandlerModes(): array
+    {
+        return ['suppressed' => [false], 'handler throws fake 23000/1062 pair' => [true]];
+    }
+
+    #[DataProvider('fkWarningHandlerModes')]
+    public function test_a_fk_warning_raises_correctly_in_both_handler_configurations(bool $handlerThrows): void
+    {
+        // The same real FK failure (invalid fallback id) in ERRMODE_WARNING with two handler configurations:
+        // - suppressed: warning is suppressed; create() gets false → LanguageStorageException with PDO previous 1452.
+        // - handler-throws: handler throws PDOException with 23000/1062; mode guard blocks reclassification.
+        $handlerException = null;
+        if ($handlerThrows) {
+            $handlerException = new PDOException('handler threw for FK warning');
+            $handlerException->errorInfo = ['23000', 1062, 'fake duplicate pair'];
+            set_error_handler(static function () use ($handlerException): never {
+                throw $handlerException;
+            }, E_WARNING);
+        } else {
+            set_error_handler(static fn(): bool => true, E_WARNING);
+        }
+
+        try {
+            (new PdoLanguageRepository($this->connection(PDO::ERRMODE_WARNING)))->create('ZX FK WH', 'zxh', true, 999999);
+            self::fail('Expected the foreign-key failure.');
+        } catch (LanguageAlreadyExistsException) {
+            self::fail('A FK warning must never become LanguageAlreadyExistsException.');
+        } catch (PDOException $e) {
+            self::assertTrue($handlerThrows, 'only the handler-throws configuration escapes as PDOException');
+            self::assertSame($handlerException, $e, 'the exact handler throwable escapes unchanged');
+        } catch (LanguageStorageException $e) {
+            self::assertFalse($handlerThrows, 'only the suppressed configuration raises LanguageStorageException');
+            $previous = $e->getPrevious();
+            self::assertInstanceOf(PDOException::class, $previous);
+            self::assertSame(1452, $previous->errorInfo[1] ?? null, 'driver code 1452 is preserved as the PDO previous');
+        } finally {
+            restore_error_handler();
+        }
+    }
+
     public function test_a_warning_handler_that_throws_a_fake_duplicate_pair_on_a_fk_error_escapes_unchanged(): void
     {
         // A warning handler may throw a PDOException with SQLSTATE 23000/1062 when the real failure is a FK violation

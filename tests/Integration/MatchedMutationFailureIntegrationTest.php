@@ -27,9 +27,10 @@ use Pdo\Mysql;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
- * Failure provenance, settlement and retirement of the matched updates on the real database: the genuine
- * first failure, the persistence exception as the previous cause only when its source evidence says so, a duplicate
- * code only when verified, and a stopped connection that nothing releases, rolls back, probes or reuses.
+ * Failure provenance, settlement and retirement of the matched updates on the real database: shared
+ * `maatify/php-persistence` execution exceptions propagate directly (no package wrapper), the genuine first failure
+ * is preserved, a duplicate code is raised only when verified, and a stopped connection that nothing releases, rolls
+ * back, probes or reuses.
  */
 final class MatchedMutationFailureIntegrationTest extends MariaDbTestCase
 {

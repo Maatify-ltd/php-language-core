@@ -77,14 +77,17 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
             // the exception itself carries the 23000/1062 pair, and the statement's fresh errorInfo confirms the same
             // pair. Any failure of the confirmation step preserves the original exception unchanged.
             if ($errMode === \PDO::ERRMODE_EXCEPTION && PdoStatements::isDuplicateKeyRaw($e->errorInfo ?? [])) {
+                // Separate the evidence check (inside try/catch) from the domain-exception throw (outside it):
+                // any Throwable the confirmation step produces — including a LanguageAlreadyExistsException
+                // thrown by an externally supplied statement — must not replace $e.
+                $confirmed = false;
                 try {
-                    if (PdoStatements::isDuplicateKeyRaw($stmt->errorInfo())) {
-                        throw new LanguageAlreadyExistsException($code, $e);
-                    }
-                } catch (LanguageAlreadyExistsException $dup) {
-                    throw $dup;
+                    $confirmed = PdoStatements::isDuplicateKeyRaw($stmt->errorInfo());
                 } catch (\Throwable) {
-                    // Confirmation step threw or disagreed; preserve $e unchanged.
+                    // Confirmation step threw; preserve $e unchanged.
+                }
+                if ($confirmed) {
+                    throw new LanguageAlreadyExistsException($code, $e);
                 }
             }
 

@@ -22,6 +22,7 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Throwable;
 use Maatify\Exceptions\Contracts\ApiAwareExceptionInterface;
+use Maatify\Exceptions\Exception\MaatifyException;
 
 /**
  * The package exceptions and their error policy (Unit): each exception keeps its error code, category, HTTP status and
@@ -78,8 +79,10 @@ final class PackageExceptionsTest extends TestCase
         $previous = LanguageStorageException::statementFailed('update');
         self::assertInstanceOf(ApiAwareExceptionInterface::class, $previous, 'LanguageStorageException is SYSTEM/500 and ApiAwareExceptionInterface');
 
-        // RED (E22-01): without the noop escalation policy, DefaultEscalationPolicy escalates CONFLICT to SYSTEM/500
-        // when the previous exception is ApiAwareExceptionInterface with SYSTEM severity.
+        // Structural control (E22-01, declared per Testing §4.5): DefaultEscalationPolicy escalates CONFLICT to
+        // SYSTEM/500 when the previous exception is ApiAwareExceptionInterface with SYSTEM severity. This anonymous
+        // class omits the noop escalation policy, reproducing the base behaviour the fix addresses. It is a
+        // structural negative control, not a run against the base version.
         $red = new class ('', 0, $previous) extends LanguageCoreConflictException {
             protected function defaultErrorCode(): \Maatify\Exceptions\Contracts\ErrorCodeInterface
             {
@@ -117,6 +120,9 @@ final class PackageExceptionsTest extends TestCase
             self::assertFalse($e->isSafe());
             self::assertFalse($e->isRetryable());
             self::assertInstanceOf(LanguageCoreExceptionInterface::class, $e);
+            self::assertInstanceOf(MaatifyException::class, $e, 'policy exception is on the common Maatify hierarchy');
+            self::assertStringContainsString('LANGUAGE_NOT_FOUND', $e->getMessage(), 'diagnostic: rejected code named in message');
+            self::assertStringContainsString('SYSTEM', $e->getMessage(), 'diagnostic: target category named in message');
         }
     }
 

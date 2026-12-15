@@ -68,8 +68,9 @@ foreach ([$taken, $unknown, $selfFallback, $invalid] as $failure) {
 echo 'error code of the first: ' . ($taken instanceof LanguageAlreadyExistsException ? $taken->getErrorCode()->getValue() : '-') . PHP_EOL; // LANGUAGE_ALREADY_EXISTS
 
 // Boundary: the sort-order operations also run on a connection that does not throw. This call is a move that succeeds
-// (a no-op here) and leaves the error mode alone; a statement that fails on such a connection raises LanguageStorageException
-// (previous exception: the library's), never a false success. Real failures are proved in the integration tests.
+// (a no-op here) and leaves the error mode alone. A statement failure in sort-order operations propagates the
+// shared maatify/php-persistence execution exception directly (no package wrapper; not LanguageCoreExceptionInterface).
+// Real failures are proved in the integration tests.
 $silent = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]);
 $silentService = LanguageManagementService::fromPdo($silent);
 $silentService->updateLanguageSortOrder($english, 1);

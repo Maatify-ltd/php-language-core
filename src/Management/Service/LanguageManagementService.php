@@ -98,10 +98,11 @@ final readonly class LanguageManagementService
      *
      * Caller precondition: use this composition only on an idle or ordinary caller-owned connection, never on a
      * connection delegated to an active retained root, resource scope or `hostWork`: select the Professional composition
-     * (`$trustedWork`) there. The check below refuses only a connection a failed matched mutation stopped or retired; it is
-     * not an admission check and does not detect an active root or lease.
+     * (`$trustedWork`) there. The check inside the create boundary refuses only a connection a failed matched mutation
+     * stopped or retired; it runs when `createLanguage` is called (not at `fromPdo` construction time), is not an
+     * admission check, and does not detect an active root or lease.
      *
-     * @throws InvalidTransactionConfigurationException when the connection was stopped or retired by a failed matched mutation (before any SQL)
+     * @throws InvalidTransactionConfigurationException when the connection was stopped or retired by a failed matched mutation (checked inside the create boundary, before any SQL)
      */
     public static function fromPdo(PDO $pdo): self
     {
