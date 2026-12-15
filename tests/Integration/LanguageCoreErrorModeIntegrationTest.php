@@ -148,12 +148,21 @@ final class LanguageCoreErrorModeIntegrationTest extends MariaDbTestCase
         } catch (LanguageAlreadyExistsException) {
             self::fail('A FK warning must never become LanguageAlreadyExistsException.');
         } catch (LanguageStorageException $e) {
-            self::assertNull($handlerException, 'only the suppressed configuration raises LanguageStorageException');
-            $previous = $e->getPrevious();
-            self::assertInstanceOf(PDOException::class, $previous);
-            self::assertSame(1452, $previous->errorInfo[1] ?? null, 'driver code 1452 is preserved as the PDO previous');
+            if ($handlerException === null) {
+                // suppressed configuration: library wraps the false return with the driver PDO cause
+                $previous = $e->getPrevious();
+                self::assertInstanceOf(PDOException::class, $previous);
+                self::assertSame(1452, $previous->errorInfo[1] ?? null, 'driver code 1452 is preserved as the PDO previous');
+            } else {
+                // handler threw LanguageStorageException — exact same object must escape unchanged
+                self::assertSame($handlerException, $e, 'the exact handler throwable escapes unchanged');
+                $previous = $e->getPrevious();
+                self::assertInstanceOf(PDOException::class, $previous, 'the handler exception carries its PDO previous');
+                self::assertSame('23000', $previous->errorInfo[0] ?? null, 'fake SQLSTATE is preserved in the PDO previous');
+                self::assertSame(1062, $previous->errorInfo[1] ?? null, 'fake driver code is preserved in the PDO previous');
+            }
         } catch (\Throwable $e) {
-            self::assertNotNull($handlerException, 'only handler-throws configurations raise a non-storage exception');
+            self::assertNotNull($handlerException, 'only handler-throws configurations raise a non-storage throwable');
             self::assertSame($handlerException, $e, 'the exact handler throwable escapes unchanged');
         } finally {
             restore_error_handler();

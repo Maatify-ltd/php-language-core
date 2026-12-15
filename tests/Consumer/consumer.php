@@ -561,17 +561,30 @@ dropTables($fixture);
     check(entry($search, $en)->sortOrder === $total && entry($search, $mover)->sortOrder === 1, 'the move back on a silent connection did not restore the positions');
     check($silent->getAttribute(PDO::ATTR_ERRMODE) === PDO::ERRMODE_SILENT && !$silent->inTransaction(), 'the silent connection was changed or left in a transaction');
 
-    // Cross-library catch witness: the lock-wait timeout above is a real shared persistence failure. Re-throwing it here
-    // and catching via MaatifyException (the common root), not via LanguageCoreExceptionInterface (the local package
-    // marker), proves the distinction at runtime from an actual installed call — not from static class checks.
-    // A consumer that catches only LanguageCoreExceptionInterface misses ordering and matched-update failures entirely.
+    // Cross-library catch witness: a real shared persistence failure on a registered silent connection under lock
+    // contention is caught via MaatifyException (the common root) but NOT via LanguageCoreExceptionInterface (the local
+    // package marker) — proving the distinction at runtime from an actual installed public call. A consumer that catches
+    // only LanguageCoreExceptionInterface misses ordering and matched-update failures entirely.
+    $crossLibSession = WorkloadDisposal::register(
+        $workloadSessions,
+        static fn(): PDO => new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]),
+        static fn(PDO $connection): int => count_of($connection, 'SELECT CONNECTION_ID()'),
+    );
+    $crossLibSession->exec('SET SESSION innodb_lock_wait_timeout = 1');
+    $crossLibService = LanguageManagementService::fromPdo($crossLibSession);
+    $pdo->beginTransaction();
+    $service->updateLanguageSortOrder($mover, $total);
     $sharedCaughtViaRoot = false;
     try {
-        throw $refused;
+        $crossLibService->updateLanguageSortOrder($en, 1);
     } catch (LanguageCoreExceptionInterface) {
         fail('a shared persistence failure must not carry LanguageCoreExceptionInterface');
     } catch (MaatifyException) {
         $sharedCaughtViaRoot = true;
+    } finally {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
     }
     check($sharedCaughtViaRoot, 'the shared persistence failure was not caught via MaatifyException');
     // LanguageAlreadyExistsException carries both the local marker and the common root (the race above proved it throws).

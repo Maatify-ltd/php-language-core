@@ -517,9 +517,7 @@ final class ConsumerDocumentationTest extends TestCase
 
         self::assertStringContainsString('`PaginationExecutionException` directly (no package wrapper', $pageContract);
 
-        $afterStatementError = substr($reference, (int) strpos($reference, '| A database error on a statement or a read'));
-        self::assertStringContainsString('`searchPage`', $afterStatementError);
-        self::assertStringContainsString('no package wrapper', $afterStatementError, 'The table rows covering searchPage must state direct propagation with no package wrapper.');
+        self::assertMatchesRegularExpression('/\| `searchPage`[^\n]*no package wrapper/', $reference, 'The searchPage table row must state direct propagation with no package wrapper.');
         self::assertStringContainsString('`PaginationExecutionException`', $reference);
 
         self::assertMatchesRegularExpression('/\| A read that ends with an error code instead[^\n]*`searchPage`[^\n]*`PaginationExecutionException`/', $reference, 'The fetch row must say what searchPage keeps as the cause.');

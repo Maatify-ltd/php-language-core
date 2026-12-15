@@ -18,12 +18,13 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
 /**
  * Persistence of language presentation settings (table `maa_language_core_language_settings`).
  *
- * Failures are raised, never returned, as described in `LanguageRepositoryInterface`: the connection's `PDOException` in
- * `ERRMODE_EXCEPTION`, `LanguageStorageException` in the other modes (in `ERRMODE_WARNING` a Host error handler that turns the `E_WARNING` into
- * an exception supplies the exception itself) and for a stored row that cannot be read.
- * `moveSortOrder()` and `getNextSortOrder()` follow the same rule: a database or statement failure propagates the
+ * Failures are raised, never returned, as described in `LanguageRepositoryInterface`: in `ERRMODE_EXCEPTION` the
+ * connection's own `PDOException` propagates unchanged; in the other modes `LanguageStorageException` is raised (in
+ * `ERRMODE_WARNING` a Host error handler supplies its own exception, whose type determines the marker, not the library).
+ * `moveSortOrder()` and `getNextSortOrder()` follow a different path: a database or statement failure propagates the
  * `maatify/php-persistence` execution exception directly (no package wrapper; the library does not expose the driver's
- * error, so none is invented). A move that fails after one of its statements
+ * error, so none is invented). A `getNextSortOrder()` capacity failure (local signed INT guard) raises
+ * `LanguageStorageException` (no previous) before the shared next-position call. A move that fails after one of its statements
  * ran is undone on a best-effort basis (its own transaction is rolled back, or the savepoint inside the caller's transaction
  * is rolled back to). Stable Persistence preserves the original throwable when secondary cleanup fails;
  * this does not prove rollback succeeded or the connection is reusable.

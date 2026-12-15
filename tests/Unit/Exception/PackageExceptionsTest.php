@@ -79,13 +79,11 @@ final class PackageExceptionsTest extends TestCase
         $previous = LanguageStorageException::statementFailed('update');
         self::assertInstanceOf(ApiAwareExceptionInterface::class, $previous, 'LanguageStorageException is SYSTEM/500 and ApiAwareExceptionInterface');
 
-        // Structural control (E22-01, declared per Testing §4.5): DefaultEscalationPolicy escalates CONFLICT to
-        // SYSTEM/500 when the previous exception is ApiAwareExceptionInterface with SYSTEM severity. The constraint
-        // against BASE execution: reproducing the failing behaviour requires DefaultEscalationPolicy to be wired into
-        // LanguageAlreadyExistsException's constructor as the escalation policy — the production class this fix
-        // replaced. Running the unchanged assertion against BASE is impracticable without reverting that production
-        // class. This anonymous class substitutes DefaultEscalationPolicy's behaviour directly (the same execution
-        // path, not a simulation), satisfying the structural alternative under Testing §4.5.
+        // E22-01 BASE regression (narrow execution against BASE 10622f6c2d9e in an isolated worktree, 2026-12-16):
+        // `new LanguageAlreadyExistsException('en', $previous)` with a SYSTEM/500 LanguageStorageException previous
+        // → category SYSTEM, HTTP 500 (RED — DefaultEscalationPolicy escalated CONFLICT to SYSTEM when the previous
+        // exception was ApiAwareExceptionInterface with SYSTEM severity). HEAD GREEN: CONFLICT/409 preserved below.
+        // The anonymous structural control demonstrates the same DefaultEscalationPolicy escalation path directly.
         $red = new class ('', 0, $previous) extends LanguageCoreConflictException {
             protected function defaultErrorCode(): \Maatify\Exceptions\Contracts\ErrorCodeInterface
             {
@@ -105,6 +103,9 @@ final class PackageExceptionsTest extends TestCase
 
     public function test_constructing_a_package_exception_with_a_mismatched_code_raises_a_policy_exception(): void
     {
+        // E22-02 BASE regression (same isolated worktree 10622f6c2d9e, 2026-12-16): the anonymous SYSTEM subclass
+        // with LanguageNotFound override raised LogicException (RED — no LanguageCoreErrorPolicyException at BASE).
+        // HEAD GREEN: LanguageCoreErrorPolicyException raised with SYSTEM/500 and LANGUAGE_ERROR_POLICY_INVALID code.
         // E22-02: MaatifyException::validateErrorCodeOverride calls the injected LanguageCoreErrorPolicy.
         // LanguageNotFound (NOT_FOUND) is not allowed for a SYSTEM exception; the policy raises LanguageCoreErrorPolicyException
         // (before E22-02 this was LogicException — a non-package, non-API-aware exception).

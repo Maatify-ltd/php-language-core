@@ -307,28 +307,36 @@ final class PdoRepositoryFailureSemanticsTest extends TestCase
         }
     }
 
-    public function test_a_disagreeing_fresh_statement_errorInfo_preserves_the_original_exception(): void
+    public function test_a_disagreeing_or_missing_fresh_statement_errorInfo_preserves_the_original_exception(): void
     {
-        // The thrown exception carries 23000/1062 but the statement's fresh errorInfo returns 23000/1452 (a FK).
-        // Evidence disagreement means the duplicate attribution cannot be confirmed; the original exception is preserved.
+        // A thrown exception carrying 23000/1062 must escape unchanged when fresh statement errorInfo disagrees
+        // (returns a different pair) or is missing (empty array — no pair at all). In every case: execute runs
+        // exactly once; lastInsertId and closeCursor are never called; the original exception is preserved.
         $original = new PDOException('might be duplicate');
         $original->errorInfo = ['23000', 1062, 'possible duplicate'];
 
-        $statement = $this->createMock(PDOStatement::class);
-        $statement->expects(self::once())->method('execute')->willThrowException($original);
-        $statement->method('errorInfo')->willReturn(['23000', 1452, 'foreign key — disagreement']);
+        foreach ([
+            'disagreeing pair 23000/1452' => ['23000', 1452, 'foreign key — disagreement'],
+            'empty fresh errorInfo' => [],
+        ] as $scenario => $freshInfo) {
+            $statement = $this->createMock(PDOStatement::class);
+            $statement->expects(self::once())->method('execute')->willThrowException($original);
+            $statement->expects($this->never())->method('closeCursor');
+            $statement->method('errorInfo')->willReturn($freshInfo);
 
-        $pdo = $this->createStub(PDO::class);
-        $pdo->method('prepare')->willReturn($statement);
-        $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_EXCEPTION);
+            $pdo = $this->createMock(PDO::class);
+            $pdo->method('prepare')->willReturn($statement);
+            $pdo->method('getAttribute')->willReturn(PDO::ERRMODE_EXCEPTION);
+            $pdo->expects($this->never())->method('lastInsertId');
 
-        try {
-            (new PdoLanguageRepository($pdo))->create('N', 'en', true, null);
-            self::fail('Expected the original PDOException.');
-        } catch (LanguageAlreadyExistsException) {
-            self::fail('A disagreeing fresh errorInfo must not confirm the duplicate.');
-        } catch (PDOException $e) {
-            self::assertSame($original, $e, 'the original exception escapes when fresh evidence disagrees');
+            try {
+                (new PdoLanguageRepository($pdo))->create('N', 'en', true, null);
+                self::fail($scenario . ': Expected the original PDOException.');
+            } catch (LanguageAlreadyExistsException) {
+                self::fail($scenario . ': Disagreeing or missing evidence must not confirm the duplicate.');
+            } catch (PDOException $e) {
+                self::assertSame($original, $e, $scenario . ': the original exception escapes when fresh evidence disagrees or is missing');
+            }
         }
     }
 
