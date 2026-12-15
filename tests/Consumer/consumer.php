@@ -570,7 +570,7 @@ dropTables($fixture);
         static fn(): PDO => new PDO($dsn, $user, (string) getenv('LANGUAGE_CORE_INTEGRATION_DB_PASSWORD'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]),
         static fn(PDO $connection): int => count_of($connection, 'SELECT CONNECTION_ID()'),
     );
-    $crossLibSession->exec('SET SESSION innodb_lock_wait_timeout = 1');
+    check($crossLibSession->exec('SET SESSION innodb_lock_wait_timeout = 1') !== false, 'failed to set lock_wait_timeout on the cross-library session; the contention witness would not trigger');
     $crossLibService = LanguageManagementService::fromPdo($crossLibSession);
     $pdo->beginTransaction();
     $service->updateLanguageSortOrder($mover, $total);
@@ -579,8 +579,8 @@ dropTables($fixture);
         $crossLibService->updateLanguageSortOrder($en, 1);
     } catch (LanguageCoreExceptionInterface) {
         fail('a shared persistence failure must not carry LanguageCoreExceptionInterface');
-    } catch (MaatifyException) {
-        $sharedCaughtViaRoot = true;
+    } catch (MaatifyException $failure) {
+        $sharedCaughtViaRoot = $failure instanceof OrderingExecutionException;
     } finally {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();

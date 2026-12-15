@@ -523,7 +523,7 @@ final class ConsumerDocumentationTest extends TestCase
         self::assertMatchesRegularExpression('/\| A read that ends with an error code instead[^\n]*`searchPage`[^\n]*`PaginationExecutionException`/', $reference, 'The fetch row must say what searchPage keeps as the cause.');
 
         $storage = self::read('src/Exception/LanguageStorageException.php');
-        self::assertStringContainsString('Pagination and sort-order failures propagate as `maatify/php-persistence` execution exceptions', $storage);
+        self::assertStringContainsString('Actual `maatify/php-persistence` execution failures during pagination and sort-order operations', $storage);
         $register = self::read('docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md');
         self::assertMatchesRegularExpression('/\| 25 \|[^\n]*`searchPage`[^\n]*`PaginationExecutionException`/', $register);
 

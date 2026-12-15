@@ -142,7 +142,8 @@ final readonly class LanguageManagementService
      * The language is placed at the next sort position (a plain read of the maximum, so two concurrent creations can get the same position). The position is written only on settings INSERT;
      * a settings row initialized or moved by another request keeps its position.
      *
-     * @throws \Maatify\LanguageCore\Exception\LanguageStorageException when the next sort position cannot fit the signed INT column (before writes), or the inserted identity id is invalid/unrepresentable (after INSERT, before any settings write; the identity is rolled back by an owned boundary when that rollback is confirmed; otherwise it is reconciled through the connection's real owner)
+     * @throws \Maatify\LanguageCore\Exception\LanguageStorageException when the next sort position (after the shared next-position read) cannot fit the signed INT column before any write, or the inserted identity id is invalid/unrepresentable (after INSERT, before any settings write; the identity is rolled back by an owned boundary when that rollback is confirmed; otherwise it is reconciled through the connection's real owner)
+     * @throws \Maatify\PhpPersistence\Ordering\Exception\OrderingExecutionException when the shared next-position read fails (database/statement failure, or PHP integer exhaustion on 32-bit PHP before the local guard)
      * @throws LanguageAlreadyExistsException when the code is taken
      * @throws LanguageNotFoundException when the fallback language does not exist
      * @throws LanguageCreateFailedException when the repository returns no positive id (the PDO implementation raises on a failed insert instead), or a custom creation boundary returns a result that is not a positive `int`
@@ -234,7 +235,8 @@ final readonly class LanguageManagementService
      * never a later write: if another request initialized or moved the row first, its position is preserved.
      *
      * @throws LanguageNotFoundException when the language lookup finds no language (the Command validates its id before this call)
-     * @throws \Maatify\LanguageCore\Exception\LanguageStorageException when a new settings row needs a next position outside the signed INT column, before writing; existing settings keep their position
+     * @throws \Maatify\LanguageCore\Exception\LanguageStorageException when a new settings row needs a next position (after the shared next-position read) outside the signed INT column, before writing; existing settings keep their position
+     * @throws \Maatify\PhpPersistence\Ordering\Exception\OrderingExecutionException when the shared next-position read fails (database/statement failure, or PHP integer exhaustion on 32-bit PHP before the local guard)
      * @throws LanguageUpdateFailedException when settings upsert returns false
      */
     public function updateLanguageSettings(UpdateLanguageSettingsCommand $command): void
@@ -278,7 +280,8 @@ final readonly class LanguageManagementService
      *
      * @throws LanguageInvalidFallbackException when a language is made its own fallback, or the link would close a fallback cycle
      * @throws LanguageNotFoundException when the language or the fallback does not exist
-     * @throws \PDOException|\Maatify\LanguageCore\Exception\LanguageStorageException a storage failure of the guarded operation or its cleanup (a Host warning handler's throwable is kept unchanged too)
+     * @throws \PDOException|\Maatify\LanguageCore\Exception\LanguageStorageException a storage failure of the guarded operation or its cleanup in `ERRMODE_EXCEPTION`/`ERRMODE_SILENT_WARNING` respectively (a Host warning handler's throwable is kept unchanged too)
+     * @throws \Maatify\PhpPersistence\Transaction\Exception\MatchedMutationExecutionException|\Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException an execution failure of the guarded matched operation or its settlement
      */
     public function setFallbackLanguage(
         int $languageId,

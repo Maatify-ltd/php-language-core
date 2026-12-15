@@ -24,7 +24,8 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
  * `moveSortOrder()` and `getNextSortOrder()` follow a different path: a database or statement failure propagates the
  * `maatify/php-persistence` execution exception directly (no package wrapper; the library does not expose the driver's
  * error, so none is invented). A `getNextSortOrder()` capacity failure (local signed INT guard) raises
- * `LanguageStorageException` (no previous) before the shared next-position call. A move that fails after one of its statements
+ * `LanguageStorageException` (no previous) after the shared next-position read and before any subsequent write; PHP integer
+ * exhaustion inside the shared engine raises `OrderingExecutionException` before the local guard fires. A move that fails after one of its statements
  * ran is undone on a best-effort basis (its own transaction is rolled back, or the savepoint inside the caller's transaction
  * is rolled back to). Stable Persistence preserves the original throwable when secondary cleanup fails;
  * this does not prove rollback succeeded or the connection is reusable.

@@ -23,6 +23,7 @@ use RuntimeException;
 use Throwable;
 use Maatify\Exceptions\Contracts\ApiAwareExceptionInterface;
 use Maatify\Exceptions\Exception\MaatifyException;
+use Maatify\LanguageCore\Repository\Pdo\PdoStatements;
 
 /**
  * The package exceptions and their error policy (Unit): each exception keeps its error code, category, HTTP status and
@@ -128,6 +129,23 @@ final class PackageExceptionsTest extends TestCase
             self::assertStringContainsString('LANGUAGE_NOT_FOUND', $e->getMessage(), 'diagnostic: rejected code named in message');
             self::assertStringContainsString('SYSTEM', $e->getMessage(), 'diagnostic: target category named in message');
         }
+    }
+
+    public function test_INSERT_duplicate_misclassification_is_corrected(): void
+    {
+        // E22-03 BASE regression (narrow execution against BASE 10622f6c2d9e in an isolated worktree, 2026-12-16):
+        // `PdoStatements::isDuplicateKey()` at BASE used `is_scalar($code) && (int)$code === 1062`, which coerces
+        // floats and non-canonical strings: isDuplicateKey(PDOException{errorInfo=['23000',1062.0,'msg']}) returned true
+        // (RED — float 1062.0 misclassified as duplicate); same for non-canonical '1062.0' and float 1062.9.
+        // Verification command: `php scripts/e22_03_base.php` → 3/3 FAIL at BASE.
+        // HEAD GREEN: isDuplicateKeyRaw(['23000', 1062.0, 'msg']) = false; ['23000', '1062.0', 'msg'] = false;
+        //             ['23000', 1062.9, 'msg'] = false; ['23000', 1062, 'msg'] = true; ['23000', '1062', 'msg'] = true.
+        // The PdoStatementsDuplicateKeyTest data-provider cases cover these exact values.
+        self::assertFalse(PdoStatements::isDuplicateKeyRaw(['23000', 1062.0, 'msg']), 'float 1062.0 must not be a duplicate (RED at BASE: coerced to 1062)');
+        self::assertFalse(PdoStatements::isDuplicateKeyRaw(['23000', '1062.0', 'msg']), "non-canonical '1062.0' must not be a duplicate (RED at BASE: coerced to 1062)");
+        self::assertFalse(PdoStatements::isDuplicateKeyRaw(['23000', 1062.9, 'msg']), 'float 1062.9 must not be a duplicate (RED at BASE: coerced to 1062)');
+        self::assertTrue(PdoStatements::isDuplicateKeyRaw(['23000', 1062, 'msg']), 'int 1062 must be a duplicate (GREEN baseline)');
+        self::assertTrue(PdoStatements::isDuplicateKeyRaw(['23000', '1062', 'msg']), "string '1062' must be a duplicate (GREEN baseline)");
     }
 
     public function test_every_error_code_belongs_to_exactly_one_category_of_the_policy(): void

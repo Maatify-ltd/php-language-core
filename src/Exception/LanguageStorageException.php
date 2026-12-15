@@ -17,8 +17,8 @@ use Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum;
  * an exception that a Host error handler throws for the `E_WARNING` is not wrapped either. The local `getNextSortOrder`
  * capacity guard raises this type (no previous exception) when the next position would exceed the signed INT column
  * range on 64-bit PHP; on 32-bit PHP, PHP integer exhaustion inside the shared engine raises `OrderingExecutionException`
- * before the local guard fires. Pagination and sort-order failures propagate as `maatify/php-persistence` execution exceptions
- * directly (not wrapped here). The fallback lock path raises it too when `GET_LOCK`/`RELEASE_LOCK` is not
+ * before the local guard fires. Actual `maatify/php-persistence` execution failures during pagination and sort-order operations
+ * propagate as the shared execution exception directly (not wrapped here); local capacity, native PDO and Host throwables are distinct. The fallback lock path raises it too when `GET_LOCK`/`RELEASE_LOCK` is not
  * the scalar `1` or `'1'` or a fallback cursor close returns `false` (no previous exception in those cases); a query
  * or fetch that throws still propagates its own throwable. Exact table: the Package Reference, Failure Handling.
  */
