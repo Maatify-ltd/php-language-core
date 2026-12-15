@@ -146,49 +146,49 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
         // One resource scope holds the named lock across the locking reads and the matched UPDATE (Basic outside a
         // root, subordinate inside the Host's root). The lock is acquired and released only by trusted Host work.
         return $owner->scope(function (PdoMatchedMutationOwner $scope) use ($id, $fallbackLanguageId, $name, $gate, $operation): ?bool {
-                $gate->adoptSchema($scope);
-                $plan = $gate->plan(self::TABLE, 'id', self::WRITABLE);
-                $scope->hostWork(fn(): null => $this->acquireFallbackLock($name));
+            $gate->adoptSchema($scope);
+            $plan = $gate->plan(self::TABLE, 'id', self::WRITABLE);
+            $scope->hostWork(fn(): null => $this->acquireFallbackLock($name));
 
-                try {
-                    // Locking reads (current reads, whatever the isolation level): inside a Host root the row locks of the
-                    // language and of every link followed are held until the root ends, so a concurrent change of any of
-                    // them waits (or, crossing ours, is rolled back by the database as a deadlock) instead of being missed.
-                    if ($scope->hostWork(fn(): int|false|null => $this->lockedFallbackOf($id)) === false) {
-                        $result = false;
-                    } else {
-                        $visited = [];
-                        $current = $fallbackLanguageId;
-                        $cycle = false;
+            try {
+                // Locking reads (current reads, whatever the isolation level): inside a Host root the row locks of the
+                // language and of every link followed are held until the root ends, so a concurrent change of any of
+                // them waits (or, crossing ours, is rolled back by the database as a deadlock) instead of being missed.
+                if ($scope->hostWork(fn(): int|false|null => $this->lockedFallbackOf($id)) === false) {
+                    $result = false;
+                } else {
+                    $visited = [];
+                    $current = $fallbackLanguageId;
+                    $cycle = false;
 
-                        while ($current !== null && !isset($visited[$current])) {
-                            if ($current === $id) {
-                                $cycle = true;
-                                break;
-                            }
-
-                            $visited[$current] = true;
-                            $next = $scope->hostWork(fn(): int|false|null => $this->lockedFallbackOf($current));
-                            $current = $next === false ? null : $next;
+                    while ($current !== null && !isset($visited[$current])) {
+                        if ($current === $id) {
+                            $cycle = true;
+                            break;
                         }
 
-                        $result = $cycle ? null : $operation->run($this->pdo, $scope, $plan, $id, ['fallback_language_id' => $fallbackLanguageId]);
-                    }
-                } catch (\Throwable $first) {
-                    // Only the matched update's own first failure can qualify the cleanup (a confirmed rollback and idle
-                    // end in Basic use, or a confirmed local undo inside the Host's root); a failure of trusted Host work has already stopped the resource. The release runs at most
-                    // once and only on the persistence library's proof: never a blind release, retry or reuse.
-                    if ($operation->isOwnFailure($first)) {
-                        $scope->stopAfterCompositeFailure($first, fn() => $this->releaseFallbackLock($name));
+                        $visited[$current] = true;
+                        $next = $scope->hostWork(fn(): int|false|null => $this->lockedFallbackOf($current));
+                        $current = $next === false ? null : $next;
                     }
 
-                    throw $first;
+                    $result = $cycle ? null : $operation->run($this->pdo, $scope, $plan, $id, ['fallback_language_id' => $fallbackLanguageId]);
+                }
+            } catch (\Throwable $first) {
+                // Only the matched update's own first failure can qualify the cleanup (a confirmed rollback and idle
+                // end in Basic use, or a confirmed local undo inside the Host's root); a failure of trusted Host work has already stopped the resource. The release runs at most
+                // once and only on the persistence library's proof: never a blind release, retry or reuse.
+                if ($operation->isOwnFailure($first)) {
+                    $scope->stopAfterCompositeFailure($first, fn() => $this->releaseFallbackLock($name));
                 }
 
-                $scope->hostWork(fn(): null => $this->releaseFallbackLock($name));
+                throw $first;
+            }
 
-                return $result;
-            });
+            $scope->hostWork(fn(): null => $this->releaseFallbackLock($name));
+
+            return $result;
+        });
     }
 
     /** Only the scalar results `1` and `'1'` prove that MySQL/MariaDB granted or released the named lock. */
