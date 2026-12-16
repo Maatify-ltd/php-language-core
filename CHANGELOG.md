@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [1.0.0-rc.1]
+## [1.0.0-rc.1] - 2026-12-16
 
-First release candidate of the intended `1.0.0`. This section is the prepared release target; it carries no date and does not by itself establish publication.
+First release candidate of the intended `1.0.0`, published as the [GitHub prerelease `v1.0.0-rc.1`](https://github.com/Maatify-ltd/php-language-core/releases/tag/v1.0.0-rc.1) and on [Packagist](https://packagist.org/packages/maatify/php-language-core). It is a pre-release, not a supported Stable line.
 
 ### Added
 
@@ -21,3 +21,6 @@ First release candidate of the intended `1.0.0`. This section is the prepared re
 - Exceptions on `maatify/exceptions`, marked by `LanguageCoreExceptionInterface`; failures are raised, never returned as `null`, `false` or an empty result; a lookup that finds nothing returns `null` (or `false` from a mutator that matched no target), which is not a failure. `LanguageAlreadyExistsException` preserves its CONFLICT/409 category and HTTP status regardless of its `$previous` exception's severity, with the duplicate-key cause as the previous exception when supplied. `LanguageCoreErrorPolicyException` (SYSTEM/500, error code `LANGUAGE_ERROR_POLICY_INVALID`) is raised when an error code/category pair is refused — either a package error or an integrator-supplied mismatch. Local named exceptions implement `LanguageCoreExceptionInterface` and inherit the common `MaatifyException` base. Shared `maatify/php-persistence` execution exceptions (`OrderingExecutionException`, `MatchedMutationExecutionException`, `TransactionExecutionException`, `PaginationExecutionException`) propagate directly from sort-order, matched-update and paged-search operations with no package wrapper; `LanguageCoreExceptionInterface` does not cover them — catch them at their own types or via `MaatifyException`. What reaches the caller follows the provenance of the failure, not the PDO error mode: the actual throwable is preserved except the strictly verified native `create` duplicate and the shared `updateCode` target-execute duplicate, actual shared Persistence errors propagate directly, and the package's ordinary local helpers raise `LanguageStorageException` for their own returned-failure, unreadable-row and checked-close detections. The canonical table is under Failure Handling in the Package Reference.
 - Documentation: README, Package Reference, Usage Guide, five runnable examples, `llms.txt`, security policy, contributing guide and code of conduct.
 - Verification: Unit and real-database Integration suites on MariaDB 11.8 and MySQL 8.4, a Consumer Verification Harness, example smoke execution, PHPStan level max, php-cs-fixer `@PER-CS3x0` formatting check, a standalone CI workflow, and release-verification tooling: Release Artifact Verification (mechanical component A over both a `git archive` and a `composer archive` of the exact commit) and Published Artifact Verification (installed-artifact identity after publication).
+
+[Unreleased]: https://github.com/Maatify-ltd/php-language-core/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/Maatify-ltd/php-language-core/releases/tag/v1.0.0-rc.1

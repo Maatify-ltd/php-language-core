@@ -220,16 +220,27 @@ jobs:
           LANGUAGE_CORE_INTEGRATION_DB_IMAGE: ${{ matrix.database }}
         run: composer verify:examples
 
-  release-artifact:
-    name: Release Artifact Verification (mechanical, exact SHA)
+  historical-release-artifact:
+    name: Historical Release Artifact Verification (1.0.0-rc.1, qualified 6c1017db)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      # The exact prepared target; tests/Unit/Scripts/CiWorkflowContractTest.php keeps it equal to the CHANGELOG target.
-      RELEASE_ARTIFACT_TARGET: "1.0.0-rc.1"
+      # CI Workflow Standard §2.5.4. The historical target, its tag and the release-qualified SHA are recorded
+      # independently of the tag lookup and of any current document. This job does not qualify the integration tree.
+      HISTORICAL_TARGET: "1.0.0-rc.1"
+      HISTORICAL_REF: "refs/tags/v1.0.0-rc.1"
+      HISTORICAL_SHA: "6c1017db754591b8f5f7e274ceefcf08ed81e151"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the integration commit (guard script and tooling only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+
+      - name: Check out the published release tag separately
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HISTORICAL_REF }}
+          path: historical-release
           persist-credentials: false
 
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
@@ -247,26 +258,28 @@ jobs:
           scripts/install-composer.sh "${RUNNER_TEMP}/composer-bin"
           echo "${RUNNER_TEMP}/composer-bin" >> "${GITHUB_PATH}"
 
-      - name: Release Artifact Verification (mechanical A; git archive and composer archive of this exact commit)
+      - name: Historical Release Artifact Verification (mechanical A; the verifier of the tag checkout, guarded before invocation)
         run: >-
-          composer verify:release-artifact --
-          --target="${RELEASE_ARTIFACT_TARGET}"
-          --sha="${GITHUB_SHA}"
-          --evidence-dir="${RUNNER_TEMP}/release-artifact-evidence"
+          bash scripts/verify-historical-release-artifact.sh
+          "${GITHUB_WORKSPACE}/historical-release"
+          "${HISTORICAL_REF}"
+          "${HISTORICAL_SHA}"
+          "${HISTORICAL_TARGET}"
+          "${RUNNER_TEMP}/historical-release-artifact-evidence"
 
-      - name: Retain the verification evidence (both archives, listings, hashes)
+      - name: Retain the historical verification evidence (both archives, listings, hashes)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-artifact-evidence-${{ github.sha }}
-          path: ${{ runner.temp }}/release-artifact-evidence
+          name: historical-release-artifact-evidence-6c1017db754591b8f5f7e274ceefcf08ed81e151
+          path: ${{ runner.temp }}/historical-release-artifact-evidence
           retention-days: 90
           if-no-files-found: error
 
   gate:
     name: Package CI gate
     if: always()
-    needs: [quality, workflow-lint, tests, consumer, examples, release-artifact]
+    needs: [quality, workflow-lint, tests, consumer, examples, historical-release-artifact]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

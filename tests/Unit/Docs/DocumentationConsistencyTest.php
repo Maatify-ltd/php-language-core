@@ -450,19 +450,34 @@ final class DocumentationConsistencyTest extends TestCase
     }
 
     /** @return array<int, array{int}> */
-    public static function openRows(): array
+    public static function publicationEvidenceRows(): array
     {
-        return [18 => [18], 19 => [19], 23 => [23]];
+        return [18 => [18], 19 => [19], 23 => [23], 24 => [24]];
     }
 
-    /** A row that stays open says in its own text what blocks it and who or what closes it. */
-    #[DataProvider('openRows')]
-    public function testARegisterRowThatStaysOpenStatesItsBlocker(int $number): void
+    /** A row closed by the first-RC publication cites its actual evidence and no longer carries a pending blocker. */
+    #[DataProvider('publicationEvidenceRows')]
+    public function testARegisterRowClosedByThePublicationCitesItsEvidenceAndNoLongerStatesABlocker(int $number): void
     {
         $row = self::registerRows()[$number];
 
-        self::assertNotSame('OK', $row['status'], 'Row ' . $number . ' stays open.');
-        self::assertMatchesRegularExpression('/Open because:/', $row['line'], 'Row ' . $number . ' must state why it is open.');
+        self::assertSame('OK', $row['status'], 'Row ' . $number . ' is closed by actual evidence.');
+        self::assertDoesNotMatchRegularExpression('/Open because:|remain pending|are pending|remain incomplete/', $row['line'], 'Row ' . $number . ' states no obsolete blocker.');
+        self::assertStringContainsString('https://github.com/Maatify-ltd/php-language-core/issues/3', $row['line'], 'Row ' . $number . ' links the record of #3.');
+    }
+
+    public function testTheUnifiedStandardsRowsCiteTheActualPublicationEvidenceWithoutRetroactiveClaims(): void
+    {
+        $register = self::read('docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md');
+        foreach (['issuecomment-7771131809', 'issuecomment-7771263049', 'issuecomment-7771320490', 'issuecomment-7771441282', 'issuecomment-7771652370', 'actions/runs/49799362741'] as $evidence) {
+            self::assertStringContainsString($evidence, $register, $evidence);
+        }
+        foreach (['U5', 'U6', 'U7'] as $id) {
+            self::assertMatchesRegularExpression('/^\| ' . $id . ' — .*\| OK \|/m', $register, $id . ' is closed');
+        }
+        self::assertStringContainsString('not a compatibility classification', $register, 'U6: §3.4 is a baseline, not a classification');
+        self::assertStringContainsString('Not claimed: any supported Stable line', $register);
+        self::assertStringNotContainsString('retroactive compliance is', $register);
     }
 
     public function testRowThirtyFourStatesInvalidArgumentForNameAndCodeAndTheSettingsCommandBoundary(): void

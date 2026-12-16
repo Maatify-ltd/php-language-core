@@ -105,61 +105,90 @@ final class ConsumerDocumentationTest extends TestCase
         ));
 
         self::assertCount(3, $lines, 'The README has exactly three badge rows.');
-        self::assertStringContainsString('[![Status at qualification]', $lines[0]);
-        self::assertStringContainsString('[![PHPStan Level Max]', $lines[0]);
+        $row1 = ['[![Status]', '[![Version]', '[![PHP]', '[![License]', '[![PHPStan Level Max]'];
+        $previous = -1;
+        foreach ($row1 as $badge) {
+            $position = strpos($lines[0], $badge);
+            self::assertNotFalse($position, $badge . ' is in row 1');
+            self::assertGreaterThan($previous, $position, 'Row 1 order: Status / Version / PHP / License / PHPStan');
+            $previous = $position;
+        }
         self::assertStringNotContainsString('Maatify Ecosystem', $lines[0], 'Section 8.3: the ecosystem badge belongs to row 2.');
-        self::assertStringContainsString('[![Maatify Ecosystem]', $lines[1]);
+        $row2 = ['[![Packagist]', '[![Monthly Downloads]', '[![Total Downloads]', '[![Maatify Ecosystem]'];
+        $previous = -1;
+        foreach ($row2 as $badge) {
+            $position = strpos($lines[1], $badge);
+            self::assertNotFalse($position, $badge . ' is in row 2');
+            self::assertGreaterThan($previous, $position, 'Row 2 order: Registry / Monthly Downloads / Total Downloads / Maatify Ecosystem');
+            $previous = $position;
+        }
         self::assertStringContainsString('[![Usage Guide]', $lines[2]);
         self::assertStringNotContainsString('Maatify Ecosystem', $lines[2]);
     }
 
-    public function testReadmeBadgesMatchTheDevelopmentStateAndUseRepositoryLocalTruth(): void
+    public function testReadmeBadgesMatchThePublishedReleaseCandidateStateAndUseRepositoryLocalTruth(): void
     {
         $readme = self::read('README.md');
+        $packagist = 'https://packagist.org/packages/maatify/php-language-core';
 
-        self::assertStringContainsString('[![Status at qualification](https://img.shields.io/badge/Status%20at%20qualification-Development-blue)](README.md)', $readme);
-        self::assertStringNotContainsString('badge/Status-Development', $readme, 'a static Development status is time-scoped to qualification in the immutable artifact (§8.1.2)');
+        self::assertStringContainsString('[![Status](https://img.shields.io/badge/Status-Release%20Candidate-blue)](CHANGELOG.md)', $readme, 'Section 8.1 B: an exact -rc.* is a Release Candidate');
+        self::assertStringContainsString('[![Version](https://img.shields.io/badge/Version-1.0.0--rc.1-blue)](' . $packagist . ')', $readme, 'the exact published pre-release, linked to the actual registry');
+        self::assertStringContainsString('[![Packagist](https://img.shields.io/badge/Packagist-maatify%2Fphp--language--core-blue)](' . $packagist . ')', $readme);
+        self::assertStringContainsString('(https://img.shields.io/packagist/dm/maatify/php-language-core)', $readme, 'the authoritative registry metric, not an invented number');
+        self::assertStringContainsString('(https://img.shields.io/packagist/dt/maatify/php-language-core)', $readme);
         self::assertStringContainsString('[![License](https://img.shields.io/badge/License-Proprietary-green)](LICENSE)', $readme);
         self::assertStringContainsString('[![Maatify Ecosystem](https://img.shields.io/badge/Maatify-Ecosystem-blueviolet)](https://github.com/Maatify-ltd)', $readme);
-        self::assertMatchesRegularExpression('/\[!\[PHP\]\(https:\/\/img\.shields\.io\/badge\/PHP-[^)]+-8892BF\)\]\(composer\.json\)/', $readme);
+        self::assertMatchesRegularExpression('/\[!\[PHP\]\(https:\/\/img\.shields\.io\/badge\/PHP-[^)]+-8892BF\)\]\(composer\.json\)/', $readme, 'PHP is repository-local truth');
 
         self::assertStringNotContainsString('for-the-badge', $readme, 'The README default badge style is the small Shields style.');
-        self::assertStringNotContainsString('packagist.org', strtolower($readme), 'No Packagist badge, link or dynamic display before publication.');
-        self::assertStringNotContainsString('img.shields.io/packagist', $readme);
-        self::assertDoesNotMatchRegularExpression('/Status-(Stable|Release%20Candidate|Pre-Release)/', $readme);
+        self::assertStringNotContainsString('Status%20at%20qualification', $readme, 'the Development status of the unpublished artifact is retired');
+        self::assertStringNotContainsString('badge/Status-Development', $readme);
+        self::assertStringNotContainsString('Latest', substr($readme, 0, (int) strpos($readme, "\n---\n")), 'the exact pre-release is never presented as the latest version');
+        self::assertDoesNotMatchRegularExpression('/Status-(Stable|Pre-Release)/', $readme);
+        self::assertStringNotContainsString('img.shields.io/packagist/php-v', $readme, 'no dynamic Packagist PHP badge');
+        self::assertStringNotContainsString('img.shields.io/packagist/l/', $readme, 'no dynamic Packagist license badge');
     }
 
-    public function testReadmeShowsTheExactInstallTargetOnlyAfterAnExplicitPublicationConditionAndNeverClaimsPublication(): void
+    public function testReadmeShowsTheExactPublishedRcAndItsExactInstallCommand(): void
     {
         $readme = self::read('README.md');
 
-        self::assertStringContainsString('Publication State at qualification: unpublished', $readme, 'the artifact time-scopes its publication state');
         self::assertSame(1, preg_match_all('/composer require maatify\/php-language-core\S*/', $readme, $commands), 'exactly one install command is shown');
-        self::assertSame(['composer require maatify/php-language-core:1.0.0-rc.1'], $commands[0], 'the exact target, never another version or an unversioned command');
+        self::assertSame(['composer require maatify/php-language-core:1.0.0-rc.1'], $commands[0], 'the exact published version, never another version or an unversioned command');
 
         $installation = substr($readme, (int) strpos($readme, "\n## Installation\n"));
         $installation = substr($installation, 0, (int) strpos($installation, '```bash'));
-        self::assertMatchesRegularExpression('/resolves through Composer only after `1\.0\.0-rc\.1` has actually been published/', $installation, 'the condition precedes the command');
-        self::assertStringContainsString('does not claim that `1.0.0-rc.1` is published, latest, installable or supported', $installation);
-        self::assertStringNotContainsString('releases/tag', $readme, 'no link to a tag or Release that does not exist');
+        self::assertStringContainsString('[Packagist](https://packagist.org/packages/maatify/php-language-core)', $installation);
+        self::assertStringContainsString('(https://github.com/Maatify-ltd/php-language-core/releases/tag/v1.0.0-rc.1)', $installation);
+        self::assertStringContainsString('published 2026-12-16', $installation);
+        self::assertStringContainsString('no Stable release line exists yet', $installation);
+        self::assertStringContainsString('a release candidate is not a supported Stable line', $installation);
+        self::assertStringNotContainsString('only after', $installation, 'the pre-publication condition is gone');
+        self::assertStringNotContainsString('Publication State at qualification', $readme);
+        self::assertStringNotContainsString('unpublished', $readme);
+        self::assertStringNotContainsString('development uses this repository directly', $readme);
     }
 
-    public function testQualityStatusAndTheRegisterTimeScopeTheirPublicationFactsToQualification(): void
+    public function testQualityStatusSeparatesHistoricalQualificationFromPresentIntegrationAndPublishedEvidence(): void
     {
         $readme = self::read('README.md');
         $quality = substr($readme, (int) strpos($readme, '## Quality Status'));
         $quality = substr($quality, 0, (int) strpos($quality, '## Development'));
-        self::assertStringContainsString('At the qualification of the artifact `1.0.0-rc.1` (Publication State at qualification: unpublished)', $quality);
-        self::assertStringContainsString('not a claim about any later state', $quality);
+        self::assertStringContainsString('(https://github.com/Maatify-ltd/php-language-core/actions/runs/49799362741)', $quality, 'the exact historical qualification run');
+        self::assertStringContainsString('commit `6c1017db754591b8f5f7e274ceefcf08ed81e151`', $quality);
+        self::assertStringContainsString('the present integration of `main` is a separate run', $quality);
+        self::assertStringContainsString('Published Artifact Verification were verified separately and passed', $quality);
+        self::assertStringContainsString('promises no support or availability beyond it', $quality);
+        self::assertStringNotContainsString('At the qualification of the artifact', $quality);
 
         $register = self::read('docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md');
-        self::assertStringContainsString('At the qualification of `1.0.0-rc.1` no version is published (as-of statement)', $register);
-        self::assertStringContainsString('As of the qualification of `1.0.0-rc.1` the package is unpublished', $register);
-        self::assertDoesNotMatchRegularExpression('/\| No version is published\./', $register, 'no timeless publication claim in the register that ships in the artifact');
-        self::assertStringNotContainsString('The package remains unpublished', $register);
+        self::assertStringContainsString('`1.0.0-rc.1` is externally published (2026-12-16)', $register);
+        self::assertStringContainsString('published as the pre-release `1.0.0-rc.1`', $register);
+        self::assertStringNotContainsString('(as-of statement)', $register);
+        self::assertStringNotContainsString('the package is unpublished', $register);
     }
 
-    public function testSecurityLabelsTheArtifactLifecycleSeparatelyFromTheSupportLines(): void
+    public function testSecurityLabelsTheReleaseCandidateLifecycleSeparatelyFromTheSupportLines(): void
     {
         $security = self::read('SECURITY.md');
         $support = substr($security, (int) strpos($security, "\n## Supported versions\n"));
@@ -169,12 +198,16 @@ final class ConsumerDocumentationTest extends TestCase
 
         self::assertNotSame('', trim($support));
         self::assertStringContainsString('no supported Stable release line', $support);
-        self::assertStringContainsString('As of this artifact\'s qualification', $support, 'the support statement is time-scoped to qualification');
-        self::assertStringNotContainsString('currently', $support, 'no mutable current-state wording in the immutable artifact');
-        self::assertStringContainsString('A release candidate is never a supported line', $support);
-        self::assertStringNotContainsString('1.0.0-rc.1', $support, 'the supported lines never name the prepared target');
+        self::assertStringContainsString('A release candidate is never a supported Stable line', $support);
+        self::assertStringNotContainsString('1.0.0-rc.1', $support, 'the supported lines never name the release candidate');
+        self::assertStringNotContainsString('as of this artifact', strtolower($support));
         self::assertStringContainsString('`1.0.0-rc.1`', $lifecycle);
-        self::assertStringContainsString('Publication State at qualification: unpublished', $lifecycle);
+        self::assertStringContainsString('has been published (2026-12-16;', $lifecycle);
+        self::assertStringContainsString('(https://github.com/Maatify-ltd/php-language-core/releases/tag/v1.0.0-rc.1)', $lifecycle);
+        self::assertStringContainsString('did not create a supported Stable line', $lifecycle);
+        self::assertStringContainsString('no support guarantee for it', $lifecycle);
+        self::assertStringNotContainsString('unpublished', $lifecycle);
+        self::assertStringNotContainsString('prepared release candidate', $lifecycle);
     }
 
     /** @return array<string, array{string, string}> */
@@ -287,7 +320,7 @@ final class ConsumerDocumentationTest extends TestCase
         self::assertSame(2, substr_count(self::read($file), 'img.shields.io'), 'No third badge without a documented decision.');
     }
 
-    public function testSecurityPolicyDescribesTheDevelopmentStateWithoutClaimingASupportedLine(): void
+    public function testSecurityPolicyDescribesTheReleaseCandidateStateWithoutClaimingASupportedLine(): void
     {
         $security = self::read('SECURITY.md');
 
@@ -296,16 +329,19 @@ final class ConsumerDocumentationTest extends TestCase
         self::assertStringNotContainsString('actively supported release line', $security);
     }
 
-    public function testChangelogPreparesAnUndatedExactTargetWithoutInventingLinks(): void
+    public function testChangelogDatesThePublishedTargetAndLinksTheActualReleaseWithoutANewVersion(): void
     {
         $changelog = self::read('CHANGELOG.md');
 
         self::assertMatchesRegularExpression('/^## \[Unreleased\]$/m', $changelog);
-        self::assertMatchesRegularExpression('/^## \[1\.0\.0-rc\.1\]$/m', $changelog, 'An unpublished target section has no date.');
-        self::assertDoesNotMatchRegularExpression('/^## \[1\.0\.0-rc\.1\] - /m', $changelog);
+        self::assertMatchesRegularExpression('/^## \[1\.0\.0-rc\.1\] - 2026-12-16$/m', $changelog, 'the actual publication date');
+        self::assertDoesNotMatchRegularExpression('/^## \[1\.0\.0-rc\.1\]$/m', $changelog);
+        self::assertSame(2, preg_match_all('/^## \[/m', $changelog), 'no other version section was added');
         self::assertLessThan((int) strpos($changelog, '## [1.0.0-rc.1]'), (int) strpos($changelog, '## [Unreleased]'), 'Unreleased comes first.');
-        self::assertStringNotContainsString('releases/tag', $changelog, 'No link to a tag or release that does not exist.');
-        self::assertStringNotContainsString('/compare/', $changelog);
+        self::assertStringContainsString("\n[Unreleased]: https://github.com/Maatify-ltd/php-language-core/compare/v1.0.0-rc.1...HEAD\n", $changelog, 'compare from the actual tag');
+        self::assertStringContainsString("\n[1.0.0-rc.1]: https://github.com/Maatify-ltd/php-language-core/releases/tag/v1.0.0-rc.1\n", $changelog, 'the actual Release');
+        self::assertStringContainsString('not a supported Stable line', $changelog);
+        self::assertStringNotContainsString('carries no date', $changelog);
         self::assertStringContainsString('keepachangelog.com', $changelog);
     }
 
