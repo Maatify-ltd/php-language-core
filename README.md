@@ -47,7 +47,7 @@ mysql your_database < schema/schema.language_core.sql
 
 ## Quick Usage
 
-Build the service from your own `PDO` connection (use `PDO::ERRMODE_EXCEPTION`). `LanguageManagementService::fromPdo($pdo)` creates a language and its settings in one transaction:
+Use a qualified idle `PDO` with the schema installed, as your own serialized connection (see the Usage Guide [Requirements](docs/guides/USAGE_GUIDE.md#requirements)), and `PDO::ERRMODE_EXCEPTION`. `LanguageManagementService::fromPdo($pdo)` composes the service, and `createLanguage` on it commits the language and its settings on that qualified idle connection; the later `setLanguageActive` is a Basic matched update, outside any raw transaction or retained root:
 
 ```php
 use Maatify\LanguageCore\Enum\TextDirectionEnum;

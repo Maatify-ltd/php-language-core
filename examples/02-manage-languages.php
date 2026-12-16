@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 // Example 02 — change the registry through the Management API: activation, settings, name, code, fallback and order.
 //
-// Prerequisite: `schema/schema.language_core.sql` is installed in the database named by LANGUAGE_CORE_EXAMPLE_DSN.
-// This example requires an empty language registry: it creates its own sample languages and refuses to run,
-// writing nothing, when either package table already holds rows, so an existing registry is never altered.
+// Prerequisites: run this only against a fresh, disposable development database that has `schema/schema.language_core.sql`
+// installed, with no concurrent users or writers during the run. The schema is destructive and fresh-only: install it
+// separately, never on existing data. The example leaves its own sample rows behind, so use a fresh database for each run.
+// The empty-registry check below is an initial preflight only, not a concurrency guarantee: it refuses to run, writing
+// nothing, when either package table already holds rows. The DSN and credentials are illustrative values for that
+// disposable example environment, never for a real database.
 //
-//   LANGUAGE_CORE_EXAMPLE_DSN='mysql:host=127.0.0.1;dbname=app;charset=utf8mb4' LANGUAGE_CORE_EXAMPLE_USER=app \
-//   LANGUAGE_CORE_EXAMPLE_PASSWORD=secret php examples/02-manage-languages.php
+//   LANGUAGE_CORE_EXAMPLE_DSN='mysql:host=127.0.0.1;dbname=language_core_example_disposable;charset=utf8mb4' \
+//   LANGUAGE_CORE_EXAMPLE_USER=example_user LANGUAGE_CORE_EXAMPLE_PASSWORD=example_disposable_password php examples/02-manage-languages.php
 
 require __DIR__ . '/../vendor/autoload.php';
 
@@ -18,8 +21,6 @@ use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
 use Maatify\LanguageCore\Management\Command\UpdateLanguageSettingsCommand;
 use Maatify\LanguageCore\Management\Service\LanguageManagementService;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageContextQuery;
-use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
-use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSearchReader;
 
 $pdo = new PDO(
