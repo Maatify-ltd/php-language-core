@@ -23,17 +23,17 @@ require_once __DIR__ . '/lib/PublishedArtifactChannel.php';
 require_once __DIR__ . '/lib/PublishedArtifactVerifier.php';
 
 $options = getopt('', ['target:', 'sha:', 'tree:', 'evidence:', 'acceptance-reference:', 'accepted-evidence-sha256:', 'evidence-dir:']);
-$values = [];
-foreach (['target', 'sha', 'tree', 'evidence', 'acceptance-reference', 'accepted-evidence-sha256', 'evidence-dir'] as $name) {
-    $value = $options[$name] ?? null;
-    if (is_string($value) && $value !== '') {
-        $values[$name] = $value;
-    }
-}
+$target = $options['target'] ?? null;
+$sha = $options['sha'] ?? null;
+$tree = $options['tree'] ?? null;
+$evidence = $options['evidence'] ?? null;
+$acceptance = $options['acceptance-reference'] ?? null;
+$digest = $options['accepted-evidence-sha256'] ?? null;
+$directory = $options['evidence-dir'] ?? null;
 $arguments = array_values(array_filter(is_array($_SERVER['argv'] ?? null) ? $_SERVER['argv'] : [], 'is_string'));
 $unknown = array_filter(array_slice($arguments, 1), static fn(string $argument): bool => preg_match('/^--(target|sha|tree|evidence|acceptance-reference|accepted-evidence-sha256|evidence-dir)=/', $argument) !== 1);
 $usage = "Usage: composer verify:published-artifact -- --target=<exact SemVer> --sha=<release-qualified SHA> --tree=<its tree> --evidence=<release-artifact-evidence.json> --acceptance-reference=<https URL of the recorded Lead acceptance> --accepted-evidence-sha256=<digest named by that acceptance> --evidence-dir=<absolute new directory>\n";
-if (count($values) !== 7) {
+if (!is_string($target) || !is_string($sha) || !is_string($tree) || !is_string($evidence) || !is_string($acceptance) || !is_string($digest) || !is_string($directory) || $target === '' || $sha === '' || $tree === '' || $evidence === '' || $acceptance === '' || $digest === '' || $directory === '') {
     fwrite(STDERR, $usage);
     exit(64);
 }
@@ -41,13 +41,6 @@ if ($unknown !== []) {
     fwrite(STDERR, "The package and the channel are fixed; unknown or unsupported option: " . implode(' ', $unknown) . "\n" . $usage);
     exit(64);
 }
-$target = $values['target'];
-$sha = $values['sha'];
-$tree = $values['tree'];
-$evidence = $values['evidence'];
-$acceptance = $values['acceptance-reference'];
-$digest = $values['accepted-evidence-sha256'];
-$directory = $values['evidence-dir'];
 if ($directory[0] !== '/') {
     fwrite(STDERR, $usage);
     exit(64);
