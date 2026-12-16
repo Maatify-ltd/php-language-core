@@ -32,7 +32,8 @@ final class HistoricalReleaseArtifactGuardTest extends TestCase
         $this->marker = $this->root . '/verifier-invoked';
         mkdir($this->root . '/shims', 0777, true);
         mkdir($this->source, 0777, true);
-        file_put_contents($this->root . '/shims/composer', "#!/bin/sh\necho \"\$@\" >> " . escapeshellarg($this->marker) . "\n");
+        // Any Composer dispatch is a defect: the wrapper must run the tagged CLI directly.
+        file_put_contents($this->root . '/shims/composer', "#!/bin/sh\necho \"composer \$@\" >> " . escapeshellarg($this->root . '/composer-dispatched') . "\nexit 0\n");
         chmod($this->root . '/shims/composer', 0755);
         $this->env = $this->root . '/shims:' . (string) getenv('PATH');
 
@@ -40,7 +41,10 @@ final class HistoricalReleaseArtifactGuardTest extends TestCase
         $this->git($this->source, ['config', 'user.email', 'fixture@example.invalid']);
         $this->git($this->source, ['config', 'user.name', 'Fixture']);
         mkdir($this->source . '/scripts');
-        file_put_contents($this->source . '/scripts/verify-release-artifact.php', "<?php // the qualified verifier\n");
+        file_put_contents(
+            $this->source . '/scripts/verify-release-artifact.php',
+            "<?php\nfile_put_contents(" . var_export($this->marker, true) . ", 'tagged-cli cwd=' . getcwd() . ' args=' . implode(' ', array_slice(\$argv, 1)) . \"\\n\", FILE_APPEND);\n",
+        );
         file_put_contents($this->source . '/tool.sh', "#!/bin/sh\n");
         chmod($this->source . '/tool.sh', 0755);
         file_put_contents($this->source . '/README.md', "qualified\n");
@@ -66,9 +70,29 @@ final class HistoricalReleaseArtifactGuardTest extends TestCase
 
         self::assertSame(0, $result['status'], $result['stderr']);
         self::assertSame(
-            'verify:release-artifact -- --target=1.0.0-rc.1 --sha=' . $this->sha . ' --evidence-dir=' . $this->root . '/evidence',
+            'tagged-cli cwd=' . realpath($this->checkout) . ' args=--target=1.0.0-rc.1 --sha=' . $this->sha . ' --evidence-dir=' . $this->root . '/evidence',
             trim((string) file_get_contents($this->marker)),
+            'the pinned CLI of the guarded checkout runs in that checkout with the recorded arguments',
         );
+        self::assertFileDoesNotExist($this->root . '/composer-dispatched');
+    }
+
+    public function testAnAlternateComposerManifestOutsideTheCheckoutDispatchesNoAlternateScript(): void
+    {
+        $alternate = $this->root . '/alternate';
+        mkdir($alternate);
+        file_put_contents($alternate . '/alt.php', "<?php\nfile_put_contents(" . var_export($this->root . '/alternate-dispatched', true) . ", 'x');\n");
+        file_put_contents($alternate . '/composer.json', json_encode([
+            'name' => 'fixture/alternate',
+            'scripts' => ['verify:release-artifact' => '@php ' . $alternate . '/alt.php'],
+        ], JSON_UNESCAPED_SLASHES));
+
+        $result = $this->guard(extraEnv: ['COMPOSER' => $alternate . '/composer.json']);
+
+        self::assertSame(0, $result['status'], $result['stderr']);
+        self::assertFileDoesNotExist($this->root . '/alternate-dispatched', 'no alternate script is dispatched');
+        self::assertFileDoesNotExist($this->root . '/composer-dispatched');
+        self::assertStringStartsWith('tagged-cli cwd=' . realpath($this->checkout), trim((string) file_get_contents($this->marker)));
     }
 
     public function testAWrongReferenceSpellingRefusesBeforeTheVerifier(): void
@@ -182,15 +206,19 @@ final class HistoricalReleaseArtifactGuardTest extends TestCase
         self::assertNotSame(0, $result['status']);
         self::assertStringContainsString($reason, $result['stderr']);
         self::assertFileDoesNotExist($this->marker, 'the verifier is not invoked');
+        self::assertFileDoesNotExist($this->root . '/composer-dispatched');
     }
 
-    /** @return array{status: int, stdout: string, stderr: string} */
-    private function guard(?string $checkout = null, string $ref = self::REF, ?string $sha = null, ?string $script = null): array
+    /**
+     * @param array<string, string> $extraEnv
+     * @return array{status: int, stdout: string, stderr: string}
+     */
+    private function guard(?string $checkout = null, string $ref = self::REF, ?string $sha = null, ?string $script = null, array $extraEnv = []): array
     {
         return ProcessRunner::run(
             ['bash', $script ?? dirname(__DIR__, 3) . '/scripts/verify-historical-release-artifact.sh', $checkout ?? $this->checkout, $ref, $sha ?? $this->sha, self::TARGET, $this->root . '/evidence'],
             null,
-            ['PATH' => $this->env, 'HOME' => $this->root],
+            ['PATH' => $this->env, 'HOME' => $this->root] + $extraEnv,
         );
     }
 

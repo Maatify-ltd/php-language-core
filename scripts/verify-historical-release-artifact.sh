@@ -5,7 +5,7 @@
 #
 # <checkout> is a separate checkout of the published tag (never live main). <ref>, <qualified-sha> and <target>
 # are the independently recorded release reference, release-qualified commit and exact version. Every guard runs
-# before the verifier of that checkout is invoked; any failure exits non-zero without invoking it.
+# before the tagged verifier CLI of that checkout is invoked; any failure exits non-zero without invoking it.
 set -euo pipefail
 
 if [ "$#" -ne 5 ]; then
@@ -53,4 +53,7 @@ git ls-tree -r -z "$RAV_SHA" |
     esac
   done
 
-composer verify:release-artifact -- --target="$target" --sha="$RAV_SHA" --evidence-dir="$evidence"
+# Dispatch the tagged CLI directly from the guarded checkout: this is what the immutable Composer alias
+# (verify:release-artifact => @php scripts/verify-release-artifact.php) runs, without trusting ambient Composer
+# manifest selection (the COMPOSER environment variable) outside the guarded tree.
+exec php scripts/verify-release-artifact.php --target="$target" --sha="$RAV_SHA" --evidence-dir="$evidence"
