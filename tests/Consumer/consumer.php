@@ -302,7 +302,7 @@ check(is_file($schema), 'schema/schema.language_core.sql is not shipped in the i
 
 const TABLES = ['maa_language_core_language_settings', 'maa_language_core_languages'];
 
-/** Drops the two package tables in dependency order using `DROP TABLE IF EXISTS`; safe to call before reinstalling the schema. */
+/** Drops the two package tables in dependency order using `DROP TABLE IF EXISTS`; on the guarded disposable fixture only; the caller must establish cleanup authority. */
 function dropTables(PDO $pdo): void
 {
     foreach (TABLES as $table) {

@@ -164,7 +164,7 @@ final readonly class LanguageManagementService
      * @throws LanguageUpdateFailedException when settings upsert returns false (through `fromPdo` its rollback is best effort; in a joined caller transaction or under trusted work the identity is pending until its owner's outcome)
      * @throws \Maatify\PhpPersistence\Transaction\Exception\TransactionExecutionException when the owned BEGIN or COMMIT returns `false` (a thrown driver failure keeps its original type): no id is returned
      * @throws InvalidTransactionConfigurationException when the service has neither a creation boundary nor trusted work (before any work), or when the connection was stopped or retired by a failed matched mutation (checked inside the create boundary, before any SQL)
-     * @throws \PDOException when the PDO layer throws a native `PDOException` (not a verified duplicate-key) propagated unchanged from the repository or boundary; other Host throwables propagate unchanged but are not `PDOException` instances
+     * @throws \PDOException when a PDOException propagates unchanged from the repository or boundary rather than being classified as a verified duplicate-key failure
      */
     public function createLanguage(CreateLanguageCommand $command): int
     {

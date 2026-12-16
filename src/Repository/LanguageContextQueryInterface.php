@@ -9,9 +9,9 @@ use Maatify\LanguageCore\DTO\LanguageDTO;
 
 /**
  * Read model joining a language with its settings row. Failures are raised, never returned: a thrown native or Host
- * throwable propagates unchanged; a returned false from prepare/query/execute raises `LanguageStorageException` with a
- * diagnostic previous only when usable; a returned false from a required cursor close raises `LanguageStorageException`
- * without an invented previous; an unreadable row raises `LanguageStorageException`.
+ * throwable propagates unchanged; false prepare/query/execute raises `LanguageStorageException` with a diagnostic
+ * previous only when usable; a fetch ending with an error SQLSTATE or an unreadable row raises
+ * `LanguageStorageException` without a previous.
  */
 interface LanguageContextQueryInterface
 {

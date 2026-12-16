@@ -142,8 +142,8 @@ final class LanguageCoreMatchedMutations
 
     /**
      * Memory-only observation: a missing connection, a missing owner or a stopped owner latches retirement and drops
-     * the owner from the map. `true` requires all fenced paths to refuse and no further statements to run on the
-     * connection. `false` is not clearance: consult the settlement of the current attempt or root.
+     * the owner from the map. `true` makes fenced entries refuse; the Host must stop all unfenced aliases and dispose
+     * of the session. `false` is not clearance: consult the settlement of the current attempt or root.
      */
     public function isRetired(): bool
     {

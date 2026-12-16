@@ -171,7 +171,7 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
     }
 
     /**
-     * Named-lock scope, locking reads and matched UPDATE. Any natural tri-state result is returned only after proven
+     * Named-lock scope, locking reads and, if needed, a matched mutation. Any natural tri-state result is returned only after proven
      * lock release. `false` when the language row for `$id` does not exist; `null` when the link would form a cycle;
      * `true` on a settled Basic matched result (including a no-op); `true` may be pending under a retained root. The
      * lock scope is Basic outside a Host root, subordinate inside one.

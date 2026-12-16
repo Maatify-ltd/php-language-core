@@ -86,7 +86,7 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
         return $this->entryBy('id', $id);
     }
 
-    /** Any state, optional settings (LEFT JOIN); `null` on no match or empty input (fast path, no query). */
+    /** Any state, optional settings (LEFT JOIN); `null` on no match or empty input (fast path, no query). Code equality under column collation. */
     public function getByCode(string $code): ?LanguageDirectoryEntryDTO
     {
         if ($code === '') {
