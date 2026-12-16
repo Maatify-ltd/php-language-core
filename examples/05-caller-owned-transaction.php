@@ -179,6 +179,9 @@ if ($pdo->beginTransaction() !== true || !isOpen($pdo)) {
 $ordinary = LanguageManagementService::fromPdo($pdo);
 $german = $ordinary->createLanguage(new CreateLanguageCommand('German', 'de', TextDirectionEnum::Ltr, null));
 $ordinary->updateLanguageSortOrder($german, 1);
+if (isRetired($gate) || !isOpen($pdo)) {
+    stop('the owned transaction is retired or no longer open; nothing more is read or sent');
+}
 $pending = $search->getById($german);
 $pendingSettings = $settings->getByLanguageId($german);
 $shifted = $search->getById($stored->id);
@@ -210,10 +213,19 @@ if (isRetired($gate) || !isOpen($pdo)) {
     stop('the raw transaction is retired or no longer open; nothing more is sent');
 }
 // Native PDO::rollBack() follows the session's completion_type and could chain or release, so end the known scope
-// explicitly without either, as the persistence library's own qualified end does, and confirm success and idle.
-$ended = thrownBy(static fn() => $pdo->exec('ROLLBACK AND NO CHAIN NO RELEASE'));
-if ($ended !== null || isOpen($pdo) || isRetired($gate)) {
-    stop('the raw rollback was not confirmed; no further recovery is attempted');
+// explicitly without either, as the persistence library's own qualified end does. Keep the actual result: `0` is the
+// acknowledged success and only a strict `false` or a throw is a refusal, which stops at once with no probe or retry.
+try {
+    $ended = $pdo->exec('ROLLBACK AND NO CHAIN NO RELEASE');
+} catch (Throwable) {
+    stop('the raw rollback raised; no further SQL, probe or retry is attempted');
+}
+if ($ended === false) {
+    stop('the raw rollback was refused; no further SQL, probe or retry is attempted');
+}
+// On an acknowledged end: retirement first, then idle, before any data read.
+if (isRetired($gate) || isOpen($pdo)) {
+    stop('the raw rollback was not confirmed idle; no further recovery is attempted');
 }
 // A reader built after the end: nothing read inside the owned scope is carried over.
 $after = new PdoLanguageSearchReader($pdo);
