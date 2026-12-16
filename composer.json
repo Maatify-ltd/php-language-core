@@ -80,6 +80,7 @@
     },
     "config": {
         "optimize-autoloader": true,
+        "process-timeout": 1200,
         "sort-packages": true,
         "platform": {
             "php": "8.4.0"

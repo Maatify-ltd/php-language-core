@@ -332,6 +332,9 @@ final class ReleaseArtifactVerifier
                 }
             }
             foreach ($archive['listing'] as $entry) {
+                if ($this->policy->isDevelopmentOnly($entry)) {
+                    $this->fail('RP-FILES', 'A repository-development path is part of the ' . $label . ': ' . $entry);
+                }
                 if (ReleaseArtifactPolicy::isProhibited($entry)) {
                     $this->fail('RP-FILES', 'A prohibited path is part of the ' . $label . ': ' . $entry);
                 }
@@ -501,8 +504,9 @@ final class ReleaseArtifactVerifier
     private function checkLinks(array $archives): void
     {
         foreach ($archives as $name => $archive) {
-            foreach ($this->policy->linkedDocuments as $document) {
-                if (!isset($archive['files'][$document])) {
+            // Every distributed document (Markdown and llms.txt): a link into an excluded or absent file is a broken link.
+            foreach (array_keys($archive['files']) as $document) {
+                if (!str_ends_with($document, '.md') && $document !== ReleaseArtifactPolicy::LLMS) {
                     continue;
                 }
                 $text = (string) file_get_contents($this->archiveFilePath($archive, $document));

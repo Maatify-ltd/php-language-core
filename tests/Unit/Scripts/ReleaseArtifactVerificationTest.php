@@ -161,18 +161,52 @@ final class ReleaseArtifactVerificationTest extends TestCase
     /** @return array<string, array{string, string}> */
     public static function prohibitedPaths(): array
     {
+        // One representative per kind of archive-visible path; the complete pattern list is covered without a build below.
         return [
             'vendor directory' => ['vendor/autoload.php', "x\n"],
             'lock file' => ['composer.lock', '{}'],
             'environment file' => ['.env', "x\n"],
-            'environment variant' => ['config/.env.production', "x\n"],
             'private key' => ['keys/server.pem', "x\n"],
-            'ssh key' => ['id_rsa', "x\n"],
-            'credentials' => ['credentials.json', "x\n"],
-            'IDE metadata' => ['.idea/workspace.xml', "x\n"],
-            'phpunit cache' => ['.phpunit.cache/test-results', "x\n"],
-            'local task artifact' => ['.claude/settings.local.json', "x\n"],
         ];
+    }
+
+    /** @return array<string, array{string, bool}> */
+    public static function pathClassification(): array
+    {
+        return [
+            'vendor' => ['vendor/autoload.php', true],
+            'nested vendor' => ['packages/vendor/x.php', true],
+            'lock' => ['composer.lock', true],
+            'env' => ['.env', true],
+            'env variant' => ['config/.env.production', true],
+            'pem' => ['keys/server.PEM', true],
+            'key' => ['a/b.key', true],
+            'ssh key' => ['id_rsa', true],
+            'ssh public key' => ['.ssh/id_ed25519.pub', true],
+            'credentials' => ['credentials.json', true],
+            'secrets' => ['config/secrets.yml', true],
+            'idea' => ['.idea/workspace.xml', true],
+            'vscode' => ['.vscode/settings.json', true],
+            'ds store' => ['docs/.DS_Store', true],
+            'cs cache' => ['.php-cs-fixer.cache', true],
+            'phpunit cache' => ['.phpunit.cache/test-results', true],
+            'local task artifact' => ['.claude/settings.local.json', true],
+            'swap file' => ['src/A.php.swp', true],
+            'backup file' => ['README.md~', true],
+            'git metadata' => ['.git/config', true],
+            'a source file' => ['src/Management/Service/LanguageManagementService.php', false],
+            'a word that only contains vendor' => ['docs/vendoring.md', false],
+            'a class named Vendor' => ['src/Vendor/Thing.php', false],
+            'the manifest' => ['composer.json', false],
+            'the env example' => ['docs/environment.md', false],
+            'a test' => ['tests/Unit/CredentialsTest.php', false],
+        ];
+    }
+
+    #[DataProvider('pathClassification')]
+    public function testTheProhibitedPathPatternsClassifyEveryKindOfPath(string $path, bool $prohibited): void
+    {
+        self::assertSame($prohibited, \ReleaseArtifactPolicy::isProhibited($path), $path);
     }
 
     #[DataProvider('prohibitedPaths')]
@@ -221,6 +255,55 @@ final class ReleaseArtifactVerificationTest extends TestCase
 
         self::assertSame('FAIL', $evidence['mechanical']);
         self::assertFailure($evidence, 'RP-DIST', 'composer archive', 'not in the commit tree: injected.txt');
+    }
+
+    public function testDevelopmentOnlyPathsExcludedFromBothArchivesPass(): void
+    {
+        $evidence = $this->verify(['.dev/notes.md' => "# Notes\n", 'DEV.md' => "# Dev\n", '.gitattributes' => "/.dev/ export-ignore\n/DEV.md export-ignore\n"]);
+
+        self::assertSame('PASS', $evidence['mechanical'], implode("\n", $this->failures($evidence)));
+        $archives = QualificationFixture::map($evidence['archives'] ?? null);
+        foreach (['git', 'composer'] as $name) {
+            $files = QualificationFixture::map(QualificationFixture::map($archives[$name] ?? null)['files'] ?? null);
+            self::assertArrayNotHasKey('.dev/notes.md', $files, $name);
+            self::assertArrayNotHasKey('DEV.md', $files, $name);
+            self::assertArrayHasKey('LICENSE', $files, 'the exclusion keeps every required file: ' . $name);
+        }
+    }
+
+    public function testDevelopmentOnlyPathsThatEnterAnArchiveAreRejectedPerArchive(): void
+    {
+        $both = $this->verify(['.dev/notes.md' => "# Notes\n", 'DEV.md' => "# Dev\n"]);
+        self::assertSame('FAIL', $both['mechanical']);
+        foreach (['git', 'composer'] as $name) {
+            self::assertFailure($both, 'RP-FILES', 'repository-development path is part of the ' . $name . ' archive', '.dev');
+            self::assertFailure($both, 'RP-FILES', 'repository-development path is part of the ' . $name . ' archive', 'DEV.md');
+        }
+
+        $gitOnly = $this->verify([], gitTamper: 'add:DEV.md');
+        self::assertFailure($gitOnly, 'RP-FILES', 'development path is part of the git archive', 'DEV.md');
+        self::assertNoFailure($gitOnly, 'development path is part of the composer archive');
+    }
+
+    public function testALinkIntoAnExcludedDevelopmentPathBreaksTheDistributedDocumentation(): void
+    {
+        $evidence = $this->verify([
+            'README.md' => (string) QualificationFixture::files()['README.md'] . "\nSee the [rules](DEV.md).\n",
+            'DEV.md' => "# Dev\n",
+            '.gitattributes' => "/DEV.md export-ignore\n",
+        ]);
+
+        self::assertSame('FAIL', $evidence['mechanical']);
+        self::assertFailure($evidence, 'RP-FILES', 'git archive', 'README.md', 'DEV.md');
+        self::assertFailure($evidence, 'RP-FILES', 'composer archive', 'README.md', 'DEV.md');
+    }
+
+    public function testEveryDistributedDocumentIsLinkCheckedNotOnlyTheMainOnes(): void
+    {
+        $evidence = $this->verify(['docs/notes.md' => "[gone](../missing.md)\n"]);
+
+        self::assertSame('FAIL', $evidence['mechanical']);
+        self::assertFailure($evidence, 'RP-FILES', 'docs/notes.md', '../missing.md');
     }
 
     public function testARelativeLinkThatDoesNotResolveInsideTheArchivesIsRejected(): void

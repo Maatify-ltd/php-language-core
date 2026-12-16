@@ -41,14 +41,14 @@ final class ReleaseArtifactPolicy
      * @param list<string> $requiredFiles every release-facing and consumer file the artifact must carry
      * @param list<string> $requiredTrees directory prefixes (ending in `/`) in which every tracked file must be carried
      * @param list<string> $conditionalFiles files that must be carried when the tree has them
-     * @param list<string> $linkedDocuments documents whose relative links must resolve inside each archive
+     * @param list<string> $developmentOnly repository-development paths (directory prefixes ending in `/`, or files) that must not be distributed
      */
     public function __construct(
         public readonly string $package,
         public readonly array $requiredFiles,
         public readonly array $requiredTrees,
         public readonly array $conditionalFiles,
-        public readonly array $linkedDocuments,
+        public readonly array $developmentOnly,
     ) {}
 
     public static function forThisPackage(): self
@@ -75,8 +75,19 @@ final class ReleaseArtifactPolicy
             ],
             ['src/', 'examples/', 'schema/', 'docs/guides/'],
             ['DEPRECATIONS.md'],
-            ['README.md', 'LANGUAGE_CORE_PACKAGE_REFERENCE.md', 'docs/guides/USAGE_GUIDE.md', 'llms.txt', 'SECURITY.md', 'CHANGELOG.md', 'DATABASE.md', 'ARCHITECTURE.md'],
+            ['.agents/', '.claude/', 'docs/php-engineering-standards/', 'AGENTS.md'],
         );
+    }
+
+    public function isDevelopmentOnly(string $path): bool
+    {
+        foreach ($this->developmentOnly as $entry) {
+            if ($path === rtrim($entry, '/') || (str_ends_with($entry, '/') && str_starts_with($path . '/', $entry))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public static function isProhibited(string $path): bool

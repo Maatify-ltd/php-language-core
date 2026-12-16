@@ -30,7 +30,7 @@ final class QualificationFixture
             ['composer.json', 'LICENSE', 'README.md', 'CHANGELOG.md', 'SECURITY.md', 'llms.txt', 'src/Example.php'],
             ['src/'],
             ['DEPRECATIONS.md'],
-            ['README.md', 'llms.txt', 'SECURITY.md', 'CHANGELOG.md'],
+            ['.dev/', 'DEV.md'],
         );
     }
 
