@@ -26,7 +26,7 @@ mysql your_database < schema/schema.language_core.sql
 - No fallback resolution: a fallback is a stored link; `setFallbackLanguage` refuses a link that would close a cycle of any length (a language as its own fallback included), but the package never follows or resolves chains when reading, and cycles stored outside the service are not repaired, so a consumer that follows links should still bound its walk.
 - No authorization, auditing, rate limiting, routes or UI around the management operations, and no container or framework bindings.
 - No deletion: the package has no delete operation, and no declared registry maximum: every whole-set read returns the whole set. A list that must not load the whole match pages the search with `LanguageSearchPageReaderInterface::searchPage` (below).
-- Transactions: the package opens a transaction only where [Own the transaction](#own-the-transaction) says so (creation on an idle connection through `fromPdo`, a sort-order move when none is open); a Host that needs several mutations to succeed together owns the transaction through the shared owner's root.
+- Transactions: `createLanguage` runs in one transaction through `LanguageManagementService::fromPdo($pdo)` on an idle connection (it joins a raw transaction you opened, and a retained root uses the Professional composition). The sort-order move joins an open transaction (with a savepoint) and opens its own only when none is open. Several mutations that must succeed together need the Host's root; see [Own the transaction](#own-the-transaction).
 
 ## Capability map
 
