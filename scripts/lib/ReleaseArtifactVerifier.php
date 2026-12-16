@@ -48,6 +48,9 @@ final class ReleaseArtifactVerifier
     /** @var array<string, list<string>> failures per obligation */
     private array $failures = [];
 
+    /** @var array<string, string> the scrubbed environment of every Git invocation (no ambient configuration, replacement objects or repository overrides) */
+    private array $gitEnvironment = [];
+
     /**
      * @param list<string> $gitCommand the git executable (a test may route it through a wrapper)
      * @param list<string> $composerCommand the composer executable
@@ -80,16 +83,35 @@ final class ReleaseArtifactVerifier
         if ($rootReal === false) {
             throw new InvalidArgumentException('The repository root does not exist: ' . $root);
         }
-        $this->prepareEvidenceDirectory($evidenceDirectory, $rootReal);
-
-        $tree = $this->assertCheckout($rootReal, $sha);
+        $evidenceReal = $this->prepareEvidenceDirectory($evidenceDirectory, $rootReal);
 
         $work = ReleaseCommandRunner::makeTemporaryDirectory('maatify-rav-');
         try {
-            return $this->verifyInCleanClone($rootReal, $work, $target, $sha, $tree, $evidenceDirectory);
+            $this->gitEnvironment = $this->isolatedGitEnvironment($work);
+            $tree = $this->assertCheckout($rootReal, $sha);
+            $evidence = $this->verifyInCleanClone($rootReal, $work, $target, $sha, $tree, $evidenceReal);
+            $this->assertRetainedBundle($evidenceReal, $evidence);
+
+            return $evidence;
         } finally {
             ReleaseCommandRunner::removeTree($work);
         }
+    }
+
+    /**
+     * Every Git invocation runs with no global or system configuration, no replacement objects and no inherited
+     * repository variables (GIT_DIR, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY, …): the environment is built, not filtered.
+     *
+     * @return array<string, string>
+     */
+    private function isolatedGitEnvironment(string $work): array
+    {
+        $home = $work . '/git-home';
+        if (!mkdir($home, 0700, true) && !is_dir($home)) {
+            throw new ReleaseVerificationRefused('Cannot create the isolated Git home.');
+        }
+
+        return ['PATH' => (string) getenv('PATH'), 'HOME' => $home, 'XDG_CONFIG_HOME' => $home, 'GIT_CONFIG_GLOBAL' => '/dev/null', 'GIT_CONFIG_SYSTEM' => '/dev/null', 'GIT_CONFIG_NOSYSTEM' => '1', 'GIT_NO_REPLACE_OBJECTS' => '1', 'GIT_TERMINAL_PROMPT' => '0', 'LC_ALL' => 'C', 'TMPDIR' => $work];
     }
 
     /** @return string the tree id of the verified commit */
@@ -103,15 +125,55 @@ final class ReleaseArtifactVerifier
         if ($head !== $sha) {
             throw new ReleaseVerificationRefused('HEAD is ' . $head . ' but the expected commit is ' . $sha . '; check out the exact commit.');
         }
+        if ($this->git($root, ['for-each-ref', '--format=%(refname)', 'refs/replace/']) !== '') {
+            throw new ReleaseVerificationRefused('The repository carries replacement refs (refs/replace/*), which can make the commit read as other content.');
+        }
         $status = $this->git($root, ['status', '--porcelain=v1', '--untracked-files=all']);
         if ($status !== '') {
             throw new ReleaseVerificationRefused("The checkout is not clean; verification needs the exact committed content:\n" . $status);
         }
+        $hidden = [];
+        foreach (explode("\0", $this->runGit($root, ['ls-files', '-v', '-z'])) as $entry) {
+            if ($entry !== '' && $entry[0] !== 'H') {
+                $hidden[] = substr($entry, 2);
+            }
+        }
+        if ($hidden !== []) {
+            throw new ReleaseVerificationRefused('Tracked files are flagged assume-unchanged or skip-worktree, which hides local changes from Git: ' . implode(', ', $hidden));
+        }
+        $this->assertWorkingTreeBytes($root, $sha);
 
         return $this->git($root, ['rev-parse', 'HEAD^{tree}']);
     }
 
-    private function prepareEvidenceDirectory(string $directory, string $rootReal): void
+    /**
+     * The executing checkout itself is bound to the commit: every tracked file, including the verifier, has exactly the
+     * bytes and the executable bit recorded in the commit's tree, whatever Git's index flags or configuration report.
+     */
+    private function assertWorkingTreeBytes(string $root, string $sha): void
+    {
+        $differences = [];
+        foreach ($this->treeEntries($root, $sha) as $path => $entry) {
+            $file = $root . '/' . $path;
+            if ($entry['mode'] === '120000' || $entry['type'] !== 'blob') {
+                continue;
+            }
+            if (is_link($file) || !is_file($file)) {
+                $differences[] = $path . ' (not a regular file)';
+                continue;
+            }
+            if (ReleaseArtifactPolicy::blobId((string) file_get_contents($file)) !== $entry['oid']) {
+                $differences[] = $path . ' (bytes differ from the commit)';
+            } elseif ((is_executable($file) ? '100755' : '100644') !== $entry['mode']) {
+                $differences[] = $path . ' (mode differs from the commit)';
+            }
+        }
+        if ($differences !== []) {
+            throw new ReleaseVerificationRefused("The executing checkout does not carry the committed bytes of the commit:\n" . implode("\n", $differences));
+        }
+    }
+
+    private function prepareEvidenceDirectory(string $directory, string $rootReal): string
     {
         if ($directory === '' || $directory[0] !== '/') {
             throw new InvalidArgumentException('The evidence directory must be an absolute path outside the repository.');
@@ -121,6 +183,9 @@ final class ReleaseArtifactVerifier
             throw new InvalidArgumentException('The parent of the evidence directory does not exist.');
         }
         $resolved = $parent . '/' . basename($directory);
+        if (is_link($resolved)) {
+            throw new InvalidArgumentException('The evidence directory must not be a symbolic link: ' . $resolved);
+        }
         if ($resolved === $rootReal || str_starts_with($resolved . '/', $rootReal . '/')) {
             throw new InvalidArgumentException('The evidence directory must be outside the repository: evidence is retained apart from the artifact.');
         }
@@ -130,11 +195,13 @@ final class ReleaseArtifactVerifier
                 throw new InvalidArgumentException('The evidence directory must be new or empty: ' . $resolved);
             }
 
-            return;
+            return (string) realpath($resolved);
         }
         if (file_exists($resolved) || !mkdir($resolved, 0700)) {
             throw new InvalidArgumentException('Cannot create the evidence directory: ' . $resolved);
         }
+
+        return (string) realpath($resolved);
     }
 
     /**
@@ -157,6 +224,7 @@ final class ReleaseArtifactVerifier
 
         $gitArchive = $evidenceDirectory . '/git-archive.tar';
         $this->git($checkout, ['archive', '--format=tar', '--output=' . $gitArchive, $sha]);
+        $this->assertWritten($gitArchive);
 
         $composerOut = $work . '/composer-out';
         mkdir($composerOut, 0700);
@@ -197,12 +265,27 @@ final class ReleaseArtifactVerifier
      */
     private function treeBlobs(string $checkout, string $sha): array
     {
-        $result = ReleaseCommandRunner::run([...$this->gitCommand, 'ls-tree', '-r', '-z', '--full-tree', $sha], $checkout);
+        $blobs = [];
+        foreach ($this->treeEntries($checkout, $sha) as $path => $entry) {
+            if ($entry['type'] !== 'blob' || $entry['mode'] === '120000') {
+                $this->fail('RP-FILES', 'The tree carries a ' . ($entry['mode'] === '120000' ? 'symlink' : $entry['type']) . ' that the artifact checks do not support: ' . $path);
+                continue;
+            }
+            $blobs[$path] = $entry['oid'];
+        }
+
+        return $blobs;
+    }
+
+    /** @return array<string, array{mode: string, type: string, oid: string}> every entry of the commit's tree by path */
+    private function treeEntries(string $directory, string $sha): array
+    {
+        $result = ReleaseCommandRunner::run([...$this->gitCommand, 'ls-tree', '-r', '-z', '--full-tree', $sha], $directory, $this->gitEnvironment);
         $this->record('git ls-tree -r', $result['status']);
         if ($result['status'] !== 0) {
             throw new ReleaseVerificationRefused('git ls-tree failed: ' . $result['stderr']);
         }
-        $blobs = [];
+        $entries = [];
         foreach (explode("\0", $result['stdout']) as $entry) {
             if ($entry === '') {
                 continue;
@@ -210,19 +293,15 @@ final class ReleaseArtifactVerifier
             if (preg_match('/^(\d{6}) (\w+) ([0-9a-f]{40})\t(.+)$/s', $entry, $match) !== 1) {
                 throw new ReleaseVerificationRefused('Unreadable tree entry.');
             }
-            if ($match[2] !== 'blob' || $match[1] === '120000') {
-                $this->fail('RP-FILES', 'The tree carries a ' . ($match[1] === '120000' ? 'symlink' : $match[2]) . ' that the artifact checks do not support: ' . $match[4]);
-                continue;
-            }
-            $blobs[$match[4]] = $match[3];
+            $entries[$match[4]] = ['mode' => $match[1], 'type' => $match[2], 'oid' => $match[3]];
         }
 
-        return $blobs;
+        return $entries;
     }
 
     private function blob(string $checkout, string $oid): string
     {
-        $result = ReleaseCommandRunner::run([...$this->gitCommand, 'cat-file', 'blob', $oid], $checkout);
+        $result = ReleaseCommandRunner::run([...$this->gitCommand, 'cat-file', 'blob', $oid], $checkout, $this->gitEnvironment);
         if ($result['status'] !== 0) {
             throw new ReleaseVerificationRefused('Cannot read blob ' . $oid);
         }
@@ -256,7 +335,7 @@ final class ReleaseArtifactVerifier
             $listing[] = $entry;
         }
         sort($listing);
-        file_put_contents($listingFile, implode("\n", $listing) . "\n");
+        $this->write($listingFile, implode("\n", $listing) . "\n");
 
         mkdir($extractTo, 0700);
         $extract = ReleaseCommandRunner::run([...$this->tarCommand, '-xf', $archive, '-C', $extractTo]);
@@ -644,9 +723,50 @@ final class ReleaseArtifactVerifier
             'components' => $components,
             'failures' => $allFailures,
         ];
-        file_put_contents($directory . '/' . self::EVIDENCE_FILE, json_encode($evidence, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+        $this->write($directory . '/' . self::EVIDENCE_FILE, json_encode($evidence, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
 
         return $evidence;
+    }
+
+    /** A retained file that cannot be written completely is a refusal: evidence is never silently lost. */
+    private function write(string $path, string $contents): void
+    {
+        if (@file_put_contents($path, $contents) !== strlen($contents)) {
+            throw new ReleaseVerificationRefused('The evidence file cannot be written completely: ' . $path);
+        }
+    }
+
+    private function assertWritten(string $path): void
+    {
+        if (!is_file($path) || filesize($path) === 0) {
+            throw new ReleaseVerificationRefused('The retained file was not produced: ' . $path);
+        }
+    }
+
+    /**
+     * Reads the retained bundle back: the evidence record decodes, and the retained archives and listings exist and
+     * carry exactly the hashes and entries the record states. A bundle that cannot be re-read is not evidence.
+     *
+     * @param array<string, mixed> $evidence
+     */
+    private function assertRetainedBundle(string $directory, array $evidence): void
+    {
+        $decoded = json_decode((string) @file_get_contents($directory . '/' . self::EVIDENCE_FILE), true);
+        if (!is_array($decoded) || ($decoded['sha'] ?? null) !== $evidence['sha']) {
+            throw new ReleaseVerificationRefused('The retained evidence record cannot be read back.');
+        }
+        $archives = is_array($decoded['archives'] ?? null) ? $decoded['archives'] : [];
+        foreach (['git', 'composer'] as $name) {
+            $archive = is_array($archives[$name] ?? null) ? $archives[$name] : [];
+            $file = $directory . '/' . ReleaseArtifactPolicy::text($archive['file'] ?? '');
+            $listing = $directory . '/' . ReleaseArtifactPolicy::text($archive['listing'] ?? '');
+            if ($archive['sha256'] === '' && $name === 'composer' && $evidence['mechanical'] !== 'PASS') {
+                continue; // a failed composer archive is recorded as a failure; its diagnostics are the evidence
+            }
+            if (!is_file($file) || hash_file('sha256', $file) !== ($archive['sha256'] ?? null) || !is_file($listing)) {
+                throw new ReleaseVerificationRefused('The retained ' . $name . ' archive or listing is absent or differs from the record.');
+            }
+        }
     }
 
     /** @param list<string> $command */
@@ -660,13 +780,22 @@ final class ReleaseArtifactVerifier
     /** @param list<string> $arguments */
     private function git(string $directory, array $arguments): string
     {
-        $result = ReleaseCommandRunner::run([...$this->gitCommand, ...$arguments], $directory);
+        return trim($this->runGit($directory, $arguments));
+    }
+
+    /**
+     * @param list<string> $arguments
+     * @return string the untrimmed standard output
+     */
+    private function runGit(string $directory, array $arguments): string
+    {
+        $result = ReleaseCommandRunner::run([...$this->gitCommand, ...$arguments], $directory, $this->gitEnvironment);
         $this->record('git ' . $arguments[0], $result['status']);
         if ($result['status'] !== 0) {
             throw new ReleaseVerificationRefused('git ' . implode(' ', $arguments) . ' failed: ' . trim($result['stderr']));
         }
 
-        return trim($result['stdout']);
+        return $result['stdout'];
     }
 
     private function record(string $command, int $status): void

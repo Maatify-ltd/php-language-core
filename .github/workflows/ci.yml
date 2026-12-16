@@ -239,6 +239,9 @@ jobs:
           tools: none
           coverage: none
 
+      - name: Verify the installed PHP patch floor
+        run: php scripts/verify-php-floor.php
+
       - name: Install the pinned, checksum-verified Composer
         run: |
           scripts/install-composer.sh "${RUNNER_TEMP}/composer-bin"
@@ -258,7 +261,7 @@ jobs:
           name: release-artifact-evidence-${{ github.sha }}
           path: ${{ runner.temp }}/release-artifact-evidence
           retention-days: 90
-          if-no-files-found: warn
+          if-no-files-found: error
 
   gate:
     name: Package CI gate

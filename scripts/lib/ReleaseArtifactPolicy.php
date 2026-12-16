@@ -42,6 +42,7 @@ final class ReleaseArtifactPolicy
      * @param list<string> $requiredTrees directory prefixes (ending in `/`) in which every tracked file must be carried
      * @param list<string> $conditionalFiles files that must be carried when the tree has them
      * @param list<string> $developmentOnly repository-development paths (directory prefixes ending in `/`, or files) that must not be distributed
+     * @param string $githubRepository the GitHub repository (`owner/name`) that hosts the package: the only source of its Packagist `dist`
      */
     public function __construct(
         public readonly string $package,
@@ -49,6 +50,7 @@ final class ReleaseArtifactPolicy
         public readonly array $requiredTrees,
         public readonly array $conditionalFiles,
         public readonly array $developmentOnly,
+        public readonly string $githubRepository = '',
     ) {}
 
     public static function forThisPackage(): self
@@ -76,7 +78,33 @@ final class ReleaseArtifactPolicy
             ['src/', 'examples/', 'schema/', 'docs/guides/'],
             ['DEPRECATIONS.md'],
             ['.agents/', '.claude/', 'docs/php-engineering-standards/', 'AGENTS.md'],
+            'Maatify-ltd/php-language-core',
         );
+    }
+
+    /**
+     * Composer's normalized form of a version (VersionParser::normalize for numeric versions), so that `1.0.0-rc.1`,
+     * `v1.0.0-rc.1` and `1.0.0-RC1` are one version and `1.0.0-rc.10` is another. Null when it is not such a version.
+     */
+    public static function normalizeVersion(string $version): ?string
+    {
+        $version = trim($version);
+        if (preg_match('{^v?(\d{1,5})(\.\d++)?(\.\d++)?(\.\d++)?[._-]?(?:(stable|beta|b|RC|alpha|a|patch|pl|p)((?:[.-]?\d+)*+)?)?([.-]?dev)?(\+.*)?$}i', $version, $match) !== 1) {
+            return null;
+        }
+        $normalized = $match[1] . (($match[2] ?? '') !== '' ? $match[2] : '.0') . (($match[3] ?? '') !== '' ? $match[3] : '.0') . (($match[4] ?? '') !== '' ? $match[4] : '.0');
+        $stability = strtolower($match[5] ?? '');
+        if ($stability !== '' && $stability !== 'stable') {
+            $expanded = match ($stability) {
+                'alpha', 'a' => 'alpha',
+                'beta', 'b' => 'beta',
+                'rc' => 'RC',
+                default => 'patch',
+            };
+            $normalized .= '-' . $expanded . ltrim($match[6] ?? '', '.-');
+        }
+
+        return ($match[7] ?? '') !== '' ? $normalized . '-dev' : $normalized;
     }
 
     public function isDevelopmentOnly(string $path): bool

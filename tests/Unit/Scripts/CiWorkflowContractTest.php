@@ -199,6 +199,15 @@ final class CiWorkflowContractTest extends TestCase
         self::assertStringContainsString("if: always()\n        uses: actions/upload-artifact@", $job, 'the evidence is retained for a failing run too');
         self::assertStringContainsString('name: release-artifact-evidence-${{ github.sha }}', $job, 'the evidence is named by the verified SHA');
         self::assertStringContainsString('retention-days: 90', $job);
+        self::assertStringContainsString('if-no-files-found: error', $job, 'a missing evidence bundle fails the job instead of passing with a warning');
+        $floor = strpos($job, 'php scripts/verify-php-floor.php');
+        $setup = strpos($job, 'shivammathur/setup-php@');
+        $verify = strpos($job, 'composer verify:release-artifact --');
+        self::assertNotFalse($floor, 'CI Workflow Standard §7.1: the installed interpreter patch is verified in this qualifying lane');
+        self::assertNotFalse($setup);
+        self::assertNotFalse($verify);
+        self::assertTrue($setup < $floor && $floor < $verify, 'the floor is verified after PHP setup and before any package check');
+        self::assertTrue($floor < (int) strpos($job, 'install-composer.sh'), 'the floor gate precedes every other step that executes package tooling');
         foreach (['composer update', 'composer install', 'composer config', 'platform'] as $forbidden) {
             self::assertStringNotContainsString($forbidden, $job, 'the artifact is built from the unchanged commit: no resolution, no platform change (' . $forbidden . ')');
         }

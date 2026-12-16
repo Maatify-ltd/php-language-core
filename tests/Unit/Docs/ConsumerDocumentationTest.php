@@ -105,7 +105,7 @@ final class ConsumerDocumentationTest extends TestCase
         ));
 
         self::assertCount(3, $lines, 'The README has exactly three badge rows.');
-        self::assertStringContainsString('[![Status]', $lines[0]);
+        self::assertStringContainsString('[![Status at qualification]', $lines[0]);
         self::assertStringContainsString('[![PHPStan Level Max]', $lines[0]);
         self::assertStringNotContainsString('Maatify Ecosystem', $lines[0], 'Section 8.3: the ecosystem badge belongs to row 2.');
         self::assertStringContainsString('[![Maatify Ecosystem]', $lines[1]);
@@ -117,7 +117,8 @@ final class ConsumerDocumentationTest extends TestCase
     {
         $readme = self::read('README.md');
 
-        self::assertStringContainsString('[![Status](https://img.shields.io/badge/Status-Development-blue)](README.md)', $readme);
+        self::assertStringContainsString('[![Status at qualification](https://img.shields.io/badge/Status%20at%20qualification-Development-blue)](README.md)', $readme);
+        self::assertStringNotContainsString('badge/Status-Development', $readme, 'a static Development status is time-scoped to qualification in the immutable artifact (§8.1.2)');
         self::assertStringContainsString('[![License](https://img.shields.io/badge/License-Proprietary-green)](LICENSE)', $readme);
         self::assertStringContainsString('[![Maatify Ecosystem](https://img.shields.io/badge/Maatify-Ecosystem-blueviolet)](https://github.com/Maatify-ltd)', $readme);
         self::assertMatchesRegularExpression('/\[!\[PHP\]\(https:\/\/img\.shields\.io\/badge\/PHP-[^)]+-8892BF\)\]\(composer\.json\)/', $readme);
@@ -143,6 +144,21 @@ final class ConsumerDocumentationTest extends TestCase
         self::assertStringNotContainsString('releases/tag', $readme, 'no link to a tag or Release that does not exist');
     }
 
+    public function testQualityStatusAndTheRegisterTimeScopeTheirPublicationFactsToQualification(): void
+    {
+        $readme = self::read('README.md');
+        $quality = substr($readme, (int) strpos($readme, '## Quality Status'));
+        $quality = substr($quality, 0, (int) strpos($quality, '## Development'));
+        self::assertStringContainsString('At the qualification of the artifact `1.0.0-rc.1` (Publication State at qualification: unpublished)', $quality);
+        self::assertStringContainsString('not a claim about any later state', $quality);
+
+        $register = self::read('docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md');
+        self::assertStringContainsString('At the qualification of `1.0.0-rc.1` no version is published (as-of statement)', $register);
+        self::assertStringContainsString('As of the qualification of `1.0.0-rc.1` the package is unpublished', $register);
+        self::assertDoesNotMatchRegularExpression('/\| No version is published\./', $register, 'no timeless publication claim in the register that ships in the artifact');
+        self::assertStringNotContainsString('The package remains unpublished', $register);
+    }
+
     public function testSecurityLabelsTheArtifactLifecycleSeparatelyFromTheSupportLines(): void
     {
         $security = self::read('SECURITY.md');
@@ -153,6 +169,8 @@ final class ConsumerDocumentationTest extends TestCase
 
         self::assertNotSame('', trim($support));
         self::assertStringContainsString('no supported Stable release line', $support);
+        self::assertStringContainsString('As of this artifact\'s qualification', $support, 'the support statement is time-scoped to qualification');
+        self::assertStringNotContainsString('currently', $support, 'no mutable current-state wording in the immutable artifact');
         self::assertStringContainsString('A release candidate is never a supported line', $support);
         self::assertStringNotContainsString('1.0.0-rc.1', $support, 'the supported lines never name the prepared target');
         self::assertStringContainsString('`1.0.0-rc.1`', $lifecycle);

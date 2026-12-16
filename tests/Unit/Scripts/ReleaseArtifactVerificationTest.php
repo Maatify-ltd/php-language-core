@@ -494,12 +494,141 @@ final class ReleaseArtifactVerificationTest extends TestCase
         self::assertStringContainsString('Usage:', $usage['stderr']);
 
         $this->prepare();
-        $wrong = ProcessRunner::run([PHP_BINARY, $script, '--root=' . $this->root, '--target=1.0.0-rc.1', '--sha=' . str_repeat('b', 40), '--evidence-dir=' . $this->evidenceDirectory], null, $environment);
+        $wrong = ProcessRunner::run([PHP_BINARY, $script, '--target=1.0.0-rc.1', '--sha=' . str_repeat('b', 40), '--evidence-dir=' . $this->evidenceDirectory], null, $environment);
         self::assertSame(1, $wrong['status']);
         self::assertStringContainsString('Refused: HEAD is', $wrong['stderr']);
+        self::assertFileExists($this->evidenceDirectory . '/release-artifact-refusal.txt', 'the refusal diagnostics are preserved');
 
-        $bad = ProcessRunner::run([PHP_BINARY, $script, '--root=' . $this->root, '--target=latest', '--sha=' . $this->sha, '--evidence-dir=' . $this->evidenceDirectory], null, $environment);
+        $bad = ProcessRunner::run([PHP_BINARY, $script, '--target=latest', '--sha=' . $this->sha, '--evidence-dir=' . $this->evidenceDirectory . '-2'], null, $environment);
         self::assertSame(64, $bad['status']);
+
+        $root = ProcessRunner::run([PHP_BINARY, $script, '--root=' . $this->root, '--target=1.0.0-rc.1', '--sha=' . $this->sha, '--evidence-dir=' . $this->evidenceDirectory . '-3'], null, $environment);
+        self::assertSame(64, $root['status'], 'the verifier verifies the checkout it executes from: another root is not accepted');
+    }
+
+    // ----- the executing checkout is bound to the commit (Lead R1 F31-R1-03) --------------------------------------
+
+    public function testAnAssumeUnchangedTrackedFileThatWasModifiedIsRefusedEvenThoughGitStatusIsEmpty(): void
+    {
+        $this->prepare();
+        QualificationFixture::git($this->root, ['update-index', '--assume-unchanged', 'README.md']);
+        file_put_contents($this->root . '/README.md', "changed behind git's back\n");
+        self::assertSame('', QualificationFixture::git($this->root, ['status', '--porcelain']), 'the witness: git reports a clean tree');
+
+        $this->expectException(ReleaseVerificationRefused::class);
+        $this->expectExceptionMessage('assume-unchanged or skip-worktree');
+        (new ReleaseArtifactVerifier(QualificationFixture::policy()))->verify($this->root, QualificationFixture::TARGET, $this->sha, $this->evidenceDirectory);
+    }
+
+    public function testASkipWorktreeTrackedFileIsRefused(): void
+    {
+        $this->prepare();
+        QualificationFixture::git($this->root, ['update-index', '--skip-worktree', 'LICENSE']);
+
+        $this->expectException(ReleaseVerificationRefused::class);
+        $this->expectExceptionMessage('assume-unchanged or skip-worktree');
+        (new ReleaseArtifactVerifier(QualificationFixture::policy()))->verify($this->root, QualificationFixture::TARGET, $this->sha, $this->evidenceDirectory);
+    }
+
+    public function testAChangedExecutableBitHiddenByCoreFileModeIsRefusedFromTheActualBytesAndModes(): void
+    {
+        $this->prepare();
+        QualificationFixture::git($this->root, ['config', 'core.fileMode', 'false']);
+        chmod($this->root . '/LICENSE', 0755);
+        self::assertSame('', QualificationFixture::git($this->root, ['status', '--porcelain']), 'the witness: core.fileMode=false hides the mode change');
+
+        $this->expectException(ReleaseVerificationRefused::class);
+        $this->expectExceptionMessage('LICENSE (mode differs from the commit)');
+        (new ReleaseArtifactVerifier(QualificationFixture::policy()))->verify($this->root, QualificationFixture::TARGET, $this->sha, $this->evidenceDirectory);
+    }
+
+    public function testAReplacementRefThatCouldMakeTheCommitReadAsOtherContentIsRefused(): void
+    {
+        $this->prepare();
+        $blob = QualificationFixture::git($this->root, ['rev-parse', 'HEAD:README.md']);
+        $other = trim((string) shell_exec('printf other | git -C ' . escapeshellarg($this->root) . ' hash-object -w --stdin'));
+        QualificationFixture::git($this->root, ['replace', $blob, $other]);
+
+        $this->expectException(ReleaseVerificationRefused::class);
+        $this->expectExceptionMessage('replacement refs');
+        (new ReleaseArtifactVerifier(QualificationFixture::policy()))->verify($this->root, QualificationFixture::TARGET, $this->sha, $this->evidenceDirectory);
+    }
+
+    public function testAmbientGitVariablesNeverReachTheVerification(): void
+    {
+        $this->prepare();
+        $decoy = ReleaseCommandRunner::makeTemporaryDirectory('maatify-decoy-');
+        $this->cleanup[] = $decoy;
+        putenv('GIT_DIR=' . $decoy);
+        putenv('GIT_INDEX_FILE=' . $decoy . '/index');
+        try {
+            $evidence = (new ReleaseArtifactVerifier(QualificationFixture::policy()))->verify($this->root, QualificationFixture::TARGET, $this->sha, $this->evidenceDirectory);
+        } finally {
+            putenv('GIT_DIR');
+            putenv('GIT_INDEX_FILE');
+        }
+
+        self::assertSame('PASS', $evidence['mechanical'], 'the inherited repository variables were not used: ' . implode("\n", $this->failures($evidence)));
+    }
+
+    public function testAnEvidenceDirectoryThatIsASymbolicLinkIntoTheRepositoryIsRefused(): void
+    {
+        $this->prepare();
+        mkdir($this->root . '/inside', 0777);
+        $link = dirname($this->evidenceDirectory) . '/rav-alias-' . bin2hex(random_bytes(4));
+        symlink($this->root . '/inside', $link);
+        $this->cleanup[] = $link;
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('symbolic link');
+        (new ReleaseArtifactVerifier(QualificationFixture::policy()))->verify($this->root, QualificationFixture::TARGET, $this->sha, $link);
+    }
+
+    public function testAnEvidenceDirectoryReachedThroughAnAliasedParentIsStillOutsideTheRepository(): void
+    {
+        $this->prepare();
+        $alias = dirname($this->evidenceDirectory) . '/rav-parent-' . bin2hex(random_bytes(4));
+        symlink($this->root, $alias);
+        $this->cleanup[] = $alias;
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('outside the repository');
+        (new ReleaseArtifactVerifier(QualificationFixture::policy()))->verify($this->root, QualificationFixture::TARGET, $this->sha, $alias . '/evidence');
+    }
+
+    public function testEvidenceThatCannotBeWrittenFailsClosedInsteadOfPassingWithoutARetainedBundle(): void
+    {
+        if (posix_geteuid() === 0) {
+            self::markTestSkipped('A superuser can write into a read-only directory.');
+        }
+        $this->prepare();
+        chmod($this->evidenceDirectory, 0500);
+
+        $refused = false;
+        try {
+            (new ReleaseArtifactVerifier(QualificationFixture::policy()))->verify($this->root, QualificationFixture::TARGET, $this->sha, $this->evidenceDirectory);
+        } catch (ReleaseVerificationRefused) {
+            $refused = true;
+        } finally {
+            chmod($this->evidenceDirectory, 0700);
+        }
+        self::assertTrue($refused, 'a verification that cannot retain its evidence does not succeed');
+        self::assertFileDoesNotExist($this->evidenceDirectory . '/release-artifact-evidence.json');
+    }
+
+    public function testARetainedBundleIsReadBackAndMatchesTheRecord(): void
+    {
+        $evidence = $this->verify();
+
+        self::assertSame('PASS', $evidence['mechanical']);
+        $record = json_decode((string) file_get_contents($this->evidenceDirectory . '/release-artifact-evidence.json'), true);
+        self::assertIsArray($record);
+        $archives = QualificationFixture::map($record['archives'] ?? null);
+        foreach (['git', 'composer'] as $name) {
+            $archive = QualificationFixture::map($archives[$name] ?? null);
+            self::assertSame(hash_file('sha256', $this->evidenceDirectory . '/' . ReleaseArtifactPolicy::text($archive['file'] ?? '')), $archive['sha256'] ?? null, $name);
+            self::assertFileExists($this->evidenceDirectory . '/' . ReleaseArtifactPolicy::text($archive['listing'] ?? ''));
+        }
     }
 
     // ----- helpers ------------------------------------------------------------------------------------------------

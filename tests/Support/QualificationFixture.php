@@ -20,6 +20,7 @@ final class QualificationFixture
 {
     public const PACKAGE = 'example/example-package';
     public const TARGET = '1.2.3';
+    public const RC_TARGET = '1.2.3-rc.1';
 
     private function __construct() {}
 
@@ -31,13 +32,14 @@ final class QualificationFixture
             ['src/'],
             ['DEPRECATIONS.md'],
             ['.dev/', 'DEV.md'],
+            'example/example-package',
         );
     }
 
     /** @return array<string, string> */
-    public static function files(): array
+    public static function files(string $target = self::TARGET): array
     {
-        return [
+        $files = [
             'composer.json' => json_encode(['name' => self::PACKAGE, 'description' => 'Example.', 'type' => 'library', 'license' => 'proprietary', 'require' => ['php' => '^8.4'], 'autoload' => ['psr-4' => ['Example\\' => 'src/']]], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n",
             'LICENSE' => "Example license text.\n",
             'README.md' => "# Example Package v1.2.3\n\nAfter publication, install with `composer require example/example-package:1.2.3`.\n\nSee the [changelog](CHANGELOG.md), the [security policy](SECURITY.md#reporting) and the [sources](src/).\n",
@@ -46,6 +48,8 @@ final class QualificationFixture
             'llms.txt' => "# Example Package\n\n> Example artifact for 1.2.3, not published yet.\n\n- [README](README.md)\n",
             'src/Example.php' => "<?php\n\nnamespace Example;\n\nfinal class Example {}\n",
         ];
+
+        return array_map(static fn(string $content): string => str_replace(self::TARGET, $target, $content), $files);
     }
 
     /**
@@ -54,10 +58,10 @@ final class QualificationFixture
      * @param array<string, string|null> $changes
      * @return array{root: string, sha: string}
      */
-    public static function repository(array $changes = []): array
+    public static function repository(array $changes = [], string $target = self::TARGET): array
     {
         $root = ReleaseCommandRunner::makeTemporaryDirectory('maatify-fixture-');
-        $files = array_merge(self::files(), $changes);
+        $files = array_merge(self::files($target), $changes);
         foreach ($files as $path => $content) {
             if ($content === null) {
                 continue;

@@ -3,31 +3,81 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/ReleaseCommandRunner.php';
+require_once __DIR__ . '/ReleaseArtifactPolicy.php';
 
 /** The approved distribution channel could not be read or used (metadata, download or installation). */
 final class PublishedChannelFault extends RuntimeException {}
 
 /**
+ * The distribution channel that Published Artifact Verification accepts (CI Workflow Standard §2.6): the repository
+ * that serves the package metadata, and the exact `dist` (type and URL) and `source` that metadata must expose for the
+ * qualified commit. The production channel is {@see self::approved()}: public Packagist serving the GitHub archive of
+ * the package's own repository. The command line has no way to choose another one; a test builds a `local` profile
+ * (a `file://` repository) to exercise the real Composer without any network.
+ */
+final class PublishedChannelProfile
+{
+    /** The name of the production channel, reported in the verification result. */
+    public const APPROVED = 'packagist-public-with-github-dist';
+
+    /**
+     * @param Closure(string): string $distUrl the `dist` URL the metadata must expose for a commit
+     * @param (Closure(): string)|null $sourceUrl the `source` URL the metadata must expose, when it exposes one
+     * @param bool $local a test channel: a `file://` repository is accepted (never the approved channel)
+     */
+    public function __construct(
+        public readonly string $name,
+        public readonly string $repositoryUrl,
+        public readonly string $distType,
+        public readonly Closure $distUrl,
+        public readonly ?Closure $sourceUrl,
+        public readonly bool $local = false,
+    ) {
+        $pattern = $local ? '#^(https://|file://)#' : '#^https://#';
+        if (preg_match($pattern, $repositoryUrl) !== 1) {
+            throw new InvalidArgumentException('The channel repository must be an https:// URL.');
+        }
+    }
+
+    /** Public Packagist, serving the GitHub zip archive of the package's own repository as `dist`. */
+    public static function approved(ReleaseArtifactPolicy $policy): self
+    {
+        if (preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', $policy->githubRepository) !== 1) {
+            throw new InvalidArgumentException('The policy names no GitHub repository for the package.');
+        }
+        $repository = $policy->githubRepository;
+
+        return new self(
+            self::APPROVED,
+            'https://repo.packagist.org',
+            'zip',
+            static fn(string $sha): string => 'https://api.github.com/repos/' . $repository . '/zipball/' . $sha,
+            static fn(): string => 'https://github.com/' . $repository . '.git',
+        );
+    }
+}
+
+/**
  * The real boundaries of Published Artifact Verification (CI Workflow Standard §2.6): the authoritative repository
- * metadata of one package version, and an isolated Composer installation of it. {@see PublishedArtifactVerifier}
- * receives both as callables so a test can supply deterministic channel behaviour.
+ * metadata of one package, an isolated Composer installation of an exact version, and a direct read of the published
+ * `dist` that does not pass through Composer. {@see PublishedArtifactVerifier} receives them as callables so a test can
+ * supply deterministic channel behaviour.
  */
 final class PublishedArtifactChannel
 {
-    private function __construct() {}
+    public function __construct(private readonly PublishedChannelProfile $profile) {}
 
     /**
-     * The expanded Composer v2 metadata entries of a package, from `{repository}/p2/{package}.json`.
+     * The metadata entries of a package, from `{repository}/p2/{package}.json`. Composer's minified form (declared by
+     * `"minified": "composer/2.0"`) is expanded; a document that does not declare it is read as complete entries; a
+     * different declaration is not understood and is refused.
      *
      * @return list<array<string, mixed>>
      */
-    public static function fetchMetadata(string $repositoryUrl, string $package): array
+    public function fetchMetadata(string $package): array
     {
-        if (preg_match('#^(https://|file://)#', $repositoryUrl) !== 1) {
-            throw new InvalidArgumentException('The repository URL must be https:// (or file:// for a test channel).');
-        }
-        $url = rtrim($repositoryUrl, '/') . '/p2/' . $package . '.json';
-        $context = stream_context_create(['http' => ['timeout' => 30, 'header' => "User-Agent: release-artifact-verification\r\nAccept: application/json\r\n", 'ignore_errors' => true]]);
+        $url = rtrim($this->profile->repositoryUrl, '/') . '/p2/' . $package . '.json';
+        $context = stream_context_create(['http' => ['timeout' => 30, 'max_redirects' => 0, 'follow_location' => 0, 'header' => "User-Agent: release-artifact-verification\r\nAccept: application/json\r\n", 'ignore_errors' => true]]);
         $body = @file_get_contents($url, false, $context);
         if (!is_string($body) || $body === '') {
             throw new PublishedChannelFault('The repository metadata could not be read: ' . $url);
@@ -47,18 +97,27 @@ final class PublishedArtifactChannel
         if (!is_array($versions)) {
             throw new PublishedChannelFault('The repository metadata has no entry for ' . $package . '.');
         }
+        $minified = $data['minified'] ?? null;
+        if ($minified !== null && $minified !== 'composer/2.0') {
+            throw new PublishedChannelFault('The repository metadata declares an unsupported minification: ' . (is_string($minified) ? $minified : 'unreadable'));
+        }
 
-        // Composer's metadata minifier: each entry after the first states only what changed ("__unset" removes a key).
-        $expanded = [];
+        $entries = [];
         $current = null;
         foreach ($versions as $entry) {
             if (!is_array($entry)) {
+                throw new PublishedChannelFault('The repository metadata holds an entry that is not an object.');
+            }
+            $entry = self::stringKeys($entry);
+            if ($minified === null) {
+                $entries[] = $entry;
                 continue;
             }
+            // Composer's metadata minifier: each entry after the first states only what changed ("__unset" removes a key).
             if ($current === null) {
-                $current = self::stringKeys($entry);
+                $current = $entry;
             } else {
-                foreach (self::stringKeys($entry) as $key => $value) {
+                foreach ($entry as $key => $value) {
                     if ($value === '__unset') {
                         unset($current[$key]);
                     } else {
@@ -66,10 +125,10 @@ final class PublishedArtifactChannel
                     }
                 }
             }
-            $expanded[] = $current;
+            $entries[] = $current;
         }
 
-        return $expanded;
+        return $entries;
     }
 
     /**
@@ -79,7 +138,7 @@ final class PublishedArtifactChannel
      *
      * @return array{composerVersion: string, effectiveConfig: string, commands: list<array{command: string, status: int}>, installedPackage: array<string, mixed>, packagePath: string}
      */
-    public static function installIsolated(string $workDirectory, string $repositoryUrl, string $package, string $version): array
+    public function installIsolated(string $workDirectory, string $package, string $version): array
     {
         $home = $workDirectory . '/home';
         $project = $workDirectory . '/project';
@@ -92,13 +151,15 @@ final class PublishedArtifactChannel
             'name' => 'example/published-artifact-verification',
             'type' => 'project',
             'repositories' => [
-                ['type' => 'composer', 'url' => $repositoryUrl],
+                ['type' => 'composer', 'url' => $this->profile->repositoryUrl],
                 ['packagist.org' => false],
             ],
             'require' => [$package => $version],
             'config' => ['preferred-install' => 'dist', 'allow-plugins' => false, 'secure-http' => true],
         ];
-        file_put_contents($project . '/composer.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+        if (@file_put_contents($project . '/composer.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n") === false) {
+            throw new PublishedChannelFault('Cannot write the installation manifest.');
+        }
 
         $environment = ['PATH' => (string) getenv('PATH'), 'HOME' => $home, 'COMPOSER_HOME' => $home, 'COMPOSER_CACHE_DIR' => $home . '/cache', 'COMPOSER_NO_INTERACTION' => '1', 'TMPDIR' => $workDirectory];
         $commands = [];
@@ -138,6 +199,95 @@ final class PublishedArtifactChannel
         }
 
         throw new PublishedChannelFault('Composer installed no ' . $package . ' entry.');
+    }
+
+    /**
+     * Reads the published `dist` directly (not through Composer, its cache or a mirror) and returns the sha256 of every
+     * file it holds, with a single archive root directory removed (GitHub archives carry one). The caller compares it
+     * with the qualified content to tell an installation fault from a defect of the published immutable content.
+     *
+     * @param array<array-key, mixed> $dist the `dist` object of the metadata entry
+     * @return array<string, string> path => sha256
+     */
+    public function fetchPublishedContent(array $dist, string $workDirectory): array
+    {
+        $url = is_string($dist['url'] ?? null) ? $dist['url'] : '';
+        $type = is_string($dist['type'] ?? null) ? $dist['type'] : '';
+        if (preg_match($this->profile->local ? '#^(https://|file://)#' : '#^https://#', $url) !== 1) {
+            throw new PublishedChannelFault('The published dist URL is not readable by the approved channel: ' . $url);
+        }
+        $context = stream_context_create(['http' => ['timeout' => 120, 'max_redirects' => 3, 'header' => "User-Agent: release-artifact-verification\r\n", 'ignore_errors' => true]]);
+        $bytes = @file_get_contents($url, false, $context);
+        if (!is_string($bytes) || $bytes === '') {
+            throw new PublishedChannelFault('The published dist could not be downloaded: ' . $url);
+        }
+        foreach (http_get_last_response_headers() ?? [] as $header) {
+            if (preg_match('#^HTTP/\S+ (\d{3})#', $header, $match) === 1 && (int) $match[1] >= 400) {
+                throw new PublishedChannelFault('The published dist answered HTTP ' . $match[1] . ': ' . $url);
+            }
+        }
+
+        $archive = $workDirectory . '/published-dist.' . ($type === 'zip' ? 'zip' : 'tar');
+        $extracted = $workDirectory . '/published-content';
+        if (@file_put_contents($archive, $bytes) !== strlen($bytes) || (!mkdir($extracted, 0700, true) && !is_dir($extracted))) {
+            throw new PublishedChannelFault('Cannot stage the published dist.');
+        }
+        if ($type === 'zip') {
+            $this->extractZip($archive, $extracted);
+        } elseif ($type === 'tar') {
+            $result = ReleaseCommandRunner::run(['tar', '-xf', $archive, '-C', $extracted]);
+            if ($result['status'] !== 0) {
+                throw new PublishedChannelFault('The published dist cannot be extracted: ' . trim($result['stderr']));
+            }
+        } else {
+            throw new PublishedChannelFault('The published dist type is not supported: ' . $type);
+        }
+
+        return self::hashTree($extracted);
+    }
+
+    private function extractZip(string $archive, string $destination): void
+    {
+        if (!class_exists(ZipArchive::class)) {
+            throw new PublishedChannelFault('The zip extension is not available to read the published dist.');
+        }
+        $zip = new ZipArchive();
+        if ($zip->open($archive) !== true) {
+            throw new PublishedChannelFault('The published dist is not a readable zip archive.');
+        }
+        try {
+            for ($index = 0; $index < $zip->numFiles; ++$index) {
+                $name = (string) $zip->getNameIndex($index);
+                if ($name === '' || $name[0] === '/' || in_array('..', explode('/', $name), true)) {
+                    throw new PublishedChannelFault('The published dist holds an unsafe entry: ' . $name);
+                }
+            }
+            if (!$zip->extractTo($destination)) {
+                throw new PublishedChannelFault('The published dist cannot be extracted.');
+            }
+        } finally {
+            $zip->close();
+        }
+    }
+
+    /** @return array<string, string> */
+    private static function hashTree(string $directory): array
+    {
+        $base = (string) realpath($directory);
+        $top = array_values(array_diff(scandir($base) ?: [], ['.', '..']));
+        if (count($top) === 1 && is_dir($base . '/' . $top[0]) && !is_link($base . '/' . $top[0])) {
+            $base .= '/' . $top[0];
+        }
+        $files = [];
+        $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($base, FilesystemIterator::SKIP_DOTS));
+        foreach ($iterator as $info) {
+            if ($info instanceof SplFileInfo && ($info->isFile() || $info->isLink())) {
+                $files[substr($info->getPathname(), strlen($base) + 1)] = $info->isLink() ? 'symlink' : (string) hash_file('sha256', $info->getPathname());
+            }
+        }
+        ksort($files);
+
+        return $files;
     }
 
     /**

@@ -16,12 +16,14 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/lib/ReleaseArtifactVerifier.php';
 
-$options = getopt('', ['target:', 'sha:', 'evidence-dir:', 'root::']);
+$options = getopt('', ['target:', 'sha:', 'evidence-dir:']);
 $target = $options['target'] ?? null;
 $sha = $options['sha'] ?? null;
 $evidence = $options['evidence-dir'] ?? null;
-$root = $options['root'] ?? dirname(__DIR__);
-if (!is_string($target) || !is_string($sha) || !is_string($evidence) || !is_string($root)) {
+// The verifier verifies the checkout it executes from: there is no root option, so its own bytes are bound to the commit.
+$root = dirname(__DIR__);
+$unknown = array_filter(array_slice(array_values(array_filter(is_array($_SERVER['argv'] ?? null) ? $_SERVER['argv'] : [], 'is_string')), 1), static fn(string $argument): bool => preg_match('/^--(target|sha|evidence-dir)=/', $argument) !== 1);
+if ($unknown !== [] || !is_string($target) || !is_string($sha) || !is_string($evidence)) {
     fwrite(STDERR, "Usage: composer verify:release-artifact -- --target=<exact SemVer> --sha=<full commit SHA> --evidence-dir=<absolute new directory>\n");
     exit(64);
 }
@@ -40,6 +42,10 @@ try {
     fwrite(STDERR, $exception->getMessage() . "\n");
     exit(64);
 } catch (ReleaseVerificationRefused $exception) {
+    // Preserve the diagnostics next to whatever was retained before the refusal (best effort: the exit status is 1 either way).
+    if (is_dir($evidence)) {
+        @file_put_contents($evidence . '/release-artifact-refusal.txt', $exception->getMessage() . "\n");
+    }
     fwrite(STDERR, 'Refused: ' . $exception->getMessage() . "\n");
     exit(1);
 }

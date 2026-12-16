@@ -5,42 +5,62 @@ declare(strict_types=1);
 /**
  * Published Artifact Verification (CI Workflow Standard §2.6), to run AFTER exact version X is published.
  *
- *   composer verify:published-artifact -- --target=1.0.0-rc.1 --sha=<release-qualified SHA> \
- *       --evidence=/path/to/release-artifact-evidence.json --acceptance-reference=<recorded Lead acceptance> \
- *       --evidence-dir=/absolute/new/dir [--repository-url=https://repo.packagist.org] [--package=vendor/name]
+ *   composer verify:published-artifact -- --target=1.0.0-rc.1 --sha=<release-qualified SHA> --tree=<its tree> \
+ *       --evidence=/path/to/release-artifact-evidence.json --acceptance-reference=<https URL of the recorded Lead acceptance> \
+ *       --accepted-evidence-sha256=<digest of the evidence record named by that acceptance> --evidence-dir=/absolute/new/dir
  *
- * It consumes the retained Release Artifact Verification evidence, installs the exact version from the approved
- * channel into a fresh external Composer root, and compares the installed package with the qualified representation.
- * It is a distribution identity check: it does not replace the Consumer Verification Harness, does not review the
- * documents again and does not own Publication State.
+ * The package and the channel are fixed: this package, from public Packagist serving the GitHub archive of its own
+ * repository. There is no option to choose another repository or package. The retained Release Artifact Verification
+ * bundle (the evidence record with its two archives beside it) is checked for completeness and correspondence before
+ * the channel is asked; the exact version is then installed into a fresh external Composer root and compared with the
+ * qualified representation. It is a distribution identity check: it does not replace the Consumer Verification
+ * Harness, does not review the documents again and does not own Publication State.
  *
- * Exit status: 0 PASS, 1 NOT PASS, 64 usage, 69 missing prerequisite.
+ * Exit status: 0 PASS, 1 NOT PASS (or the result could not be retained), 64 usage, 69 missing prerequisite.
  */
 
 require_once __DIR__ . '/lib/PublishedArtifactChannel.php';
 require_once __DIR__ . '/lib/PublishedArtifactVerifier.php';
 
-$options = getopt('', ['target:', 'sha:', 'evidence:', 'acceptance-reference:', 'evidence-dir:', 'repository-url::', 'package::']);
-$target = $options['target'] ?? null;
-$sha = $options['sha'] ?? null;
-$evidence = $options['evidence'] ?? null;
-$acceptance = $options['acceptance-reference'] ?? null;
-$directory = $options['evidence-dir'] ?? null;
-$repository = $options['repository-url'] ?? 'https://repo.packagist.org';
-$package = $options['package'] ?? ReleaseArtifactPolicy::forThisPackage()->package;
-if (!is_string($target) || !is_string($sha) || !is_string($evidence) || !is_string($acceptance) || !is_string($directory) || !is_string($repository) || !is_string($package) || $directory === '' || $directory[0] !== '/') {
-    fwrite(STDERR, "Usage: composer verify:published-artifact -- --target=<exact SemVer> --sha=<release-qualified SHA> --evidence=<release-artifact-evidence.json> --acceptance-reference=<recorded Lead acceptance> --evidence-dir=<absolute new directory> [--repository-url=<https URL>] [--package=<vendor/name>]\n");
+$options = getopt('', ['target:', 'sha:', 'tree:', 'evidence:', 'acceptance-reference:', 'accepted-evidence-sha256:', 'evidence-dir:']);
+$values = [];
+foreach (['target', 'sha', 'tree', 'evidence', 'acceptance-reference', 'accepted-evidence-sha256', 'evidence-dir'] as $name) {
+    $value = $options[$name] ?? null;
+    if (is_string($value) && $value !== '') {
+        $values[$name] = $value;
+    }
+}
+$arguments = array_values(array_filter(is_array($_SERVER['argv'] ?? null) ? $_SERVER['argv'] : [], 'is_string'));
+$unknown = array_filter(array_slice($arguments, 1), static fn(string $argument): bool => preg_match('/^--(target|sha|tree|evidence|acceptance-reference|accepted-evidence-sha256|evidence-dir)=/', $argument) !== 1);
+$usage = "Usage: composer verify:published-artifact -- --target=<exact SemVer> --sha=<release-qualified SHA> --tree=<its tree> --evidence=<release-artifact-evidence.json> --acceptance-reference=<https URL of the recorded Lead acceptance> --accepted-evidence-sha256=<digest named by that acceptance> --evidence-dir=<absolute new directory>\n";
+if (count($values) !== 7) {
+    fwrite(STDERR, $usage);
     exit(64);
 }
-if (!ReleaseArtifactPolicy::isSemVer($target) || preg_match('/^[0-9a-f]{40}$/', $sha) !== 1) {
-    fwrite(STDERR, "The target must be an exact SemVer version and the SHA the full 40-character commit.\n");
+if ($unknown !== []) {
+    fwrite(STDERR, "The package and the channel are fixed; unknown or unsupported option: " . implode(' ', $unknown) . "\n" . $usage);
     exit(64);
 }
-if (ReleaseCommandRunner::run(['composer', '--version'])['status'] !== 0) {
-    fwrite(STDERR, "Missing prerequisite: composer must be on PATH.\n");
+$target = $values['target'];
+$sha = $values['sha'];
+$tree = $values['tree'];
+$evidence = $values['evidence'];
+$acceptance = $values['acceptance-reference'];
+$digest = $values['accepted-evidence-sha256'];
+$directory = $values['evidence-dir'];
+if ($directory[0] !== '/') {
+    fwrite(STDERR, $usage);
+    exit(64);
+}
+if (!ReleaseArtifactPolicy::isSemVer($target) || preg_match('/^[0-9a-f]{40}$/', $sha) !== 1 || preg_match('/^[0-9a-f]{40}$/', $tree) !== 1) {
+    fwrite(STDERR, "The target must be an exact SemVer version and the SHA and tree the full 40-character ids.\n");
+    exit(64);
+}
+if (ReleaseCommandRunner::run(['composer', '--version'])['status'] !== 0 || ReleaseCommandRunner::run(['tar', '--version'])['status'] !== 0) {
+    fwrite(STDERR, "Missing prerequisite: composer and tar must be on PATH.\n");
     exit(69);
 }
-if (file_exists($directory) && (!is_dir($directory) || (scandir($directory) ?: []) !== ['.', '..'])) {
+if (file_exists($directory) && (!is_dir($directory) || is_link($directory) || (scandir($directory) ?: []) !== ['.', '..'])) {
     fwrite(STDERR, "The evidence directory must be new or empty.\n");
     exit(64);
 }
@@ -49,21 +69,31 @@ if (!is_dir($directory) && !mkdir($directory, 0700, true)) {
     exit(64);
 }
 
-// The required-file set comes from the retained evidence; only the package identity is needed here.
-$policy = new ReleaseArtifactPolicy($package, [], [], [], []);
+$policy = ReleaseArtifactPolicy::forThisPackage();
+$profile = PublishedChannelProfile::approved($policy);
+$channel = new PublishedArtifactChannel($profile);
 $verifier = new PublishedArtifactVerifier(
     $policy,
-    static fn(string $package): array => PublishedArtifactChannel::fetchMetadata($repository, $package),
-    static fn(string $work, string $package, string $version): array => PublishedArtifactChannel::installIsolated($work, $repository, $package, $version),
+    $profile,
+    static fn(string $package): array => $channel->fetchMetadata($package),
+    static fn(string $work, string $package, string $version): array => $channel->installIsolated($work, $package, $version),
+    static fn(array $dist, string $work): array => $channel->fetchPublishedContent($dist, $work),
 );
-$result = $verifier->verify($evidence, $target, $sha, $acceptance);
-file_put_contents($directory . '/' . PublishedArtifactVerifier::EVIDENCE_FILE, json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+$result = $verifier->verify($evidence, $target, $sha, $tree, $acceptance, $digest);
 
-fwrite(STDOUT, sprintf("Published Artifact Verification for %s %s: %s\n", $policy->package, $target, ReleaseArtifactPolicy::text($result['result'])));
+$retained = true;
+try {
+    PublishedArtifactVerifier::retain($directory, $result);
+} catch (RuntimeException $exception) {
+    $retained = false;
+    fwrite(STDERR, $exception->getMessage() . "\n");
+}
+
+fwrite(STDOUT, sprintf("Published Artifact Verification for %s %s: %s\n", $policy->package, $target, $retained ? ReleaseArtifactPolicy::text($result['result']) : 'NOT PASS (the result could not be retained)'));
 $failures = $result['failures'];
 foreach (is_array($failures) ? $failures : [] as $failure) {
     fwrite(STDOUT, '  - ' . ReleaseArtifactPolicy::text($failure) . "\n");
 }
 fwrite(STDOUT, 'Cause disposition: ' . ReleaseArtifactPolicy::text($result['causeDisposition']) . "\n");
 fwrite(STDOUT, 'Evidence retained in ' . $directory . "\n");
-exit($result['result'] === 'PASS' ? 0 : 1);
+exit($retained && $result['result'] === 'PASS' ? 0 : 1);
