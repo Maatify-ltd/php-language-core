@@ -42,6 +42,7 @@ use Maatify\PhpPersistence\Ordering\Exception\OrderingExecutionException;
 // tables, so it must first prove the connection is the disposable instance of this run created by
 // scripts/with-integration-db.sh: loopback host, fixed database and user, and the per-run marker database
 // `maatify_it_<token>`.
+/** Writes the reason to STDERR and exits with code 2 without returning. */
 function refuse(string $reason): never
 {
     fwrite(STDERR, 'Refusing to run the consumer harness: ' . $reason . '.' . PHP_EOL);
@@ -158,6 +159,7 @@ function failClosed(string $message): never
  */
 final class HarnessFailure extends RuntimeException {}
 
+/** Throws `HarnessFailure` unconditionally; inside a retained root the root's own handler owns the failure. */
 function fail(string $message): never
 {
     throw new HarnessFailure($message);
@@ -186,6 +188,7 @@ function runRoot(PdoBoundMatchedMutationTransaction $root, callable $unit, ?Thro
     }
 }
 
+/** Calls `fail` with `$message` when `$condition` is false; a no-op when it is true. */
 function check(bool $condition, string $message): void
 {
     if (!$condition) {
@@ -299,6 +302,7 @@ check(is_file($schema), 'schema/schema.language_core.sql is not shipped in the i
 
 const TABLES = ['maa_language_core_language_settings', 'maa_language_core_languages'];
 
+/** Drops the two package tables in dependency order using `DROP TABLE IF EXISTS`; safe to call before reinstalling the schema. */
 function dropTables(PDO $pdo): void
 {
     foreach (TABLES as $table) {

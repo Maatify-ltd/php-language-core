@@ -19,9 +19,10 @@ use Maatify\LanguageCore\Exception\LanguageStorageException;
  *
  * A lookup that finds nothing returns `null`. An empty code or an id below 1 is an input fast path that returns `null`
  * without a query; this is a read contract on the input, not a physical guarantee that the database cannot hold such
- * a row. Failures are raised, never returned: a thrown native or Host throwable propagates unchanged; a returned failure
- * raises `LanguageStorageException` with a diagnostic previous only when usable; an unreadable row raises
- * `LanguageStorageException`. Exact table: the Package Reference, Failure Handling.
+ * a row. Failures are raised, never returned: a thrown native or Host throwable propagates unchanged; a returned false
+ * from prepare/query/execute raises `LanguageStorageException` with a diagnostic previous only when usable; a returned
+ * false from a required cursor close raises `LanguageStorageException` without an invented previous; an unreadable row
+ * raises `LanguageStorageException`. Exact table: the Package Reference, Failure Handling.
  */
 interface LanguageDirectoryReaderInterface
 {

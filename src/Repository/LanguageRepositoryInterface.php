@@ -24,7 +24,7 @@ use Maatify\LanguageCore\DTO\LanguageDTO;
  * guard raises `LanguageStorageException` without an invented previous. A verified duplicate-key failure on `create`
  * or `updateCode` raises `LanguageAlreadyExistsException` instead. The matched updates (`setActive`, `updateName`,
  * `updateCode`, `clearFallbackLanguage`, the fallback write) require a qualified connection through the shared
- * matched-mutation owner and refuse an unqualified raw caller transaction; a library-detected or driver-returned
+ * matched-mutation owner and refuse an unqualified ordinary raw caller transaction; a library-detected or driver-returned
  * failure propagates as the `maatify/php-persistence` execution exception directly (no package wrapper; no driver
  * `PDOException` is invented), an external or unattributed Throwable escapes unchanged. Exact table: the Package
  * Reference, Failure Handling.
@@ -33,8 +33,9 @@ use Maatify\LanguageCore\DTO\LanguageDTO;
  * settled Basic matched result: `true` when the language exists (including no-op); `false` when no language has that
  * id; each result may be pending under a retained root. Each is decided by a settled locking lookup before any UPDATE,
  * through the shared `maatify/php-persistence` matched-mutation owner; see the Package Reference, Matched updates and
- * connection qualification. `create` returns a positive int (not a match report). `linkFallbackUnlessCycle` reports a
- * settled Basic matched tri-state `?bool`, also potentially pending under a retained root.
+ * connection qualification. `create` returns a positive int (not a match report). `linkFallbackUnlessCycle` decides
+ * its result through locking reads and, if needed, a matched mutation; it reports a settled Basic matched tri-state
+ * `?bool`, also potentially pending under a retained root.
  */
 interface LanguageRepositoryInterface
 {
@@ -54,11 +55,12 @@ interface LanguageRepositoryInterface
      * throwable propagates. No duplicate attribution is attached to prepare, cursor-close or lastInsertId failures.
      * A Host warning handler's throwable propagates unchanged in every mode. No compensation or replay.
      *
-     * A successful INSERT followed by a failed cursor close raises `LanguageStorageException` before `lastInsertId` is
-     * called: the id cannot be read. An invalid, missing or unrepresentable `lastInsertId` raises
+     * A successful INSERT followed by a false cursor-close return raises `LanguageStorageException` without an invented
+     * previous before `lastInsertId` is called; a thrown cursor close escapes unchanged. Neither path calls
+     * `lastInsertId`: the id cannot be read. An invalid, missing or unrepresentable `lastInsertId` raises
      * `LanguageStorageException`; the identity may already exist in the database. No settings write follows either
-     * failure in the management service, and
-     * the caller retains transaction ownership: this repository does not roll back, delete the identity or retry.
+     * failure in the management service, and the caller retains transaction ownership: this repository does not roll
+     * back, delete the identity or retry.
      * An empty name or code, a name over 64 characters, a code over 16 or either not valid UTF-8 raises
      * `LanguageCoreInvalidArgumentException` before any statement, in every `sql_mode` (a non-strict session would
      * otherwise store it silently cut). This is the repository's literal-empty boundary rule, not the service's

@@ -76,7 +76,7 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
         );
     }
 
-    /** `id` below 1 is an input fast path returning `null` without a query. */
+    /** Any state, optional settings (LEFT JOIN); `null` on no match. `id` below 1 is an input fast path (no query). */
     public function getById(int $id): ?LanguageDirectoryEntryDTO
     {
         if ($id < 1) {
@@ -86,7 +86,7 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
         return $this->entryBy('id', $id);
     }
 
-    /** Empty code is an input fast path returning `null` without a query. */
+    /** Any state, optional settings (LEFT JOIN); `null` on no match or empty input (fast path, no query). */
     public function getByCode(string $code): ?LanguageDirectoryEntryDTO
     {
         if ($code === '') {

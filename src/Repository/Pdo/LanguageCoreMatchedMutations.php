@@ -109,8 +109,9 @@ final class LanguageCoreMatchedMutations
      * nothing, so an unregistered connection (one that never ran through `for()`) is left alone without throwing.
      * Called once per operation call at the PDO identity/create and settings entry boundaries — not before each
      * individual prepare/execute/fetch/close — and at the `fromPdo` creation boundary before transaction control.
-     * `true` forces every fenced entry to refuse; stopping unfenced aliases is the Host's responsibility. It cannot
-     * fence raw aliases, independent context, directory and search readers or Host statements.
+     * When `isRetired()` returns `true` every fenced entry is forced to refuse; `false` is not a clearance. Stopping
+     * unfenced aliases is the Host's responsibility. It cannot fence raw aliases, independent context, directory and
+     * search readers or Host statements.
      *
      * @throws InvalidTransactionConfigurationException when the connection is stopped or retired
      */

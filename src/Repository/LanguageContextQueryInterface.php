@@ -8,9 +8,10 @@ use Maatify\LanguageCore\DTO\LanguageCollectionDTO;
 use Maatify\LanguageCore\DTO\LanguageDTO;
 
 /**
- * Read model joining a language with its settings row. Failures are raised, never returned: a thrown native or Host throwable propagates unchanged; a returned failure
- * raises `LanguageStorageException` with a diagnostic previous only when usable; an unreadable row raises
- * `LanguageStorageException`.
+ * Read model joining a language with its settings row. Failures are raised, never returned: a thrown native or Host
+ * throwable propagates unchanged; a returned false from prepare/query/execute raises `LanguageStorageException` with a
+ * diagnostic previous only when usable; a returned false from a required cursor close raises `LanguageStorageException`
+ * without an invented previous; an unreadable row raises `LanguageStorageException`.
  */
 interface LanguageContextQueryInterface
 {
