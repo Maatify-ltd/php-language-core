@@ -19,6 +19,8 @@ final class ExampleVerificationEvidenceTest extends MariaDbTestCase
             'cleared language has another identity' => ['02-manage-languages.php', '$clearedFrench = $search->getById($french);', '$clearedFrench = $search->getById($english);'],
             'page loses active filter' => ['03-search-and-context.php', 'new LanguageSearchCriteria(isActive: true),', 'new LanguageSearchCriteria(),'],
             'silent mode changed' => ['04-handle-failures.php', '$silentService->updateLanguageSortOrder($english, 1);', '$silentService->updateLanguageSortOrder($english, 1); $silent->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);'],
+            'selector result from the id-ordered active list' => ['01-create-and-read.php', '$picker = $directory->listActiveForSelect()->items;', '$picker = array_values(array_filter($directory->listActive(), static fn($language): bool => $language->code !== \'bare\'));'],
+            'stale before receipt substituted for after' => ['04-handle-failures.php', '$after = $gate->lastAttemptSettlement();', '$after = $before;'],
             'position read missing' => ['04-handle-failures.php', '$preservedEnglish = (new PdoLanguageSearchReader($silent))->getById($english);', '$preservedEnglish = null;'],
         ];
     }

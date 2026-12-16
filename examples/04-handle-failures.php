@@ -2,14 +2,23 @@
 
 declare(strict_types=1);
 
-// Example 04 — the documented failures: what is raised, and how to catch every package failure with one type.
+// Example 04 — the documented failures: what is raised, how to catch every Maatify failure with one root type, and how a
+// Basic caller decides whether its connection may be reused after a failed matched update.
 //
-// Prerequisite: `schema/schema.language_core.sql` is installed in the database named by LANGUAGE_CORE_EXAMPLE_DSN.
-// This example requires an empty language registry: it creates its own sample languages and refuses to run,
-// writing nothing, when either package table already holds rows, so an existing registry is never altered.
+// A `LanguageCoreExceptionInterface` marker means a LanguageCore exception, not every failure: native PDO and Host
+// throwables keep their own identity, and actual shared maatify/php-persistence exceptions escape directly, so a
+// connection's error mode alone does not tell which type to expect. The canonical table is the Package Reference,
+// Failure Handling.
 //
-//   LANGUAGE_CORE_EXAMPLE_DSN='mysql:host=127.0.0.1;dbname=app;charset=utf8mb4' LANGUAGE_CORE_EXAMPLE_USER=app \
-//   LANGUAGE_CORE_EXAMPLE_PASSWORD=secret php examples/04-handle-failures.php
+// Prerequisites: run this only against a fresh, disposable development database that has `schema/schema.language_core.sql`
+// installed, with no concurrent users or writers during the run. The schema is destructive and fresh-only: install it
+// separately, never on existing data. The example leaves its own sample rows behind, so use a fresh database for each run.
+// The empty-registry check below is an initial preflight only, not a concurrency guarantee: it refuses to run, writing
+// nothing, when either package table already holds rows. The DSN and credentials are illustrative values for that
+// disposable example environment, never for a real database.
+//
+//   LANGUAGE_CORE_EXAMPLE_DSN='mysql:host=127.0.0.1;dbname=language_core_example_disposable;charset=utf8mb4' \
+//   LANGUAGE_CORE_EXAMPLE_USER=example_user LANGUAGE_CORE_EXAMPLE_PASSWORD=example_disposable_password php examples/04-handle-failures.php
 
 require __DIR__ . '/../vendor/autoload.php';
 
@@ -22,10 +31,11 @@ use Maatify\LanguageCore\Exception\LanguageInvalidFallbackException;
 use Maatify\LanguageCore\Exception\LanguageNotFoundException;
 use Maatify\LanguageCore\Management\Command\CreateLanguageCommand;
 use Maatify\LanguageCore\Management\Service\LanguageManagementService;
+use Maatify\LanguageCore\Repository\Pdo\LanguageCoreMatchedMutations;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
-use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSearchReader;
 use Maatify\Exceptions\Exception\MaatifyException;
+use Maatify\PhpPersistence\Transaction\Enum\MatchedMutationDispositionEnum;
 
 $dsn = (string) getenv('LANGUAGE_CORE_EXAMPLE_DSN');
 $user = (string) getenv('LANGUAGE_CORE_EXAMPLE_USER');
@@ -68,22 +78,35 @@ foreach ([$taken, $unknown, $selfFallback, $invalid] as $failure) {
 }
 echo 'error code of the first: ' . ($taken instanceof LanguageAlreadyExistsException ? $taken->getErrorCode()->getValue() : '-') . PHP_EOL; // LANGUAGE_ALREADY_EXISTS
 
-// Common-root catch: MaatifyException is the shared root of both local package exceptions (LanguageCoreExceptionInterface)
-// and shared maatify/php-persistence exceptions (OrderingExecutionException, PaginationExecutionException,
-// MatchedMutationExecutionException, TransactionExecutionException). The same catch block works for both failure kinds;
-// re-throwing $taken here makes the pattern executable with the exception already in hand.
+// Common-root catch: MaatifyException is the shared root of the local package exceptions (LanguageCoreExceptionInterface)
+// and of shared maatify/php-persistence exceptions (example 05 catches a shared configuration refusal with it). Native
+// PDO and Host throwables are not necessarily caught by it. Here a real Basic `updateCode` on a second language to the
+// occupied code is caught through the root, and its connection is then judged from the persistence receipt.
+$french = $service->createLanguage(new CreateLanguageCommand('French', 'fr', TextDirectionEnum::Ltr, null));
+$languages = new PdoLanguageRepository($pdo);
+$gate = LanguageCoreMatchedMutations::for($pdo);
+$before = $gate->lastAttemptSettlement(); // for ONE serialized call: read before it, on the exact connection
 $caughtViaRoot = null;
 try {
-    throw $taken;
-} catch (MaatifyException $f) {
-    $caughtViaRoot = $f;
+    $languages->updateCode($french, 'en');
+} catch (MaatifyException $caughtViaRoot) {
+    // The failure is the call's own; whether the connection may be reused is decided below, before any further SQL.
 }
 echo 'caught via common root: ' . ($caughtViaRoot instanceof LanguageCoreExceptionInterface ? 'local-marker' : 'shared') . PHP_EOL; // local-marker
 
-// Boundary: the sort-order operations also run on a connection that does not throw. This call is a move that succeeds
-// (a no-op here) and leaves the error mode alone. A statement failure in sort-order operations propagates the
-// shared maatify/php-persistence execution exception directly (no package wrapper; not LanguageCoreExceptionInterface)
-// and is caught via MaatifyException, not LanguageCoreExceptionInterface.
+// Basic handback: retirement first, then a receipt that is new, present and IdleConfirmed. Anything else stops here:
+// no further SQL, no speculative rollback, probe or retry; reconcile or dispose of the connection through its owner.
+$after = $gate->lastAttemptSettlement();
+if ($gate->isRetired() || $after === null || $after === $before || $after->disposition !== MatchedMutationDispositionEnum::IdleConfirmed) {
+    fwrite(STDERR, 'Example 04 did not produce the documented results: the connection is not confirmed idle after the failed update; stop and reconcile through its owner.' . PHP_EOL);
+    exit(1);
+}
+// Only after the confirmed idle handback is the connection read again: the target kept its original code.
+$unchanged = (new PdoLanguageSearchReader($pdo))->getById($french);
+echo 'code unchanged after the refused update: ' . var_export($unchanged?->code === 'fr', true) . PHP_EOL; // true
+
+// Boundary: the sort-order operations also run on a connection that does not throw. This call succeeds (a no-op here)
+// and leaves the error mode and the position alone; it is a successful operation, not a witness of any execution failure.
 $silent = new PDO($dsn, $user, $password, [PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT, Pdo\Mysql::ATTR_MULTI_STATEMENTS => false]);
 $silentService = LanguageManagementService::fromPdo($silent);
 $silentService->updateLanguageSortOrder($english, 1);
@@ -96,6 +119,8 @@ if (
     || !$unknown instanceof LanguageNotFoundException
     || !$selfFallback instanceof LanguageInvalidFallbackException
     || !$invalid instanceof LanguageCoreInvalidArgumentException
+    || !$caughtViaRoot instanceof LanguageAlreadyExistsException || $caughtViaRoot->getErrorCode() !== LanguageCoreErrorCodeEnum::LanguageAlreadyExists
+    || $unchanged === null || $unchanged->id !== $french || $unchanged->code !== 'fr'
     || $silent->getAttribute(PDO::ATTR_ERRMODE) !== PDO::ERRMODE_SILENT
     || $preservedEnglish === null || $preservedEnglish->id !== $english || $preservedEnglish->sortOrder !== 1
 ) {
