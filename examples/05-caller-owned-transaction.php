@@ -9,8 +9,9 @@ declare(strict_types=1);
 // the Host through `LanguageCoreMatchedMutations`; they do not join a raw `beginTransaction()` (they refuse it before
 // any write). The service takes the root's `hostWork` as its trusted-work boundary: its pre-reads and creation run as
 // trusted work while its matched updates run outside it, so every management rule is kept. Retain the root and read
-// its settlement on return and on throw: its host action, not a missing exception, says whether the connection is
-// usable; on any unexpected outcome this example stops at once.
+// its receipt: `failureOf($caught)` for the actual throwable, `settlement()` after a natural return. Only an owned root
+// with the expected outcome, host action None and a current, non-retired gate clears the connection; a returned
+// callback or an exception class alone clears nothing, and any unexpected outcome stops the example with no further SQL.
 //
 // Prerequisites: run this only against a fresh, disposable development database that has `schema/schema.language_core.sql`
 // installed, with no concurrent users or writers during the run. The schema is destructive and fresh-only: install it
@@ -33,8 +34,8 @@ use Maatify\LanguageCore\Repository\Pdo\PdoLanguageRepository;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSearchReader;
 use Maatify\LanguageCore\Repository\Pdo\PdoLanguageSettingsRepository;
 use Maatify\Exceptions\Exception\MaatifyException;
-use Maatify\LanguageCore\Exception\LanguageCoreExceptionInterface;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptHostActionEnum;
+use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptOwnershipEnum;
 use Maatify\PhpPersistence\Transaction\Enum\TransactionAttemptTransactionOutcomeEnum;
 use Maatify\PhpPersistence\Transaction\Exception\InvalidTransactionConfigurationException;
 
@@ -126,13 +127,16 @@ $caught = thrownBy(static function () use ($rejected, $service, $expected, &$att
     });
 });
 if ($caught === null) {
-    stop('the rejected unit did not throw');
+    // It returned instead of throwing: read the root's actual settlement for that outcome and stop, with no further SQL.
+    $returned = $rejected->settlement();
+    stop('the rejected unit returned; root receipt ' . ($returned === null ? 'none' : $returned->ownership->name . '/' . $returned->hostAction->name . '/' . $returned->transactionOutcome->name));
 }
-// Read the root's own receipt for the actual caught object; no further SQL unless it is the expected throwable, a
-// confirmed rollback with host action None, and the current gate is not retired.
+// Read the root's own receipt for the actual caught object; no further SQL unless it is the expected throwable, an
+// owned root with a confirmed rollback and host action None, and the current gate is not retired.
 $rollback = $rejected->failureOf($caught);
 if (
     $caught !== $expected || $rollback === null || isRetired($gate)
+    || $rollback->ownership !== TransactionAttemptOwnershipEnum::Owned
     || $rollback->hostAction !== TransactionAttemptHostActionEnum::None
     || $rollback->transactionOutcome !== TransactionAttemptTransactionOutcomeEnum::RolledBack
     || !is_int($attemptedId)
@@ -156,7 +160,7 @@ if ($unexpected !== null) {
 }
 // A returned callback proves nothing by itself: the root's receipt and the current gate decide before the read.
 $receipt = $unit->settlement();
-if ($receipt === null || isRetired($gate) || $receipt->hostAction !== TransactionAttemptHostActionEnum::None || $receipt->transactionOutcome !== TransactionAttemptTransactionOutcomeEnum::Committed) {
+if ($receipt === null || isRetired($gate) || $receipt->ownership !== TransactionAttemptOwnershipEnum::Owned || $receipt->hostAction !== TransactionAttemptHostActionEnum::None || $receipt->transactionOutcome !== TransactionAttemptTransactionOutcomeEnum::Committed) {
     stop('the commit was not confirmed');
 }
 $stored = $directory->findActiveByCode('es');
@@ -166,7 +170,9 @@ if ($stored === null || $stored->name !== 'Español' || $settings->getByLanguage
 echo 'committed: true' . PHP_EOL;
 
 // Ordinary caller ownership, after the root is confirmed ended: a raw transaction you open yourself. Creation and the
-// Ordering move (not a matched update, not a trusted-root operation) join it and stay pending until you end it.
+// Ordering move (not a matched update, not a trusted-root operation) join it and stay pending until you end it. Unlike a
+// failed Basic matched update, whose handback is unproven until its receipt says otherwise, this scope is known to be
+// yours because you began it and read `inTransaction()`; nothing is inferred from an exception.
 if ($pdo->beginTransaction() !== true || !isOpen($pdo)) {
     stop('the raw transaction did not begin');
 }
@@ -175,27 +181,41 @@ $german = $ordinary->createLanguage(new CreateLanguageCommand('German', 'de', Te
 $ordinary->updateLanguageSortOrder($german, 1);
 $pending = $search->getById($german);
 $pendingSettings = $settings->getByLanguageId($german);
-if ($pending === null || $pendingSettings === null || $pendingSettings->sortOrder !== 1 || $search->getById($stored->id)?->sortOrder !== 2) {
-    stop('the pending work was not visible inside the owned transaction');
+$shifted = $search->getById($stored->id);
+if (
+    $pending === null || $pending->id !== $german || $pending->code !== 'de'
+    || $pendingSettings === null || $pendingSettings->languageId !== $german || $pendingSettings->sortOrder !== 1
+    || $shifted === null || $shifted->code !== 'es' || $shifted->sortOrder !== 2
+    || !isOpen($pdo) || isRetired($gate)
+) {
+    stop('the pending work was not confirmed inside the still open owned transaction');
 }
-echo 'pending in own transaction: ' . $pending->code . ' sort ' . $pendingSettings->sortOrder . PHP_EOL;
+echo 'pending in own transaction: ' . $pending->code . ' sort ' . $pendingSettings->sortOrder . ', es shifted to ' . $shifted->sortOrder . PHP_EOL;
 
 // Boundary: a matched update does not join a raw transaction; it is refused before any write with the shared
-// configuration refusal (common Maatify root, not the local marker). The raw scope is known to be open because the
-// Host began it and checks `inTransaction()`, never because of the exception.
-$other = thrownBy(static fn() => $languages->updateName($stored->id, 'Other'));
-if (
-    !$other instanceof MaatifyException || $other instanceof LanguageCoreExceptionInterface
-    || !$other instanceof InvalidTransactionConfigurationException || !isOpen($pdo) || isRetired($gate)
-) {
-    // The known refusal and the raw transaction's ownership are not established: no rollback is issued, nothing else runs.
-    stop('the raw transaction was not refused and left to its owner');
+// configuration refusal, a Maatify exception that is not the local marker. It is caught as the common root and must be
+// that concrete type; a return or any other throwable stops the example. The raw scope stays yours, known open from the
+// Host's own state, never because of the exception.
+$other = null;
+try {
+    $languages->updateName($stored->id, 'Other');
+} catch (MaatifyException $other) {
+    // Native PDO and Host throwables are not necessarily Maatify exceptions and would end the run here.
 }
-// Only the documented expected path ends the scope you opened: roll it back and confirm both the return and the state.
-if ($pdo->rollBack() !== true || isOpen($pdo)) {
-    stop('the raw rollback was not confirmed');
+if (!$other instanceof InvalidTransactionConfigurationException) {
+    stop('the matched update was not refused by the shared configuration exception');
 }
-// A reader built after the rollback: nothing read inside the owned scope is carried over.
+// Retirement first, then the known open scope; only then the documented expected end of the scope you opened.
+if (isRetired($gate) || !isOpen($pdo)) {
+    stop('the raw transaction is retired or no longer open; nothing more is sent');
+}
+// Native PDO::rollBack() follows the session's completion_type and could chain or release, so end the known scope
+// explicitly without either, as the persistence library's own qualified end does, and confirm success and idle.
+$ended = thrownBy(static fn() => $pdo->exec('ROLLBACK AND NO CHAIN NO RELEASE'));
+if ($ended !== null || isOpen($pdo) || isRetired($gate)) {
+    stop('the raw rollback was not confirmed; no further recovery is attempted');
+}
+// A reader built after the end: nothing read inside the owned scope is carried over.
 $after = new PdoLanguageSearchReader($pdo);
 $kept = $after->getById($stored->id);
 if (

@@ -47,7 +47,7 @@ mysql your_database < schema/schema.language_core.sql
 
 ## Quick Usage
 
-Use an idle, qualified connection (an exact native non-persistent `PDO` or `Pdo\Mysql` with multi-statements disabled at construction, as set out in the Usage Guide *Requirements*), on a database with the schema installed, and use it as your own serialized connection (use `PDO::ERRMODE_EXCEPTION`). This is the default Basic composition: `LanguageManagementService::fromPdo($pdo)` creates a language and its settings in one transaction, not a raw or retained-root matched update:
+Use a qualified idle `PDO` with the schema installed, as your own serialized connection (see the Usage Guide [Requirements](docs/guides/USAGE_GUIDE.md#requirements)), and `PDO::ERRMODE_EXCEPTION`. `LanguageManagementService::fromPdo($pdo)` registers a language and its settings and commits them on that idle connection; the later `setLanguageActive` is a Basic matched update, outside any raw transaction or retained root:
 
 ```php
 use Maatify\LanguageCore\Enum\TextDirectionEnum;
