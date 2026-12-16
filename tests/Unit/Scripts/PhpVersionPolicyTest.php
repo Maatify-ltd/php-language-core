@@ -186,7 +186,7 @@ final class PhpVersionPolicyTest extends TestCase
         $standard = (string) file_get_contents($root . '/standards/php/PHP_RUNTIME_SECURITY_STANDARD.md');
         $evidence = PhpVersionPolicy::securityEvidence($manifest, $standard);
 
-        self::assertStringContainsString('9dcad5d50792a52ae3855c3c015efd92e7ecc81c', $evidence);
+        self::assertStringContainsString('48aaf43afc08fa3766dc6320f7960b05a598e619', $evidence);
         self::assertStringContainsString('std-php-runtime-security 1.0.0', $evidence);
         self::assertStringContainsString(hash('sha256', $standard), $evidence);
     }
