@@ -23,22 +23,19 @@ use WeakMap;
  * do not.
  *
  * Basic use needs nothing from the Host: the repositories obtain the owner on first use. A Host that groups several
- * writes into one business unit (Professional use) takes the same owner from here, retains the root it opens, and
- * consumes the root's settlement on return and on throw:
+ * writes into one business unit (Professional use) takes the same owner from here, retains the root it opens
+ * (`$root = $owner->newTransaction()`) and runs the unit with `$root->run(...)`. The matched updates are called outside
+ * `hostWork`; the Host's own raw reads and writes of the same connection go inside it. The Host then reads the receipt
+ * that fits what actually happened, and sends no further SQL on the connection before it has:
  *
- * ```php
- * $owner = LanguageCoreMatchedMutations::for($pdo)->owner();
- * $root = $owner->newTransaction();
- * try {
- *     $root->run(static function () use ($languages, $id): void {
- *         // Participating matched updates are called outside hostWork; raw reads and writes of the Host go inside it.
- *         $languages->updateName($id, 'English');
- *         $languages->setActive($id, true);
- *     });
- * } finally {
- *     $receipt = $root->settlement(); // read its host action before any further SQL on the connection
- * }
- * ```
+ * - on a natural return of `run()`, `$root->settlement()` for that attempt; it clears the connection only when it shows
+ *   an owned root, the expected transaction outcome, host action `None` and a gate that is not retired;
+ * - when `run()` throws, `$root->failureOf($caught)` for that exact throwable; an old receipt, a `NotAdmitted` receipt or
+ *   a `settlement()` read in a `finally` block for both paths proves nothing about the failure, and the Host does not
+ *   probe a stopped connection or retry blindly.
+ *
+ * The exact receipt rule is in the Package Reference, Matched updates and connection qualification, and runs in
+ * `examples/05-caller-owned-transaction.php`.
  *
  * The owner uses the guarded non-strict profile: valid updates run in strict and non-strict sessions alike, and the
  * package never changes a session or connection setting. The Host owns the `PDO`, its qualification (an exact

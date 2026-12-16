@@ -6,11 +6,11 @@ install statements. This page summarises it; the schema file wins on any disagre
 tables, both with the table prefix `maa_language_core_` and `PRIMARY KEY (id)`, both `InnoDB` with charset `utf8mb4`
 and collation `utf8mb4_unicode_ci`. The collation compares text case-insensitively, so a `code` that differs from an
 existing one only in case is a duplicate under the unique key. The package never deletes a row and uses no soft
-delete: a language is hidden with `is_active = 0`.
+delete: `is_active` is a global activation flag that this package's reads honour, not a soft-delete mechanism.
 
-Install the schema file on a **fresh** database (it begins with `DROP TABLE IF EXISTS`). Upgrading an existing database
-(for example one that still has the unprefixed `languages` / `language_settings` tables) is the Host's migration, not
-part of this package.
+Install the schema file on a **fresh** database only: it contains `DROP TABLE IF EXISTS` statements that destroy existing data
+in these tables. It is not a migration or upgrade; changing an existing database is the Host's own migration, not part of
+this package.
 
 ## 1. maa_language_core_languages
 
@@ -20,7 +20,7 @@ The canonical registry of supported languages.
 |:-----------------------|:---------------|:----------------------------------------------------------------------------|
 | `id`                   | `INT UNSIGNED` | Primary Key, auto-increment.                                                |
 | `name`                 | `VARCHAR(64)`  | Display Name (e.g., "English (US)").                                        |
-| `code`                 | `VARCHAR(16)`  | Canonical BCP 47 Code (Unique).                                             |
+| `code`                 | `VARCHAR(16)`  | Language code, the identity; unique under the column collation. Storage and uniqueness do not validate BCP 47 or ISO codes; the service's own grammar is in the Package Reference. |
 | `is_active`            | `TINYINT(1)`   | Global activation switch, default `1`.                                      |
 | `fallback_language_id` | `INT UNSIGNED` | Pointer to the fallback language (self-reference), `NULL` = none.           |
 | `created_at`           | `DATETIME`     | Creation timestamp.                                                         |
@@ -30,7 +30,7 @@ The canonical registry of supported languages.
 *   `PRIMARY KEY (id)`.
 *   `UNIQUE KEY uq_maa_language_core_languages_code (code)`.
 *   `KEY idx_maa_language_core_languages_is_active (is_active)` and `KEY idx_maa_language_core_languages_fallback (fallback_language_id)`.
-*   `fk_maa_language_core_languages_fallback`: `fallback_language_id` references `maa_language_core_languages(id)`, `ON DELETE SET NULL`. The schema does not stop a language from being its own fallback or a fallback cycle (a `CHECK` is impossible on a column with `ON DELETE SET NULL`, and a trigger is not used): those guarantees hold for writes that go through the library's guarded interfaces (`linkFallbackUnlessCycle`, `LanguageManagementService::setFallbackLanguage`), and a writer that issues SQL against the table owns the invariant.
+*   `fk_maa_language_core_languages_fallback`: `fallback_language_id` references `maa_language_core_languages(id)`, `ON DELETE SET NULL`. The schema does not stop a language from being its own fallback or a fallback cycle (a `CHECK` is impossible on a column with `ON DELETE SET NULL`, and no trigger is used, see [DEC-015](docs/decisions/DEC-015-fallback-integrity-in-guarded-writes.md)): those guarantees hold for writes that go through the library's guarded interfaces (`linkFallbackUnlessCycle`, `LanguageManagementService::setFallbackLanguage`), and a writer that issues SQL against the table owns the invariant.
 
 ## 2. maa_language_core_language_settings
 
@@ -49,7 +49,7 @@ UI-specific configuration for languages. At most one row per language.
 *   `UNIQUE KEY uq_maa_language_core_language_settings_language (language_id)`: at most one settings row per language. The
     key forbids a second row; it does not require a row, so the settings row is optional and a language can have none
     (the Operational Read contracts join it with a `LEFT JOIN`, and `LanguageDirectoryEntryDTO::hasSettings()` tells).
-    The repositories address a row by `language_id`, and an upsert updates the existing row instead of adding a second one.
+    The repositories write a row by `language_id`, and an upsert updates the existing row instead of adding a second one; the sort-position read and move are global over the table.
 *   `KEY idx_maa_language_core_language_settings_sort_order (sort_order)`.
 *   `fk_maa_language_core_language_settings_language`: `language_id` references `maa_language_core_languages(id)`, `ON DELETE CASCADE`.
 
