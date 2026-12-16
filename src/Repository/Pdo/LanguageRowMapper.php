@@ -11,9 +11,10 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
 
 /**
- * The one place where stored rows become DTOs. Required columns are read and converted to their domain types
- * (`integer`, `flag`, `direction`); a column value outside the expected type or range raises `LanguageStorageException`.
- * Optional join fields (`icon`, `direction` from settings, `sort_order`) default to `null` when absent or unjoined.
+ * The one place where stored rows become DTOs. Required columns (`id`, `name`, `code`, `is_active`, `created_at`) are
+ * read and converted to their domain types (`integer`, `flag`, `direction`); a column value outside the expected type
+ * or range raises `LanguageStorageException`. Nullable base-row fields (`fallback_language_id`, `updated_at`) and
+ * optional join fields (`icon`, `direction` from settings, `sort_order`) default to `null` when absent or unjoined.
  * An empty `icon` is normalised to `null` in `language()` and `directoryEntry()` (a nullable icon column); `settings()`
  * returns the icon exactly as stored.
  *

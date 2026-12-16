@@ -31,13 +31,11 @@ use Maatify\LanguageCore\Exception\LanguageCoreInvalidArgumentException;
  *   compared under the same collation; server packet and resource limits still apply.
  * - `isActive`: `null` omits this filter; `true` keeps only active languages; `false` keeps only inactive ones (a
  *   filter, not an omission). `direction`: `null` omits this filter; a language without a settings row never matches
- *   a non-null direction. `requireSettings`: `true` keeps only languages that have a settings row.
+ *   a non-null direction. `requireSettings`: `true` keeps only languages that have a settings row; `false` adds no
+ *   filter.
  * - `order`: the sort order for non-paged `search` only; `count` ignores the ordering field regardless of what it
  *   is set to; a paged request (`searchPage`) controls its own order independently of this field.
  *
- * All validation is performed in the constructor; a constructed instance is valid.
- *
- * @throws LanguageCoreInvalidArgumentException in the constructor when any argument is invalid
  */
 final readonly class LanguageSearchCriteria
 {
@@ -50,6 +48,7 @@ final readonly class LanguageSearchCriteria
     /**
      * @param array<mixed> $ids the language ids to keep; the constructor refuses anything but a list of positive integers
      * @param array<mixed> $codes the language codes to keep; the constructor refuses anything but a list of non-empty, valid UTF-8 strings
+     * @throws LanguageCoreInvalidArgumentException when any argument is invalid
      */
     public function __construct(
         array $ids = [],

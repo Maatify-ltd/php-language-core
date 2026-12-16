@@ -21,10 +21,11 @@ use Throwable;
 
 /**
  * The sort-order operations (`getNextSortOrder`, `moveSortOrder`) and `createLanguage` through the service in every
- * PDO error mode (H11). `maatify/php-persistence` Stable checks every statement of its Ordering operations and raises
- * its own execution exception where a connection that does not throw reports a failure through a return value.
+ * PDO error mode. `maatify/php-persistence` Stable checks every statement of its Ordering operations and raises its
+ * own execution exception where a connection that does not throw reports a failure through a return value.
  * Failures are real here (another connection holds a write lock, or a check constraint rejects one statement after
- * another statement of the same move already ran), never mocked.
+ * another statement of the same move already ran), never mocked. `createLanguage` failure tests cover all three error
+ * modes; sort-order operation coverage depends on the sub-test.
  *
  * In `ERRMODE_EXCEPTION` the connection's `PDOException` reaches the caller unchanged; in `ERRMODE_SILENT` and
  * `ERRMODE_WARNING` the library's own execution exception propagates directly (no driver error is invented: the library

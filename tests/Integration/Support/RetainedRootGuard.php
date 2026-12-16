@@ -92,6 +92,10 @@ final class RetainedRootGuard
         }
     }
 
+    /**
+     * Records an unconfirmed handback. The unconfirmed flag is sticky: a later confirmed handback does not clear it.
+     * Call on every return and throw of `run()`.
+     */
     public function noteHandback(bool $confirmed): void
     {
         if (!$confirmed) {

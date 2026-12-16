@@ -18,11 +18,13 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
 /**
  * Persistence of language presentation settings (table `maa_language_core_language_settings`).
  *
- * Ordinary read/upsert failures follow `LanguageRepositoryInterface`: the connection's own PDOException propagates
- * unchanged when thrown; a statement reported failed without throwing raises LanguageStorageException, as does an
- * unreadable stored row. In ERRMODE_WARNING a throwing Host error handler supplies the original throwable. In
- * moveSortOrder() and getNextSortOrder(), actual maatify/php-persistence execution exceptions propagate directly,
- * with no package wrapper; native PDO and Host throwables still escape unchanged. A returned next position outside
+ * All operations check the retirement fence before any statement. Ordinary read/upsert failures follow
+ * `LanguageRepositoryInterface`: the connection's own PDOException propagates unchanged when thrown; a statement
+ * reported failed without throwing raises LanguageStorageException, as does an unreadable stored row. In
+ * ERRMODE_WARNING a throwing Host error handler supplies the original throwable. An upsert FK violation (unknown
+ * language id inside the unsigned INT range) is a database error, not a package exception. In moveSortOrder() and
+ * getNextSortOrder(), actual maatify/php-persistence execution exceptions propagate directly, with no package
+ * wrapper; native PDO and Host throwables still escape unchanged. A returned next position outside
  * signed INT column capacity raises LanguageStorageException (no previous) after the shared next-position read and
  * before any subsequent write; PHP integer exhaustion inside the shared engine raises OrderingExecutionException
  * first. A move that fails after one of its statements ran attempts undo (the savepoint inside a caller

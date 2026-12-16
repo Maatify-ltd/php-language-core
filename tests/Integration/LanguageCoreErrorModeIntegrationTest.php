@@ -14,11 +14,11 @@ use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
 
 /**
- * A duplicate code and a foreign-key error are classified in all three PDO error modes, on a real database with the
- * real unique key and foreign key. In `ERRMODE_WARNING`, a handler that throws a `PDOException` carrying a 23000/1062
- * pair from a foreign-key E_WARNING (driver code 1452) must not be reclassified as a duplicate code: the handler's
- * own `PDOException` is the previous of the resulting `LanguageStorageException`, and it is the exact object the
- * handler threw. The connection's error mode is unchanged after the violation and no row is inserted.
+ * Real duplicate-key and foreign-key failures are exercised in all three PDO error modes. In `ERRMODE_WARNING` the
+ * FK witness suppresses the warning (false execute becomes `LanguageStorageException` with diagnostic PDO previous
+ * carrying driver code 1452), or throws a `PDOException` or `LanguageStorageException` containing a fake duplicate
+ * pair. In both throwing-handler cases the exact handler throwable escapes unchanged, including its existing previous
+ * if any. The error mode is unchanged and no row is stored. The local warning handler is restored in `finally`.
  */
 final class LanguageCoreErrorModeIntegrationTest extends MariaDbTestCase
 {
@@ -93,6 +93,7 @@ final class LanguageCoreErrorModeIntegrationTest extends MariaDbTestCase
         }
     }
 
+    /** Suppress `E_WARNING` only for `ERRMODE_WARNING` mode during callable dispatch; restore the handler in `finally`. */
     private function suppressingWarnings(int $mode, callable $fn): mixed
     {
         if ($mode === PDO::ERRMODE_WARNING) {

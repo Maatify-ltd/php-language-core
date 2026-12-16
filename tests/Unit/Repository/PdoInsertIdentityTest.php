@@ -149,7 +149,7 @@ final class PdoInsertIdentityTest extends TestCase
         (new PdoLanguageRepository($pdo))->create('New', 'ne', true, null);
     }
 
-    /** An INSERT that really reaches execute once; no simulated INSERT failure can mask an identity failure. */
+    /** Returns a mock `PDOStatement` configured for a successful execute and closeCursor; used by identity-failure tests. */
     private function successfulInsert(): PDOStatement
     {
         $statement = $this->createMock(PDOStatement::class);

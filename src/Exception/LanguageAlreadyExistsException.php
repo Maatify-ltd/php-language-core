@@ -16,8 +16,8 @@ use Maatify\LanguageCore\Exception\LanguageAlreadyExistsEscalationPolicy;
  *   string), confirmed by fresh statement `errorInfo`; `$previous` is that native exception.
  * — INSERT false-return-path (non-exception mode): a diagnostic `PDOException` constructed from the fresh statement
  *   `errorInfo` (not a prior thrown exception); `$previous` is that diagnostic.
- * — Matched UPDATE: the shared/native first throwable with SQLSTATE `23000` / driver code `1062`, verified by the
- *   persistence library's evidence; `$previous` is that first throwable.
+ * — Matched UPDATE: the persistence evidence verifies duplicate-key failure of the intended UPDATE execute; `$previous`
+ *   is the exact first shared/native throwable (not a fabricated driver exception).
  * CONFLICT category, error code `LANGUAGE_ALREADY_EXISTS`, HTTP 409 — the severity is independent of `$previous`.
  */
 final class LanguageAlreadyExistsException extends LanguageCoreConflictException

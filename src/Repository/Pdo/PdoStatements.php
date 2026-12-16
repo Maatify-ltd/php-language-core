@@ -52,6 +52,10 @@ final class PdoStatements
     }
 
     /**
+     * Executes the statement and raises `LanguageStorageException` on a false return; a thrown `PDOException` or Host
+     * warning handler throwable propagates unchanged (the caller decides its classification). Does not classify
+     * duplicate-key failures; callers that need that classification handle the false return themselves.
+     *
      * @param array<string, scalar|null> $parameters
      */
     public static function execute(PDOStatement $statement, array $parameters = []): void

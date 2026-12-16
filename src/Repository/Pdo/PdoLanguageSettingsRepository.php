@@ -22,7 +22,9 @@ use Maatify\LanguageCore\Repository\LanguageColumnLimits;
 use PDO;
 
 /**
- * PDO implementation of `LanguageSettingsRepositoryInterface` on table `maa_language_core_language_settings`; see the interface for the result of each operation.
+ * PDO implementation of `LanguageSettingsRepositoryInterface` on table `maa_language_core_language_settings`. See
+ * the interface for the shared error contract and per-operation result semantics. All operations check the retirement
+ * fence; the sort-order move uses `ScopedOrderingManager` and runs outside the retained matched root.
  */
 final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRepositoryInterface
 {

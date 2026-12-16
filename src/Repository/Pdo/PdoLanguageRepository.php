@@ -24,7 +24,9 @@ use Maatify\LanguageCore\Exception\LanguageStorageException;
 use Maatify\LanguageCore\Repository\LanguageColumnLimits;
 
 /**
- * PDO implementation of `LanguageRepositoryInterface` on table `maa_language_core_languages`; see the interface for the result of each operation.
+ * PDO implementation of `LanguageRepositoryInterface` on table `maa_language_core_languages`. See the interface for
+ * the shared error contract and per-operation result semantics. Settlement context for failed matched mutations
+ * follows `LanguageCoreMatchedMutations`; the connection is retired after any matched-mutation failure.
  */
 final readonly class PdoLanguageRepository implements LanguageRepositoryInterface
 {

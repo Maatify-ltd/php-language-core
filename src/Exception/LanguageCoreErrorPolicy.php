@@ -30,6 +30,7 @@ final class LanguageCoreErrorPolicy implements ErrorPolicyInterface
         return self::$instance ??= new self();
     }
 
+    /** For the four mapped categories rejects a code not in the allowed set with {@see LanguageCoreErrorPolicyException}; other categories are unrestricted by this policy. */
     public function validate(
         ErrorCodeInterface $code,
         ErrorCategoryInterface $category,
@@ -51,6 +52,7 @@ final class LanguageCoreErrorPolicy implements ErrorPolicyInterface
         }
     }
 
+    /** Delegates category severity unchanged to {@see DefaultErrorPolicy}. */
     public function severity(ErrorCategoryInterface $category): int
     {
         return DefaultErrorPolicy::default()->severity($category);

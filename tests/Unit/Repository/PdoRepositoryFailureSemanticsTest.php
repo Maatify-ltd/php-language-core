@@ -24,9 +24,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * Failure and mutation-outcome contract of the PDO repositories, on a mocked connection: a statement that fails
  * without a `PDOException` raises `LanguageStorageException`, an unreadable row raises, and a duplicate code raises
- * `LanguageAlreadyExistsException` (simulated witnesses only; the actual matched-mutation and pagination contracts are
- * Integration tests). Ordering and pagination library exceptions propagate directly without being wrapped in
- * `LanguageStorageException`.
+ * `LanguageAlreadyExistsException` (simulated witnesses only; the actual matched-mutation contracts are Integration
+ * tests). Ordering library exceptions propagate directly without being wrapped in `LanguageStorageException`.
  */
 final class PdoRepositoryFailureSemanticsTest extends TestCase
 {

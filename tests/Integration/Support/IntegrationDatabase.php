@@ -11,9 +11,10 @@ use RuntimeException;
 
 /**
  * Opens the Integration connections, but only to a database proven disposable. `connect()` runs the disposability
- * guard; `installSchema()` requires `connect()` to have already run on the same test. A connection is in
+ * guard; additional connections (including the information-schema connection) rely on `connect()` having run first.
+ * `installSchema()` requires `connect()` to have already run on the same test. A connection is in
  * `ERRMODE_EXCEPTION`, the recommended mode, unless the test asks for another one: the package supports every PDO
- * error mode.
+ * error mode. A scalar result of `fetchAll()` may also be `false` on a failed fetch without throwing.
  */
 final class IntegrationDatabase
 {

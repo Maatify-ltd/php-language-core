@@ -10,7 +10,9 @@ use Maatify\LanguageCore\DTO\LanguageDTO;
 use PDO;
 
 /**
- * PDO implementation of `LanguageContextQueryInterface` (`maa_language_core_languages` joined with `maa_language_core_language_settings`).
+ * PDO implementation of `LanguageContextQueryInterface`. Queries `maa_language_core_languages` LEFT-joined with
+ * `maa_language_core_language_settings`; checks the retirement fence before each operation. See the interface for
+ * the shared error contract and per-operation result semantics.
  */
 final readonly class PdoLanguageContextQuery implements LanguageContextQueryInterface
 {
