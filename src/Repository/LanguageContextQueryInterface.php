@@ -16,21 +16,25 @@ use Maatify\LanguageCore\DTO\LanguageDTO;
 interface LanguageContextQueryInterface
 {
     /**
-     * Returns one language with optional settings context (icon, direction).
-     * Uses LEFT JOIN semantics at implementation level.
+     * Returns the language of any state with the given id, with its optional settings context (LEFT JOIN), or `null`
+     * when no match. Runs one query regardless of the id value (no fast-path for id below 1). This method does not
+     * open, commit or roll back any transaction.
      */
     public function getByIdWithContext(int $id): ?LanguageDTO;
 
     /**
      * Returns the language whose code equals the supplied code under the column collation (`utf8mb4_unicode_ci` in the
-     * shipped schema, case-insensitive), in any state, with the same optional settings context as `getByIdWithContext`.
+     * shipped schema, case-insensitive), in any state, with the same optional settings context (LEFT JOIN).
      * Equality, not substring or wildcard matching; the stored code and casing are returned. `null` when no language
-     * matches; an empty code cannot exist, so it finds nothing without a query.
+     * matches. An empty code is an input fast path that returns `null` without a query. This method does not open,
+     * commit or roll back any transaction.
      */
     public function getByCodeWithContext(string $code): ?LanguageDTO;
 
     /**
-     * Returns all languages with optional settings context (icon, direction).
+     * All languages in any state, with their optional settings context (LEFT JOIN). Languages without a settings row
+     * sort last, then by `sort_order` ascending, then by `id` ascending. The collection is complete and never cut off.
+     * This method does not open, commit or roll back any transaction.
      */
     public function listAllWithContext(): LanguageCollectionDTO;
 }

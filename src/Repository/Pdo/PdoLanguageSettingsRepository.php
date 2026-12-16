@@ -39,6 +39,7 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
         $this->ordering = $ordering ?? new ScopedOrderingManager();
     }
 
+    /** Settings row by `language_id`; `null` when no settings row exists. */
     public function getByLanguageId(int $languageId): ?LanguageSettingsDTO
     {
         LanguageCoreMatchedMutations::fence($this->pdo);
@@ -52,6 +53,7 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
         );
     }
 
+    /** Empty code is an input fast path returning `null` without a query. Settings via `INNER JOIN`; `null` when no match. */
     public function getByLanguageCode(string $code): ?LanguageSettingsDTO
     {
         LanguageCoreMatchedMutations::fence($this->pdo);
@@ -70,6 +72,10 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
         );
     }
 
+    /**
+     * `INSERT … ON DUPLICATE KEY UPDATE direction, icon` — `sort_order` is not changed on an update; `initialSortOrder`
+     * applies only on INSERT (`null` uses column DEFAULT). `icon` is stored as-is. Always `true` on success; throws on failure.
+     */
     public function upsert(
         int $languageId,
         TextDirectionEnum $direction,
@@ -103,6 +109,10 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
         return true;
     }
 
+    /**
+     * Delegates to `ScopedOrderingManager::moveWithinScope`: no scope column, global sort order. The ordering engine
+     * joins a caller-owned transaction with a savepoint when one is open, or opens its own.
+     */
     public function moveSortOrder(int $languageId, int $newSortOrder): bool
     {
         LanguageCoreMatchedMutations::fence($this->pdo);
@@ -116,6 +126,10 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
         );
     }
 
+    /**
+     * Next available sort-order position; throws {@see LanguageStorageException} when `sort_order` column capacity is
+     * exhausted.
+     */
     public function getNextSortOrder(): int
     {
         LanguageCoreMatchedMutations::fence($this->pdo);

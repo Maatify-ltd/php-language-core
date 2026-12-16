@@ -25,11 +25,12 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
  * with no package wrapper; native PDO and Host throwables still escape unchanged. A returned next position outside
  * signed INT column capacity raises LanguageStorageException (no previous) after the shared next-position read and
  * before any subsequent write; PHP integer exhaustion inside the shared engine raises OrderingExecutionException
- * first. A move that fails after one of its statements
- * ran is undone on a best-effort basis (its own transaction is rolled back, or the savepoint inside the caller's transaction
- * is rolled back to). Stable Persistence preserves the original throwable when secondary cleanup fails;
- * this does not prove rollback succeeded or the connection is reusable.
- * A server that ended the caller's transaction (deadlock, lock timeout) cannot be undone.
+ * first. A move that fails after one of its statements ran has mandatory settlement (the savepoint inside a caller
+ * transaction is rolled back; outside a caller transaction an owned transaction is rolled back and confirmed as a
+ * mandatory step — that is distinct from the best-effort undo of an ordinary read/write path). Stable Persistence
+ * preserves the original throwable when secondary cleanup fails; this does not prove rollback succeeded or the
+ * connection is reusable. A deadlock or lock timeout that the server uses to end the caller's transaction cannot be
+ * undone by this package; a lock timeout that did not end the caller's transaction is a separate case.
  */
 interface LanguageSettingsRepositoryInterface
 {
@@ -47,12 +48,19 @@ interface LanguageSettingsRepositoryInterface
     public function getByLanguageCode(string $code): ?LanguageSettingsDTO;
 
     /**
-     * Inserts settings or updates direction/icon on the existing row; `true` on success, including a no-op.
-     * `$initialSortOrder` is used only by INSERT; `null` keeps the column default 0. Duplicate updates never change
-     * the stored position, even when an initial position is supplied. A non-null value must fit signed INT
-     * (-2147483648..2147483647), otherwise `LanguageCoreInvalidArgumentException` is raised before SQL.
-     * Implementers must accept this optional fourth parameter; existing three-argument calls remain valid.
-     * An icon over 255 characters or not valid UTF-8 raises `LanguageCoreInvalidArgumentException` before any statement, in every `sql_mode`. The stored language id must fit unsigned INT (0..4294967295); otherwise `LanguageCoreInvalidArgumentException` is raised before SQL. Zero adds no positivity policy here. An unknown id inside that range is rejected by the foreign key (a database error: the `PDOException` in `ERRMODE_EXCEPTION`, a `LanguageStorageException` otherwise).
+     * Inserts settings or updates direction/icon on the existing row. `$initialSortOrder` applies only to INSERT; a
+     * `null` value keeps the column default `0`. Duplicate updates do not change the stored position, even when an
+     * initial position is supplied. A non-null value must fit signed INT (-2147483648..2147483647), otherwise
+     * `LanguageCoreInvalidArgumentException` is raised before SQL. Implementers must accept this optional fourth
+     * parameter; existing three-argument calls remain valid. `$icon` is stored as the raw supplied value; a `null`
+     * stores `NULL`, an empty string stores an empty string (no mapping). An icon over 255 characters or not valid
+     * UTF-8 raises `LanguageCoreInvalidArgumentException` before any statement, in every `sql_mode`. The stored
+     * language id must fit unsigned INT (0..4294967295); otherwise `LanguageCoreInvalidArgumentException` is raised
+     * before SQL. Zero adds no positivity policy here. An unknown id inside that range is rejected by the foreign key
+     * (a database error: the `PDOException` in `ERRMODE_EXCEPTION`, a `LanguageStorageException` otherwise). The PDO
+     * implementation returns `true` on success (including a no-op) or throws — it never returns `false`; an alternate
+     * implementation that returns `false` causes `LanguageUpdateFailedException` in the management service. This method
+     * does not open, commit or roll back a transaction; it runs a single upsert statement.
      */
     public function upsert(
         int $languageId,

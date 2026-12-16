@@ -8,10 +8,10 @@ use Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum;
 use Maatify\Exceptions\Contracts\ErrorCodeInterface;
 
 /**
- * `LanguageManagementService::createLanguage` received no positive id from the repository's `create`. The PDO
- * implementation never returns one (a failed insert raises), so this reaches a caller through another implementation
- * of the contract or through a custom `createBoundary` whose return is non-positive. System category, error code
- * `LANGUAGE_CREATE_FAILED`.
+ * `LanguageManagementService::createLanguage` received a non-positive id from the repository's `create` method, or a
+ * custom `createBoundary` returned anything other than a positive integer. The PDO implementation never returns an
+ * invalid id (a failed INSERT raises instead), so this exception reaches a caller only through another implementation
+ * of the repository contract or a custom boundary. System category, error code `LANGUAGE_CREATE_FAILED`.
  */
 final class LanguageCreateFailedException extends LanguageCoreSystemException
 {

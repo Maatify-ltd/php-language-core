@@ -19,6 +19,7 @@ final class PdoStatements
 {
     private function __construct() {}
 
+    /** Wraps `PDO::prepare`; throws {@see LanguageStorageException} when prepare returns false. */
     public static function prepare(PDO $pdo, string $sql): PDOStatement
     {
         $statement = $pdo->prepare($sql);
@@ -30,6 +31,7 @@ final class PdoStatements
         return $statement;
     }
 
+    /** Wraps `PDO::query` for parameter-free SQL; throws {@see LanguageStorageException} when query returns false. */
     public static function query(PDO $pdo, string $sql): PDOStatement
     {
         $statement = $pdo->query($sql);

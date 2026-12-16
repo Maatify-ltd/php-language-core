@@ -157,6 +157,7 @@ final class LanguageDirectorySql
         return [$conditions === [] ? '' : 'WHERE ' . implode(' AND ', $conditions), $parameters];
     }
 
+    /** The fixed `ORDER BY` clause for the given `LanguageSearchOrderEnum` case. */
     public static function orderBy(LanguageSearchOrderEnum $order): string
     {
         return match ($order) {

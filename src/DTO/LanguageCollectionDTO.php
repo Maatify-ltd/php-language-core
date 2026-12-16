@@ -9,6 +9,12 @@ use ArrayIterator;
 use IteratorAggregate;
 
 /**
+ * An ordered collection holding the full result list as {@see LanguageDTO} items.
+ *
+ * Items are stored and kept in insertion order; the collection is a carrier and performs no filtering, validation or
+ * re-ordering. An empty collection is valid. Iteration and {@see jsonSerialize()} cover the same `$items` list; the
+ * JSON object has the single key `items`.
+ *
  * @implements IteratorAggregate<int, LanguageDTO>
  */
 final readonly class LanguageCollectionDTO implements IteratorAggregate, JsonSerializable

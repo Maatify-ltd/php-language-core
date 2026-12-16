@@ -68,14 +68,15 @@ final readonly class LanguageManagementService
     private const string CODE_FORMAT = '/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/D';
 
     /**
-     * @param (\Closure(callable(): mixed): mixed)|null $createBoundary the transaction boundary of `createLanguage` for a custom composition: it receives the whole registration (the pre-reads, the identity INSERT and the settings upsert) as one callable, calls it once in one transaction on the connection of both repositories, returns exactly that callable's id (after a confirmed owned commit, or still pending inside an ordinary caller-owned transaction it joins, where it settles nothing itself), and lets any failure escape unchanged for its owner to handle. The service does not certify that (it is the composer's obligation, as for `$trustedWork`): it checks only that the result is a positive `int`, not that it equals the callable's id, and refuses anything else with `LanguageCreateFailedException`. Exclusive with `$trustedWork`.
+     * @param (\Closure(callable(): mixed): mixed)|null $createBoundary the transaction boundary of `createLanguage` for a custom composition: it receives the whole registration (the pre-reads, the identity INSERT and the settings upsert) as one callable, calls it once in one transaction on the connection of both repositories, returns exactly that callable's id (after a confirmed owned commit, or still pending inside an ordinary caller-owned transaction it joins, where it settles nothing itself), and lets any failure escape unchanged for its owner to handle. The service does not certify that (it is the composer's obligation, as for `$trustedWork`): it checks only that the result is a positive `int`, not that it equals the callable's id, and refuses anything else with `LanguageCreateFailedException`. Exclusive with `$trustedWork`; providing both throws `InvalidTransactionConfigurationException` immediately in the constructor.
      * @param (\Closure(callable(): mixed): mixed)|null $trustedWork Professional composition only: the Host's trusted
      *     non-participating work boundary, for example `static fn(callable $work): mixed => $owner->hostWork($work)`
      *     with the shared owner of `LanguageCoreMatchedMutations`, called inside the Host's root. The service passes
      *     every raw read and write that is not a matched update (the pre-reads, the creation, the settings upsert)
      *     through it, one call each, and never a matched update (`setActive`, `updateName`, `updateCode`, the fallback
      *     operations), so no participating attempt runs inside the boundary. Basic use passes nothing and the calls
-     *     run directly. The supported Professional boundary is exactly the operations above: `updateLanguageSortOrder` is the Ordering engine's own operation (it writes behind a savepoint inside a caller transaction, which `hostWork` does not allow), so a service composed with this argument refuses it with `InvalidTransactionConfigurationException` before any SQL; run moves on a service built without `$trustedWork`, outside the matched root (its Basic and raw-transaction contract is unchanged).
+     *     run directly. The supported Professional boundary is exactly the operations above: `updateLanguageSortOrder` is the Ordering engine's own operation (it writes behind a savepoint inside a caller transaction, which `hostWork` does not allow), so a service composed with this argument refuses it with `InvalidTransactionConfigurationException` before any SQL; run moves on a service built without `$trustedWork`, outside the matched root (its Basic and raw-transaction contract is unchanged). Exclusive with `$createBoundary`; providing both throws `InvalidTransactionConfigurationException` immediately in the constructor.
+     * @throws InvalidTransactionConfigurationException when both `$trustedWork` and `$createBoundary` are non-null
      */
     public function __construct(
         private LanguageRepositoryInterface $languageRepository,
@@ -120,6 +121,10 @@ final readonly class LanguageManagementService
     }
 
     /**
+     * Dispatches `$work` through `$trustedWork` when it is set, or calls it directly. Called once per dispatch; the
+     * callable's return value or thrown exception is preserved unchanged. No matched update is ever passed through this
+     * boundary; matched operations (`setActive`, `updateName`, `updateCode`, the fallback operations) run directly.
+     *
      * @template TResult
      *
      * @param callable(): TResult $work
@@ -173,6 +178,12 @@ final readonly class LanguageManagementService
         return $languageId;
     }
 
+    /**
+     * Core registration sequence, called by `createLanguage` inside whichever boundary that method chose (createBoundary
+     * or trustedWork). Order: code-duplicate precheck → fallback-existence precheck → next sort position (plain MAX
+     * read) → identity INSERT → settings upsert. Each step runs through `trusted`; a failure at any step escapes to
+     * the caller's boundary.
+     */
     private function registerLanguage(CreateLanguageCommand $command): int
     {
         $code = $command->code;
@@ -271,12 +282,13 @@ final readonly class LanguageManagementService
      * cannot close a cycle between them (see the Package Reference); the link is refused when the chain comes back to
      * the language, and nothing is written.
      *
-     * A storage or unexpected failure of the guarded operation is raised unchanged and may follow a committed write:
-     * a failed lock release is not a rollback. It does not invalidate a translation cache; the Host owns one
-     * reconciliation attempt after a possible write (a failed attempt may leave the cache stale), must not retry, and
-     * must not reuse that connection for further database work. A proven release proves the named lock only, not that
-     * the connection is safe after a failure. The domain
-     * refusals below happen before the guarded write.
+     * Domain refusals (self-link, non-existence of either party) are service prechecks that happen before the guarded
+     * write; a `LanguageNotFoundException` from any precheck read does not retire the connection. A storage or
+     * unexpected failure of the guarded operation itself is raised unchanged and may follow a committed write: a failed
+     * lock release is not a rollback. It does not invalidate a translation cache; the Host owns one reconciliation
+     * attempt after a possible write (a failed attempt may leave the cache stale), must not retry, and must not reuse
+     * that connection for further database work. A proven release proves the named lock only, not that the connection
+     * is safe after a failure. The domain refusals below happen before the guarded write.
      *
      * @throws LanguageInvalidFallbackException when a language is made its own fallback, or the link would close a fallback cycle
      * @throws LanguageNotFoundException when the language or the fallback does not exist

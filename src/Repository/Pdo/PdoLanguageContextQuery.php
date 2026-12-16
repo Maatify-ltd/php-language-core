@@ -42,11 +42,13 @@ final readonly class PdoLanguageContextQuery implements LanguageContextQueryInte
         private PDO $pdo,
     ) {}
 
+    /** Delegates to `contextBy('id', $id)`: queries even when `$id` is below 1, no input fast path. */
     public function getByIdWithContext(int $id): ?LanguageDTO
     {
         return $this->contextBy('id', $id);
     }
 
+    /** Empty code is an input fast path returning `null` without a query; delegates to `contextBy` otherwise. */
     public function getByCodeWithContext(string $code): ?LanguageDTO
     {
         if ($code === '') {
@@ -56,6 +58,7 @@ final readonly class PdoLanguageContextQuery implements LanguageContextQueryInte
         return $this->contextBy('code', $code);
     }
 
+    /** All states ordered settings-less rows last, then by position and `l.id ASC`; complete collection. */
     public function listAllWithContext(): LanguageCollectionDTO
     {
         $stmt = PdoStatements::query($this->pdo, self::SELECT_CONTEXT . self::ORDER_BY_POSITION);

@@ -28,10 +28,11 @@ use Maatify\LanguageCore\DTO\LanguageDTO;
  * an external or unattributed Throwable escapes unchanged. A stored row that cannot be read as a language raises
  * `LanguageStorageException` in every mode. Exact table: the Package Reference, Failure Handling.
  *
- * Every mutator reports whether a target row matched: `true` when the language exists, also when the values did not
- * change; `false` when no language has that id (decided by a settled locking lookup before any UPDATE, through the shared
- * `maatify/php-persistence` matched-mutation owner; see the Package Reference, Matched updates and connection
- * qualification).
+ * The four settled matched mutations (`setActive`, `updateName`, `updateCode`, `clearFallbackLanguage`) report whether
+ * a target row matched: `true` when the language exists, also when the values did not change; `false` when no language
+ * has that id. Each is decided by a settled locking lookup before any UPDATE, through the shared `maatify/php-persistence`
+ * matched-mutation owner; see the Package Reference, Matched updates and connection qualification. `create` returns a
+ * positive int (not a match report). `linkFallbackUnlessCycle` returns a tri-state `?bool`.
  */
 interface LanguageRepositoryInterface
 {
@@ -40,43 +41,55 @@ interface LanguageRepositoryInterface
      * A non-null initial fallback id outside unsigned INT (0..4294967295) raises `LanguageCoreInvalidArgumentException`
      * before SQL; null is unchanged, zero has no additional positivity restriction here, and a missing in-range
      * fallback is still the database's FK error. This input check is separate from the post-insert id check below.
+     *
+     * Duplicate-key classification (PDO implementation): in `ERRMODE_EXCEPTION` the error mode is recorded before the
+     * execute; if the execute throws, the implementation inspects the original `PDOException` for SQLSTATE `23000` and
+     * driver code `1062` (integer or string), confirms with fresh statement errorInfo that the evidence agrees, and
+     * raises `LanguageAlreadyExistsException` with the original exception as its cause; if that inspection or the
+     * confirmation itself throws, the original exception is preserved and rethrown unchanged. In `ERRMODE_SILENT` and
+     * `ERRMODE_WARNING` a failed execute that did not throw classifies the fresh errorInfo from the failed statement.
+     * A Host warning handler's exception propagates unchanged in every mode. No duplicate attribution is attached to
+     * prepare, cursor-close or lastInsertId failures; failed cursor close after a successful INSERT prevents the id
+     * read and raises `LanguageStorageException`. No compensation or replay follows any failure.
+     *
      * An invalid, missing or unrepresentable lastInsertId raises `LanguageStorageException` after the INSERT; the
-     * identity may already exist. No settings write follows that failure in the management service, and the caller
-     * retains transaction ownership: this repository does not roll back, delete the identity or retry.
-     * Raises `LanguageAlreadyExistsException` (previous exception: the driver error) when the code is already taken, in
-     * every error mode; any other database error is raised as described above. An empty name or code, a name over 64
-     * characters, a code over 16 or either not valid UTF-8 raises `LanguageCoreInvalidArgumentException` before any
-     * statement, in every `sql_mode` (a non-strict session would otherwise store it silently cut). This is the
-     * repository's literal-empty boundary rule, not the service's blank-name or code-format rule: no value is trimmed.
+     * identity may already exist in the database. No settings write follows that failure in the management service, and
+     * the caller retains transaction ownership: this repository does not roll back, delete the identity or retry.
+     * An empty name or code, a name over 64 characters, a code over 16 or either not valid UTF-8 raises
+     * `LanguageCoreInvalidArgumentException` before any statement, in every `sql_mode` (a non-strict session would
+     * otherwise store it silently cut). This is the repository's literal-empty boundary rule, not the service's
+     * blank-name or code-format rule: no value is trimmed.
      */
     public function create(string $name, string $code, bool $isActive, ?int $fallbackLanguageId): int;
 
     /**
-     * Returns the language, or `null` when it does not exist.
+     * Returns the language, or `null` when it does not exist. Runs one statement regardless of the id value. The
+     * cursor is closed explicitly on a successful read.
      */
     public function getById(int $id): ?LanguageDTO;
 
     /**
-     * Same as getById() but takes a row lock (`SELECT ... FOR UPDATE`).
-     * Must be called inside a transaction; used to serialize identity
-     * (code) transitions so they never act on a stale code.
+     * Same as `getById()` but takes a row lock (`SELECT ... FOR UPDATE`). Requires a caller-owned transaction; this
+     * method does not open, commit or roll back any transaction. Runs one statement regardless of the id value. The
+     * cursor is closed explicitly on a successful read.
      */
     public function getByIdForUpdate(int $id): ?LanguageDTO;
 
     /**
-     * Returns the language whose code equals the supplied code under the column collation
-     * (`utf8mb4_unicode_ci` in the shipped schema, case-insensitive), or `null` when none matches.
-     * This is equality, not a substring or wildcard lookup. Input is not normalized; the DTO
-     * returns the stored code and its casing, not necessarily the supplied spelling.
+     * Returns the language whose code equals the supplied code under the column collation (`utf8mb4_unicode_ci` in the
+     * shipped schema, case-insensitive), or `null` when none matches. This is equality, not a substring or wildcard
+     * lookup. Input is not normalized; the DTO returns the stored code and its casing, not necessarily the supplied
+     * spelling. Runs one statement regardless of the code value (no fast-path for empty code). The cursor is closed
+     * explicitly on a successful read.
      */
     public function getByCode(string $code): ?LanguageDTO;
 
     /**
-     * Same as getByCode() but takes a row lock (`SELECT ... FOR UPDATE`), with the same code equality.
-     * Must be called inside a transaction the caller owns, as for getByIdForUpdate(); this method opens,
-     * commits or rolls back nothing. A miss returns `null`; any gap or next-key lock the database takes
-     * for a missing code follows the unique code index and the isolation level, and is not claimed to
-     * match the primary-key lookup of getByIdForUpdate().
+     * Same as `getByCode()` but takes a row lock (`SELECT ... FOR UPDATE`), with the same code equality. Requires a
+     * caller-owned transaction; this method does not open, commit or roll back any transaction. Runs one statement
+     * regardless of the code value (no fast-path for empty code). The cursor is closed explicitly on a successful read.
+     * Any gap or next-key lock the database takes for a missing code follows the unique code index and the isolation
+     * level, and is not claimed to match the primary-key lookup of `getByIdForUpdate()`.
      */
     public function getByCodeForUpdate(string $code): ?LanguageDTO;
 

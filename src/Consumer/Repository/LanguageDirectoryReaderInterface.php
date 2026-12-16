@@ -17,9 +17,12 @@ use Maatify\LanguageCore\Exception\LanguageStorageException;
  * Reading a language of any state by id or code belongs to the Management side (`LanguageSearchReaderInterface::getById`
  * and `getByCode`).
  *
- * A lookup that finds nothing returns `null`; an empty code or an id below 1 cannot exist, so it finds nothing without a query. Failures are raised, never returned: with the connection in `ERRMODE_EXCEPTION` a database error is
- * the connection's own `PDOException`, unchanged; otherwise, and for a stored row that cannot be read as a language, it
- * is a `LanguageStorageException` (in `ERRMODE_WARNING` an exception that a Host error handler throws for the `E_WARNING` replaces it). Exact table: the Package Reference, Failure Handling.
+ * A lookup that finds nothing returns `null`. An empty code or an id below 1 is an input fast path that returns `null`
+ * without a query; this is a read contract on the input, not a physical guarantee that the database cannot hold such
+ * a row. Failures are raised, never returned: with the connection in `ERRMODE_EXCEPTION` a database error is the
+ * connection's own `PDOException`, unchanged; otherwise, and for a stored row that cannot be read as a language, it is
+ * a `LanguageStorageException` (in `ERRMODE_WARNING` an exception that a Host error handler throws for the `E_WARNING`
+ * replaces it). Exact table: the Package Reference, Failure Handling.
  */
 interface LanguageDirectoryReaderInterface
 {
@@ -50,8 +53,8 @@ interface LanguageDirectoryReaderInterface
     public function listActive(): array;
 
     /**
-     * The default language: the active language that has no fallback; when several do, the one with the smallest id
-     * (`ORDER BY id ASC`; the Host queries this replaces used `LIMIT 1` without an order). `null` when there is none.
+     * The active language with no fallback that has the lowest id (`ORDER BY id ASC LIMIT 1`). `null` when there is
+     * none.
      *
      * @throws LanguageStorageException
      */

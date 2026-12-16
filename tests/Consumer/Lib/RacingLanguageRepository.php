@@ -47,6 +47,7 @@ final class RacingLanguageRepository implements LanguageRepositoryInterface
         return $this->inner->getByIdForUpdate($id);
     }
 
+    /** Delegates to the inner repository; on the first miss, fires the hook once then clears it. */
     public function getByCode(string $code): ?LanguageDTO
     {
         $found = $this->inner->getByCode($code);

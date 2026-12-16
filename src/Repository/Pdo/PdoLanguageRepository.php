@@ -116,26 +116,31 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
         return $id;
     }
 
+    /** Delegates to `identityBy('id', $id, false)`: queries even when `$id` is below 1, no input fast path. */
     public function getById(int $id): ?LanguageDTO
     {
         return $this->identityBy('id', $id, false);
     }
 
+    /** Locking read; delegates to `identityBy('id', $id, true)`. Queries even when `$id` is below 1. Caller must own the transaction. */
     public function getByIdForUpdate(int $id): ?LanguageDTO
     {
         return $this->identityBy('id', $id, true);
     }
 
+    /** Delegates to `identityBy('code', $code, false)`: queries even when `$code` is empty, no input fast path. */
     public function getByCode(string $code): ?LanguageDTO
     {
         return $this->identityBy('code', $code, false);
     }
 
+    /** Locking read; delegates to `identityBy('code', $code, true)`. Queries even when `$code` is empty. Caller must own the transaction. */
     public function getByCodeForUpdate(string $code): ?LanguageDTO
     {
         return $this->identityBy('code', $code, true);
     }
 
+    /** All languages in every state, ordered by `id ASC`. */
     public function listAll(): LanguageCollectionDTO
     {
         LanguageCoreMatchedMutations::fence($this->pdo);
@@ -150,11 +155,17 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
         return new LanguageCollectionDTO(array_map(LanguageRowMapper::language(...), $rows));
     }
 
+    /** Settled matched mutation on the `is_active` column; `false` when no language row exists for `$id`. */
     public function setActive(int $id, bool $isActive): bool
     {
         return $this->updateLanguage($id, ['is_active' => $isActive ? 1 : 0]);
     }
 
+    /**
+     * Named-lock scope, locking reads and matched UPDATE. `false` when the language row for `$id` does not exist; `null`
+     * when the link would form a cycle; `true` when the matched UPDATE was executed. The lock scope is Basic outside a
+     * Host root, subordinate inside one.
+     */
     public function linkFallbackUnlessCycle(int $id, int $fallbackLanguageId): ?bool
     {
         LanguageColumnLimits::unsignedIdentity('fallback_language_id', $fallbackLanguageId);
@@ -282,11 +293,13 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
             : PdoStatements::integer($row['fallback_language_id'], 'maa_language_core_languages', 1);
     }
 
+    /** Settled matched mutation: sets `fallback_language_id` to `null`; `false` when no row exists for `$languageId`. */
     public function clearFallbackLanguage(int $languageId): bool
     {
         return $this->updateLanguage($languageId, ['fallback_language_id' => null]);
     }
 
+    /** Validates via {@see LanguageColumnLimits::name}, then a settled matched mutation; `false` when no row exists. */
     public function updateName(int $id, string $name): bool
     {
         LanguageColumnLimits::name($name);
@@ -294,6 +307,10 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
         return $this->updateLanguage($id, ['name' => $name]);
     }
 
+    /**
+     * Validates via {@see LanguageColumnLimits::code}, then a matched UPDATE with duplicate-key attribution; `false`
+     * when no row exists; throws {@see LanguageAlreadyExistsException} when the UPDATE raises a verified duplicate.
+     */
     public function updateCode(int $id, string $code): bool
     {
         LanguageColumnLimits::code($code);

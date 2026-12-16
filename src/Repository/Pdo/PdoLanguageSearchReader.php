@@ -29,6 +29,7 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
         private PDO $pdo,
     ) {}
 
+    /** Applies all criteria filters and ordering; returns every match without a declared cap. */
     public function search(LanguageSearchCriteria $criteria): array
     {
         [$where, $parameters] = LanguageDirectorySql::where($criteria);
@@ -48,6 +49,8 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
     }
 
     /**
+     * Pages the same filters as `search` through `PdoPaginator`; the page request controls ordering.
+     *
      * @return PageResultDTO<LanguageDirectoryEntryDTO>
      */
     public function searchPage(LanguageSearchCriteria $criteria, PageRequest $request): PageResultDTO
@@ -70,6 +73,7 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
         );
     }
 
+    /** `id` below 1 is an input fast path returning `null` without a query. */
     public function getById(int $id): ?LanguageDirectoryEntryDTO
     {
         if ($id < 1) {
@@ -79,6 +83,7 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
         return $this->entryBy('id', $id);
     }
 
+    /** Empty code is an input fast path returning `null` without a query. */
     public function getByCode(string $code): ?LanguageDirectoryEntryDTO
     {
         if ($code === '') {
@@ -88,6 +93,7 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
         return $this->entryBy('code', $code);
     }
 
+    /** Applies the criteria's filters; ordering on the criteria is ignored. Throws {@see LanguageStorageException} when the count row is unreadable. */
     public function count(LanguageSearchCriteria $criteria): int
     {
         [$where, $parameters] = LanguageDirectorySql::where($criteria);

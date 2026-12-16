@@ -26,6 +26,7 @@ final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryRead
         private PDO $pdo,
     ) {}
 
+    /** Empty code is an input fast path returning `null` without a query. */
     public function findActiveByCode(string $code): ?LanguageDirectoryEntryDTO
     {
         if ($code === '') {
@@ -35,6 +36,7 @@ final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryRead
         return $this->one(LanguageDirectorySql::SELECT . ' WHERE l.code = :code AND l.is_active = 1 LIMIT 1', ['code' => $code]);
     }
 
+    /** `id` below 1 is an input fast path returning `null` without a query. */
     public function findActiveById(int $id): ?LanguageDirectoryEntryDTO
     {
         if ($id < 1) {
@@ -44,6 +46,7 @@ final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryRead
         return $this->one(LanguageDirectorySql::SELECT . ' WHERE l.id = :id AND l.is_active = 1 LIMIT 1', ['id' => $id]);
     }
 
+    /** Active rows only, ordered by `l.id ASC`. A row without a settings row is included with settings fields `null`. */
     public function listActive(): array
     {
         $statement = PdoStatements::prepare(
@@ -55,6 +58,7 @@ final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryRead
         return array_map(LanguageRowMapper::directoryEntry(...), PdoStatements::allRows($statement));
     }
 
+    /** Lowest-id active row with no fallback: `ORDER BY l.id ASC LIMIT 1`; `null` when no such row exists. */
     public function findDefaultActive(): ?LanguageDirectoryEntryDTO
     {
         return $this->one(
@@ -63,6 +67,10 @@ final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryRead
         );
     }
 
+    /**
+     * Active rows that have a settings row (`INNER JOIN`), ordered by `s.sort_order ASC, l.id ASC`. Rows without a
+     * settings row are excluded. Items are `LanguageDTO`; `direction` and `icon` are populated, `sortOrder` is not carried.
+     */
     public function listActiveForSelect(): LanguageCollectionDTO
     {
         $sql = '
