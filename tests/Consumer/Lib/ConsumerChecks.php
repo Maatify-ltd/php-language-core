@@ -194,6 +194,9 @@ final class ConsumerChecks
     }
 
     /**
+     * Filters platform requirements and Composer API pseudo-packages: `php`, `ext-*`, `lib-*`,
+     * `composer-runtime-api`, and `composer-plugin-api`.
+     *
      * @param array<string, string> $require
      * @return list<string>
      */

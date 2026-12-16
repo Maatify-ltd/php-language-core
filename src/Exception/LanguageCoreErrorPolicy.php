@@ -11,7 +11,13 @@ use Maatify\Exceptions\Contracts\ErrorPolicyInterface;
 use Maatify\Exceptions\Policy\DefaultErrorPolicy;
 
 /**
- * Error policy of the package: checks that a code is used under its category and delegates severity to the default policy.
+ * Error policy of this package: validates code/category pairs for the four mapped categories and delegates severity to
+ * the default policy. Singleton — obtain via {@see instance()}.
+ *
+ * `validate` restricts four categories (CONFLICT, NOT_FOUND, BUSINESS_RULE, SYSTEM); codes used under any other
+ * category pass without restriction. A code that is listed under its category passes silently. A code used under a
+ * mapped category it is not registered for throws {@see LanguageCoreErrorPolicyException}. `severity` delegates to
+ * {@see DefaultErrorPolicy} unconditionally.
  */
 final class LanguageCoreErrorPolicy implements ErrorPolicyInterface
 {
@@ -24,6 +30,7 @@ final class LanguageCoreErrorPolicy implements ErrorPolicyInterface
         return self::$instance ??= new self();
     }
 
+    /** For the four mapped categories rejects a code not in the allowed set with {@see LanguageCoreErrorPolicyException}; other categories are unrestricted by this policy. */
     public function validate(
         ErrorCodeInterface $code,
         ErrorCategoryInterface $category,
@@ -45,6 +52,7 @@ final class LanguageCoreErrorPolicy implements ErrorPolicyInterface
         }
     }
 
+    /** Delegates category severity unchanged to {@see DefaultErrorPolicy}. */
     public function severity(ErrorCategoryInterface $category): int
     {
         return DefaultErrorPolicy::default()->severity($category);

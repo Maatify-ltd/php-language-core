@@ -18,7 +18,12 @@ use Maatify\PhpPersistence\Pagination\Enum\SortDirectionEnum;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
 
-/** Public whole-set/count/page reads agree for large inputs on native/emulated connections, without duplicate rows. */
+/**
+ * Large-input contract for `PdoLanguageSearchReader` search/count/searchPage (shared `PdoPaginator`). Id-list
+ * success tests cover all three PDO error modes on native and emulated connections; code-list success tests cover
+ * `ERRMODE_EXCEPTION` on native and emulated connections only (via `prepareModes`). Duplicate rows are forbidden.
+ * The failure path covers every error mode independently.
+ */
 final class LargeIdListReadContractIntegrationTest extends MariaDbTestCase
 {
     /** @return array<string, array{bool, int}> */
@@ -100,7 +105,7 @@ final class LargeIdListReadContractIntegrationTest extends MariaDbTestCase
         }
     }
 
-    /** Successful reads do not depend on the error mode; the failure path below keeps every error mode. */
+    /** Runs in `ERRMODE_EXCEPTION` only on native and emulated prepared-statement connections (`prepareModes`). */
     #[DataProvider('prepareModes')]
     public function test_large_code_lists_keep_equality_counts_filters_order_pages_and_connection_state(bool $emulated): void
     {

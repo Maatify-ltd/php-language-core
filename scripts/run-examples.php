@@ -40,11 +40,11 @@ $dropTables = static function () use ($pdo): void {
     $pdo->exec('DROP TABLE IF EXISTS `maa_language_core_languages`');
 };
 
-/** Affirmative evidence only: the process list of an independent probe shows no session of this user besides the fixture connection (excluded by identity) and the probe itself; bounded, nothing coerced. */
 $fixtureSession = IntegrationDatabase::integer($pdo, 'SELECT CONNECTION_ID()');
 // The sessions of this user that exist before any example ran belong to their own owners and are excluded by identity.
 $baseline = array_map(IntegrationDatabase::toInt(...), array_column(IntegrationDatabase::rows($pdo, 'SELECT id FROM information_schema.processlist WHERE user = SUBSTRING_INDEX(USER(), \'@\', 1)'), 'id'));
 $baseline[] = $fixtureSession;
+/** Affirmative evidence only: an independent probe's process-list count excludes the baseline sessions, the fixture session, and the probe itself (`CONNECTION_ID()`); bounded at 100 attempts; returns true only on the exact integer 0 or the string '0', false on probe failure or exhaustion (fail-closed). The independent probe connection is established outside try and can throw; no cleanup authority is implied. */
 $otherSessionsGone = static function () use ($baseline): bool {
     $probe = IntegrationDatabase::another();
     for ($attempt = 0; $attempt < 100; ++$attempt) {

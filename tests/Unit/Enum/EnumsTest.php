@@ -12,8 +12,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The package enums (Unit): the stored/serialized values are a contract (they are the column values and the error
- * codes other systems read).
+ * Pins all three package enums: the `LanguageCoreErrorCodeEnum` case names and serialized values that other systems
+ * read; the `TextDirectionEnum` column-value and round-trip assertions; and the `LanguageSearchOrderEnum` documented
+ * case set. Each enum has its own test method.
  */
 final class EnumsTest extends TestCase
 {
@@ -45,8 +46,8 @@ final class EnumsTest extends TestCase
 
     /**
      * The PascalCase case names (PER Coding Style 3.1 section 9) must never change a stored or serialized value: this
-     * pins every case of the two public enums to its exact string, so a rename of a case can only pass this test if the
-     * wire and column value stayed the same.
+     * pins every case of `LanguageCoreErrorCodeEnum` to its exact string, so a rename of a case can only pass this
+     * test if the wire and column value stayed the same.
      */
     public function test_the_error_code_case_names_are_pascal_case_and_every_value_is_pinned(): void
     {

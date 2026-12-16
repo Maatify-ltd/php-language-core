@@ -9,9 +9,9 @@ use PDO;
 use PDOStatement;
 
 /**
- * Statement helpers shared by the PDO repositories: on a connection that does not throw, a statement that cannot be
- * prepared or run raises `LanguageStorageException` instead of being reported through a return value (on a connection
- * in `ERRMODE_EXCEPTION` the `PDOException` propagates).
+ * Statement helpers shared by the PDO repositories. Common rule: a thrown native or Host throwable propagates
+ * unchanged; a returned failure raises `LanguageStorageException` with a diagnostic previous only when the driver
+ * reports usable `errorInfo`.
  *
  * @internal
  */
@@ -19,6 +19,10 @@ final class PdoStatements
 {
     private function __construct() {}
 
+    /**
+     * Wraps `PDO::prepare`. Applies the common rule: thrown propagates unchanged; `false` raises
+     * `LanguageStorageException` with a diagnostic previous from `PDO::errorInfo` when usable.
+     */
     public static function prepare(PDO $pdo, string $sql): PDOStatement
     {
         $statement = $pdo->prepare($sql);
@@ -30,6 +34,10 @@ final class PdoStatements
         return $statement;
     }
 
+    /**
+     * Wraps `PDO::query` for parameter-free SQL. Applies the common rule: thrown propagates unchanged; `false` raises
+     * `LanguageStorageException` with a diagnostic previous from `PDO::errorInfo` when usable.
+     */
     public static function query(PDO $pdo, string $sql): PDOStatement
     {
         $statement = $pdo->query($sql);
@@ -42,6 +50,10 @@ final class PdoStatements
     }
 
     /**
+     * Executes the statement and raises `LanguageStorageException` on a false return; a thrown `PDOException` or Host
+     * warning handler throwable propagates unchanged (the caller decides its classification). Does not classify
+     * duplicate-key failures; callers that need that classification handle the false return themselves.
+     *
      * @param array<string, scalar|null> $parameters
      */
     public static function execute(PDOStatement $statement, array $parameters = []): void
@@ -65,9 +77,11 @@ final class PdoStatements
     }
 
     /**
-     * The driver's error of a failed statement as a `PDOException` (to travel as the previous exception), or `null`
-     * when the driver reported none. Used by callers that read `errorInfo` directly (the false-return path in silent
-     * and warning modes) rather than catching a thrown exception.
+     * A diagnostic `PDOException` built from usable `errorInfo` (a string SQLSTATE and a numeric driver code) to
+     * travel as the previous exception; `null` when the driver reports no usable pair. The constructed exception
+     * carries the SQLSTATE and the driver code cast to `int` — it was not thrown by the driver and is a diagnostic
+     * carrier only, not a strict duplicate predicate. Used by callers that read `errorInfo` directly (the false-return
+     * path in silent and warning modes).
      *
      * @param array<array-key, mixed> $errorInfo
      */
@@ -84,8 +98,10 @@ final class PdoStatements
     }
 
     /**
-     * A stored integer column read exactly: an int, or a string in canonical integer form (no sign other than a
-     * leading minus, no leading zeros, no decimals, no exponent, no spaces), at least `$minimum`.
+     * A stored integer column read exactly: a PHP `int`, or a decimal string in canonical form (optional leading
+     * minus, no leading zeros, no decimal point, no exponent, no spaces) whose integer roundtrip (`(string)(int)`)
+     * matches, at least `$minimum`. Raises `LanguageStorageException` when the value is not representable or is below
+     * `$minimum`.
      *
      * @throws LanguageStorageException
      */
@@ -155,8 +171,8 @@ final class PdoStatements
     }
 
     /**
-     * A stored `TINYINT(1)` flag as a bool. The column has no `CHECK`, so only 0 and 1 (as an int, a numeric string or a
-     * bool) are accepted; any other value is a row that cannot be read.
+     * A stored `TINYINT(1)` flag as a bool: accepts exactly `true`, `1` (int), or `'1'` (string) for `true`, and
+     * `false`, `0` (int), or `'0'` (string) for `false`. Any other value raises `LanguageStorageException`.
      *
      * @throws LanguageStorageException
      */
@@ -174,8 +190,8 @@ final class PdoStatements
     }
 
     /**
-     * Confirms the end of a statement's cursor: a `closeCursor()` that returns `false` is a failure, never a result. Trusted
-     * `hostWork` and every participating raw operation must leave no open cursor and must raise a failed close.
+     * Confirms the end of a statement's cursor: `false` raises `LanguageStorageException` without a previous; a thrown
+     * failure propagates unchanged. Helpers do not require all readers to call close.
      *
      * @throws LanguageStorageException
      */
@@ -186,6 +202,7 @@ final class PdoStatements
         }
     }
 
+    /** `null`, empty or `'00000'` is a normal end; any other returned SQLSTATE raises `LanguageStorageException` without a previous. */
     private static function assertNoReadError(PDOStatement $statement): void
     {
         $code = $statement->errorCode();

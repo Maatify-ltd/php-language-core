@@ -20,15 +20,16 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Throwable;
 
 /**
- * The sort-order operations (`getNextSortOrder`, `moveSortOrder`) and `createLanguage` through the service in every PDO error mode (H11). `maatify/php-persistence`
- * rc.2 checks every statement of its Ordering operations and raises its own execution exception where a connection
- * that does not throw reports a failure through a return value, so the package no longer refuses such a connection.
- * Failures are real here (another connection holds a write lock, or a check constraint rejects one statement after another
- * statement of the same move already ran), never mocked.
+ * The sort-order operations (`getNextSortOrder`, `moveSortOrder`) and `createLanguage` through the service in every
+ * PDO error mode. `maatify/php-persistence` Stable checks every statement of its Ordering operations and raises its
+ * own execution exception where a connection that does not throw reports a failure through a return value.
+ * Failures are real here (another connection holds a write lock, or a check constraint rejects one statement after
+ * another statement of the same move already ran), never mocked. `createLanguage` failure tests cover all three error
+ * modes; sort-order operation coverage depends on the sub-test.
  *
- * In `ERRMODE_EXCEPTION` the connection's `PDOException` reaches the caller unchanged; in `ERRMODE_SILENT` and
- * `ERRMODE_WARNING` the library's own execution exception propagates directly (no driver error is invented: the library
- * does not expose one, and the package no longer wraps it in a `LanguageStorageException`).
+ * In `ERRMODE_EXCEPTION` the connection's own `PDOException` type is asserted at the caller; in `ERRMODE_SILENT` and
+ * the suppressed-warning test the shared `OrderingExecutionException` type is asserted directly (no package wrapper);
+ * the independent throwing-handler test asserts `ErrorException` type.
  */
 final class LanguageCoreOrderingErrorModeIntegrationTest extends MariaDbTestCase
 {

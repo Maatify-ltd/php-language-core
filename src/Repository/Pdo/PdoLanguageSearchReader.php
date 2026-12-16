@@ -16,9 +16,11 @@ use Maatify\PhpPersistence\Pagination\Repository\PdoPaginator;
 use PDO;
 
 /**
- * PDO implementation of `LanguageSearchReaderInterface` and `LanguageSearchPageReaderInterface`. The filters and orders are SQL, so the collation of the
- * columns decides what a fragment matches; `search` returns every match (the registry has no declared maximum)
- * and `searchPage` pages the same filters through `maatify/php-persistence`'s `PdoPaginator`.
+ * PDO implementation of `LanguageSearchReaderInterface` and `LanguageSearchPageReaderInterface`. Filters and orders
+ * are SQL; column collation decides what a fragment matches. `search` returns every match with no cap imposed by this
+ * package; `searchPage` pages the same filters through `maatify/php-persistence`'s `PdoPaginator`. This reader does
+ * not consult the matched-mutation retirement fence; the Host owns the connection. See the interfaces for result and
+ * failure contracts.
  */
 final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInterface, LanguageSearchPageReaderInterface
 {
@@ -29,6 +31,7 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
         private PDO $pdo,
     ) {}
 
+    /** Applies all criteria filters and ordering; returns every match without a declared cap. */
     public function search(LanguageSearchCriteria $criteria): array
     {
         [$where, $parameters] = LanguageDirectorySql::where($criteria);
@@ -48,6 +51,9 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
     }
 
     /**
+     * Pages the same filters as `search` through `PdoPaginator`; the page request controls ordering. No snapshot
+     * guaranteed. Actual shared/native/Host/mapper failures: see `LanguageSearchPageReaderInterface`.
+     *
      * @return PageResultDTO<LanguageDirectoryEntryDTO>
      */
     public function searchPage(LanguageSearchCriteria $criteria, PageRequest $request): PageResultDTO
@@ -70,6 +76,7 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
         );
     }
 
+    /** Any state, optional settings (LEFT JOIN); `null` on no match. `id` below 1 is an input fast path (no query). */
     public function getById(int $id): ?LanguageDirectoryEntryDTO
     {
         if ($id < 1) {
@@ -79,6 +86,7 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
         return $this->entryBy('id', $id);
     }
 
+    /** Any state, optional settings (LEFT JOIN); `null` on no match or empty input (fast path, no query). Code equality under column collation. */
     public function getByCode(string $code): ?LanguageDirectoryEntryDTO
     {
         if ($code === '') {
@@ -88,6 +96,7 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
         return $this->entryBy('code', $code);
     }
 
+    /** Applies the criteria's filters; ordering on the criteria is ignored. Throws {@see LanguageStorageException} when the count row is unreadable. */
     public function count(LanguageSearchCriteria $criteria): int
     {
         [$where, $parameters] = LanguageDirectorySql::where($criteria);

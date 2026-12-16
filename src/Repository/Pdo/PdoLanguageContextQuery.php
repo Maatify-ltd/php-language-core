@@ -10,7 +10,10 @@ use Maatify\LanguageCore\DTO\LanguageDTO;
 use PDO;
 
 /**
- * PDO implementation of `LanguageContextQueryInterface` (`maa_language_core_languages` joined with `maa_language_core_language_settings`).
+ * PDO implementation of `LanguageContextQueryInterface`. Queries `maa_language_core_languages` LEFT-joined with
+ * `maa_language_core_language_settings`; returns any-state languages with optional joined settings. This reader does
+ * not consult the matched-mutation retirement fence; the Host owns the connection. See the interface for result and
+ * failure contracts.
  */
 final readonly class PdoLanguageContextQuery implements LanguageContextQueryInterface
 {
@@ -42,11 +45,13 @@ final readonly class PdoLanguageContextQuery implements LanguageContextQueryInte
         private PDO $pdo,
     ) {}
 
+    /** Any state, optional settings (LEFT JOIN); `null` on no match. No input fast path: queries even when `$id` is below 1. */
     public function getByIdWithContext(int $id): ?LanguageDTO
     {
         return $this->contextBy('id', $id);
     }
 
+    /** Any state, optional settings (LEFT JOIN); `null` on no match or empty input (fast path, no query). */
     public function getByCodeWithContext(string $code): ?LanguageDTO
     {
         if ($code === '') {
@@ -56,6 +61,7 @@ final readonly class PdoLanguageContextQuery implements LanguageContextQueryInte
         return $this->contextBy('code', $code);
     }
 
+    /** All states ordered settings-less rows last, then by position and `l.id ASC`; complete collection. */
     public function listAllWithContext(): LanguageCollectionDTO
     {
         $stmt = PdoStatements::query($this->pdo, self::SELECT_CONTEXT . self::ORDER_BY_POSITION);

@@ -42,6 +42,7 @@ use Maatify\PhpPersistence\Ordering\Exception\OrderingExecutionException;
 // tables, so it must first prove the connection is the disposable instance of this run created by
 // scripts/with-integration-db.sh: loopback host, fixed database and user, and the per-run marker database
 // `maatify_it_<token>`.
+/** Writes the reason to STDERR and exits with code 2 without returning. */
 function refuse(string $reason): never
 {
     fwrite(STDERR, 'Refusing to run the consumer harness: ' . $reason . '.' . PHP_EOL);
@@ -158,6 +159,7 @@ function failClosed(string $message): never
  */
 final class HarnessFailure extends RuntimeException {}
 
+/** Throws `HarnessFailure` unconditionally; inside a retained root the root's own handler owns the failure. */
 function fail(string $message): never
 {
     throw new HarnessFailure($message);
@@ -168,8 +170,9 @@ set_exception_handler(static function (Throwable $unexpected): never {
 });
 
 /**
- * Runs a retained root and reads its own receipt on return and on throw. On an unexpected throw the receipt is reported and
- * the harness fails closed at once (the connection is never reused); `$allowed` is the one throw the scenario expects.
+ * Runs a retained root and reads the receipt only on an unexpected throw, then fails closed (the connection is never
+ * reused); `$allowed` is the one expected throw and does not trigger a receipt read. The caller checks the natural
+ * and expected-throw receipt separately; no implicit handback is assumed.
  */
 function runRoot(PdoBoundMatchedMutationTransaction $root, callable $unit, ?Throwable $allowed = null): void
 {
@@ -185,6 +188,7 @@ function runRoot(PdoBoundMatchedMutationTransaction $root, callable $unit, ?Thro
     }
 }
 
+/** Calls `fail` with `$message` when `$condition` is false; a no-op when it is true. */
 function check(bool $condition, string $message): void
 {
     if (!$condition) {
@@ -193,9 +197,9 @@ function check(bool $condition, string $message): void
 }
 
 /**
- * The number a single-value query returns (a count). It is also trusted-work code of a root (`hostWork`), so it follows that
- * contract: a failed query, a missing or non-integer value and a cursor that is not confirmed closed all THROW (the root
- * then reports its own receipt), and nothing follows a failed read.
+ * The number a single-value query returns. Accepts any PHP `int` or a canonical non-negative decimal string cast to
+ * `int`; confirms cursor close. No integer round-trip guarantee. A failed query, a missing/non-castable value or an
+ * unconfirmed close all throw.
  */
 function count_of(PDO $pdo, string $sql): int
 {
@@ -237,7 +241,12 @@ function entry(PdoLanguageSearchReader $search, int $id): LanguageDirectoryEntry
     return $search->getById($id) ?? fail('the language ' . $id . ' is missing');
 }
 
-/** @param class-string<Throwable> $expected */
+/**
+ * Asserts that `$action` throws an instance of `$expected`; rethrows `HarnessFailure` from within the action
+ * unchanged; calls `fail()` if nothing is thrown or the thrown type does not match.
+ *
+ * @param class-string<Throwable> $expected
+ */
 function throws(string $expected, callable $action, string $message): Throwable
 {
     try {
@@ -293,6 +302,7 @@ check(is_file($schema), 'schema/schema.language_core.sql is not shipped in the i
 
 const TABLES = ['maa_language_core_language_settings', 'maa_language_core_languages'];
 
+/** Drops the two package tables in dependency order using `DROP TABLE IF EXISTS`; on the guarded disposable fixture only; the caller must establish cleanup authority. */
 function dropTables(PDO $pdo): void
 {
     foreach (TABLES as $table) {

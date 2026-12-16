@@ -7,8 +7,15 @@ namespace Maatify\LanguageCore\DTO;
 use JsonSerializable;
 
 /**
- * A language. `icon` and `direction` are filled only when the settings row is joined; `direction` is the raw `ltr` or
- * `rtl` string. `createdAt` is the database timestamp text; `updatedAt` is `null` until the first update.
+ * A language record, optionally carrying settings context. Identity-only reads (such as `LanguageRepositoryInterface`)
+ * populate `icon` and `direction` as `null`; joined reads (`LanguageContextQueryInterface` and `listActiveForSelect`)
+ * populate them from the settings row. The mapper normalises an empty `icon` to `null` in this DTO; `direction` is the
+ * raw `ltr` or `rtl` string when present.
+ *
+ * The constructor holds the passed values and applies no validation or normalization; it may carry arbitrary values
+ * permitted by its signature. In mapped reads: `createdAt` is the database timestamp text; `updatedAt` is `null`
+ * until the first update and carries no promise that a no-op update changes it; `fallbackLanguageId` is `null` when
+ * no fallback is configured.
  */
 final readonly class LanguageDTO implements JsonSerializable
 {

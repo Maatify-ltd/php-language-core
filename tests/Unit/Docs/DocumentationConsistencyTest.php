@@ -10,10 +10,11 @@ use ReflectionClass;
 use ReflectionMethod;
 
 /**
- * Mechanical checks that the supporting documents agree with the code (W6e): ARCHITECTURE and DATABASE do not restate
- * what the schema file and the Package Reference own, every type the code declares is named where the documents
- * inventory it, the CI statements match the workflow, the source DocBlock coverage of register row 31 holds, and the
- * register states a reason for every row that is still open.
+ * Mechanical checks that the supporting documents agree with the code: local structure, relative link/anchor and
+ * selected phrase checks; Reflection presence of type/selected constructor docs, not semantic sufficiency. Verifies
+ * that ARCHITECTURE and DATABASE do not restate what the schema file and the Package Reference own, every declared
+ * type is inventoried in the documents, CI statements match the workflow, DocBlock coverage of the conformance
+ * register holds, and every open register row states a reason.
  */
 final class DocumentationConsistencyTest extends TestCase
 {
@@ -179,7 +180,7 @@ final class DocumentationConsistencyTest extends TestCase
 
     /**
      * `UNIQUE(language_id)` forbids a second settings row; it does not require a first one, and the code treats the row
-     * as optional (`LEFT JOIN`, `hasSettings()`). The two documents must not say "exactly one" (issue #1106).
+     * as optional (`LEFT JOIN`, `hasSettings()`). The two documents must not say "exactly one".
      */
     public function testTheSettingsRowIsDocumentedAsOptionalNotAsExactlyOnePerLanguage(): void
     {

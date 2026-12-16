@@ -15,7 +15,8 @@ use PDO;
 /**
  * PDO implementation of the Consumer contract `LanguageDirectoryReaderInterface` (`maa_language_core_languages` joined
  * with its `maa_language_core_language_settings` row; `LEFT JOIN` for the entry reads, `INNER JOIN` for
- * `listActiveForSelect`).
+ * `listActiveForSelect`; active rows only). This reader does not consult the matched-mutation retirement fence; the
+ * Host owns the connection.
  */
 final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryReaderInterface
 {
@@ -26,6 +27,7 @@ final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryRead
         private PDO $pdo,
     ) {}
 
+    /** Active rows only (WHERE `is_active = 1`), optional settings (LEFT JOIN), code equality under column collation. `null` on no match or empty input (fast path, no query). */
     public function findActiveByCode(string $code): ?LanguageDirectoryEntryDTO
     {
         if ($code === '') {
@@ -35,6 +37,7 @@ final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryRead
         return $this->one(LanguageDirectorySql::SELECT . ' WHERE l.code = :code AND l.is_active = 1 LIMIT 1', ['code' => $code]);
     }
 
+    /** Active rows only (WHERE `is_active = 1`), optional settings (LEFT JOIN). `null` on no match; id below 1 is an input fast path (no query). */
     public function findActiveById(int $id): ?LanguageDirectoryEntryDTO
     {
         if ($id < 1) {
@@ -44,6 +47,7 @@ final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryRead
         return $this->one(LanguageDirectorySql::SELECT . ' WHERE l.id = :id AND l.is_active = 1 LIMIT 1', ['id' => $id]);
     }
 
+    /** Active rows only, ordered by `l.id ASC`. A row without a settings row is included with settings fields `null`. */
     public function listActive(): array
     {
         $statement = PdoStatements::prepare(
@@ -55,6 +59,7 @@ final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryRead
         return array_map(LanguageRowMapper::directoryEntry(...), PdoStatements::allRows($statement));
     }
 
+    /** Lowest-id active row with no fallback: `ORDER BY l.id ASC LIMIT 1`; `null` when no such row exists. */
     public function findDefaultActive(): ?LanguageDirectoryEntryDTO
     {
         return $this->one(
@@ -63,6 +68,12 @@ final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryRead
         );
     }
 
+    /**
+     * Active rows that have a settings row (`INNER JOIN`), ordered by `s.sort_order ASC, l.id ASC`. Rows without a
+     * settings row are excluded. Items are `LanguageDTO`; `direction` is populated from the settings row; `icon` may be
+     * `null` when the settings row stores no icon or an empty icon (the mapper normalises empty to `null`); `sortOrder`
+     * is not carried.
+     */
     public function listActiveForSelect(): LanguageCollectionDTO
     {
         $sql = '

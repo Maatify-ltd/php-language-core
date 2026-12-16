@@ -22,7 +22,12 @@ use Maatify\LanguageCore\Repository\LanguageColumnLimits;
 use PDO;
 
 /**
- * PDO implementation of `LanguageSettingsRepositoryInterface` on table `maa_language_core_language_settings`; see the interface for the result of each operation.
+ * PDO implementation of `LanguageSettingsRepositoryInterface` on table `maa_language_core_language_settings`. Raw
+ * reads and upsert check close and own no transaction; the empty-code fast path runs after the fence; upsert returns
+ * `true` including on a no-op. The sort-order move uses `ScopedOrderingManager` with a caller-transaction savepoint
+ * for the mutation window; an initial locking-read miss precedes the savepoint. Next sort order: plain unlocked
+ * `MAX+1` or `1` on an empty table; a next position outside signed INT capacity raises `LanguageStorageException`
+ * with no previous; shared PHP integer exhaustion raises `OrderingExecutionException` first.
  */
 final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRepositoryInterface
 {
@@ -39,6 +44,7 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
         $this->ordering = $ordering ?? new ScopedOrderingManager();
     }
 
+    /** Settings row by `language_id`; `null` when no settings row exists. */
     public function getByLanguageId(int $languageId): ?LanguageSettingsDTO
     {
         LanguageCoreMatchedMutations::fence($this->pdo);
@@ -52,6 +58,7 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
         );
     }
 
+    /** Empty code is an input fast path returning `null` without a query. Settings via `INNER JOIN`; `null` when no match. */
     public function getByLanguageCode(string $code): ?LanguageSettingsDTO
     {
         LanguageCoreMatchedMutations::fence($this->pdo);
@@ -70,6 +77,10 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
         );
     }
 
+    /**
+     * `INSERT … ON DUPLICATE KEY UPDATE direction, icon` — `sort_order` is not changed on an update; `initialSortOrder`
+     * applies only on INSERT (`null` uses column DEFAULT). `icon` is stored as-is. Always `true` on success; throws on failure.
+     */
     public function upsert(
         int $languageId,
         TextDirectionEnum $direction,
@@ -103,6 +114,12 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
         return true;
     }
 
+    /**
+     * Delegates to `ScopedOrderingManager::moveWithinScope`: no scope column, global sort order. An initial
+     * locking-read miss before the savepoint returns `false` (no settings row); the ordering engine joins a
+     * caller-owned transaction with a savepoint for the mutation window when one is open, or opens its own. `true` on
+     * a completed move and on a no-op (already at the target position).
+     */
     public function moveSortOrder(int $languageId, int $newSortOrder): bool
     {
         LanguageCoreMatchedMutations::fence($this->pdo);
@@ -116,6 +133,10 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
         );
     }
 
+    /**
+     * Next available sort-order position; throws {@see LanguageStorageException} when `sort_order` column capacity is
+     * exhausted.
+     */
     public function getNextSortOrder(): int
     {
         LanguageCoreMatchedMutations::fence($this->pdo);

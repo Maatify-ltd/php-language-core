@@ -13,10 +13,9 @@ use RecursiveIteratorIterator;
  * Schema file contract of LanguageCore (Package Building §6), checked without a database (Unit): the Package owns
  * exactly two `maa_language_core_` tables, each with `PRIMARY KEY (id)`, a COMMENT on every column, the policies in
  * the SQL header and no reference to a Host table, and its SQL never touches an unprefixed table. This test reads the
- * schema file only. `SchemaAppliedToDatabaseIntegrationTest` separately applies it to a real MySQL/MariaDB database
- * and reads `information_schema` to verify the resulting columns, collation, primary/unique keys, foreign keys and
- * ON DELETE actions. The Host half of the former single test (no Host SQL names a legacy table)
- * stays in `tests/admin/Unit/LanguageCore/LanguageCoreSchemaContractTest`.
+ * schema file and source SQL. `SchemaAppliedToDatabaseIntegrationTest` separately applies the schema to a real
+ * MySQL/MariaDB database and reads `information_schema` to verify the resulting columns, collation, primary/unique
+ * keys, foreign keys and ON DELETE actions.
  */
 final class SchemaFileContractTest extends TestCase
 {

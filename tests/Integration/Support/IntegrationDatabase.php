@@ -10,8 +10,11 @@ use Pdo\Mysql;
 use RuntimeException;
 
 /**
- * Opens the Integration connections, but only to a database proven disposable. A connection is in
- * `ERRMODE_EXCEPTION`, the recommended mode, unless the test asks for another one: the package supports every PDO error mode.
+ * Opens the Integration connections, but only to a database proven disposable. `connect()` runs the disposability
+ * guard; additional connections (including the information-schema connection) rely on `connect()` having run first.
+ * The fixture schema connection allows multi-statements; workload connections do not. `installSchema()` requires
+ * `connect()` to have already run on the same test. A connection is in `ERRMODE_EXCEPTION`, the recommended mode,
+ * unless the test asks for another one: the package supports every PDO error mode.
  */
 final class IntegrationDatabase
 {
@@ -79,7 +82,10 @@ final class IntegrationDatabase
         return self::open($dsn, self::requiredEnv('LANGUAGE_CORE_INTEGRATION_DB_USER'), $errorMode);
     }
 
-    /** The first column of the first row of a query on the given connection; a failed query is an error. */
+    /**
+     * The first column of the first row of a query on the given connection via `fetchColumn`; `false` when no row
+     * exists or when the fetch itself failed without throwing. A failed query is an error.
+     */
     public static function scalar(PDO $pdo, string $sql): mixed
     {
         $statement = $pdo->query($sql);
@@ -128,7 +134,7 @@ final class IntegrationDatabase
         return $rows;
     }
 
-    /** A database value that must be an integer (or its decimal text). */
+    /** A database value as an integer: accepts the native integer type or a decimal string matching `/^-?\d+$/` (not a roundtrip-validated integer string). */
     public static function toInt(mixed $value): int
     {
         if (is_int($value) || (is_string($value) && preg_match('/^-?\d+$/', $value) === 1)) {
@@ -138,7 +144,7 @@ final class IntegrationDatabase
         throw new RuntimeException('Not an integer value: ' . get_debug_type($value));
     }
 
-    /** The driver error code of a PDOException (`errorInfo[1]`), or 0 when it carries none. */
+    /** The driver error code of a PDOException (`errorInfo[1]`) when it is an int; `0` when errorInfo[1] is absent or not an int. */
     public static function driverCode(\PDOException $e): int
     {
         $code = $e->errorInfo[1] ?? null;

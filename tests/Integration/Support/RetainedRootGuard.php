@@ -81,9 +81,8 @@ final class RetainedRootGuard
     }
 
     /**
-     * The conservative teardown policy, whether the test exits by success or by failure: every REGISTERED workload session
-     * must be disposed of and its end confirmed before the destructive cleanup. With nothing registered no workload ever
-     * started, so there is nothing to prove.
+     * Marks the handback as unconfirmed when sessions are registered (cleanup then requires confirmed session ends);
+     * a no-op when no sessions are registered (no workload ever started). Does not roll back or touch the connection.
      */
     public function requireEndEvidence(): void
     {
@@ -92,6 +91,10 @@ final class RetainedRootGuard
         }
     }
 
+    /**
+     * Records an unconfirmed handback. The unconfirmed flag is sticky: a later confirmed handback does not clear it.
+     * Call on every return and throw of `run()`.
+     */
     public function noteHandback(bool $confirmed): void
     {
         if (!$confirmed) {
@@ -100,8 +103,9 @@ final class RetainedRootGuard
     }
 
     /**
-     * Whether the destructive fixture cleanup may run: always after a confirmed handback; after an unconfirmed one only once
-     * every registered workload session is affirmatively gone.
+     * Returns `true` when both the unconfirmed flag is not set and every registered identity is a positive integer
+     * (an empty registry qualifies). An unknown identity always blocks, regardless of the handback flag. Otherwise
+     * requires the probe to confirm every registered session is gone.
      */
     public function cleanupPermitted(): bool
     {

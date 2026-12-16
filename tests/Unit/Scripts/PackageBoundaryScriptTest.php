@@ -8,10 +8,10 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * `Modules/LanguageCore/scripts/verify-package-boundary.php` accepts canonical responsibility directories and rejects
- * the DI, HTTP message, container and Slim references and unknown top-level directories in src,
- * plus explicit Host symbols in src, tests and examples. Comments and fixture strings are not dependencies.
- * Each case runs a copy of the script over a throwaway package tree.
+ * `scripts/verify-package-boundary.php` from the repository root accepts canonical responsibility directories and
+ * rejects the DI, HTTP message, container and Slim references and unknown top-level directories in src, plus explicit
+ * Host symbols in src, tests and examples. Comments and fixture strings are not dependencies. Each case runs a copy of
+ * the script over a throwaway package tree.
  */
 final class PackageBoundaryScriptTest extends TestCase
 {

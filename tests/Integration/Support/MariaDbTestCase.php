@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
 /**
- * Base class of the tests that run against the real MariaDB service provisioned by `scripts/with-integration-db.sh`.
+ * Base class of the tests that run against the real MySQL or MariaDB service provisioned by `scripts/with-integration-db.sh`.
  *
  * The connection comes from Integration-scoped variables only (`LANGUAGE_CORE_INTEGRATION_DB_*`); a missing variable
  * fails the test, there is no silent skip. The connection is refused unless it is proven to be the disposable instance

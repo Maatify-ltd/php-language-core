@@ -16,8 +16,11 @@ use PDO;
 use WeakMap;
 
 /**
- * The one `maatify/php-persistence` matched-mutation owner of a qualified connection, shared by every repository of
- * this package on that connection (the persistence library allows a single live registration per `PDO`).
+ * The one `maatify/php-persistence` matched-mutation owner of a qualified connection, used by the identity
+ * repository's matched updates (four ordinary settled changes plus the guarded fallback link); settings operations
+ * are raw, not matched. The persistence library allows a single live registration per `PDO`. Both the identity and
+ * settings repositories consult this fence at their operation entry boundaries; context, directory and search readers
+ * do not.
  *
  * Basic use needs nothing from the Host: the repositories obtain the owner on first use. A Host that groups several
  * writes into one business unit (Professional use) takes the same owner from here, retains the root it opens, and
@@ -103,9 +106,12 @@ final class LanguageCoreMatchedMutations
 
     /**
      * Refuses, before any SQL, a connection that a matched mutation stopped or retired. Memory only; it registers
-     * nothing, so a connection that never ran a matched update is not affected. The package's own repositories call it
-     * before every statement they send. It cannot fence raw aliases, other readers or the Host's own statements: those
-     * stay the Host's responsibility.
+     * nothing, so an unregistered connection (one that never ran through `for()`) is left alone without throwing.
+     * Called once per operation call at the PDO identity/create and settings entry boundaries — not before each
+     * individual prepare/execute/fetch/close — and at the `fromPdo` creation boundary before transaction control.
+     * When `isRetired()` returns `true` every fenced entry is forced to refuse; `false` is not a clearance. Stopping
+     * unfenced aliases is the Host's responsibility. It cannot fence raw aliases, independent context, directory and
+     * search readers or Host statements.
      *
      * @throws InvalidTransactionConfigurationException when the connection is stopped or retired
      */
@@ -118,9 +124,10 @@ final class LanguageCoreMatchedMutations
     }
 
     /**
-     * The shared owner: `newTransaction()` opens a Professional root.
+     * The shared owner: `newTransaction()` opens a Professional root. An absent weak reference (the connection was
+     * collected), a stopped or retired connection, or an absent owner all refuse.
      *
-     * @throws InvalidTransactionConfigurationException once the connection is stopped or retired: dispose of it through its real owner
+     * @throws InvalidTransactionConfigurationException when the connection is gone, stopped or retired
      */
     public function owner(): PdoMatchedMutationOwner
     {
@@ -134,10 +141,9 @@ final class LanguageCoreMatchedMutations
     }
 
     /**
-     * Read-only observation of the persistence owner, made at call time (a stop that did not pass through this
-     * package, for example the end of the Host's own root after the last child, is seen too). `true` means nothing is
-     * sent on the connection any more. `false` is never proof that the connection is clear or reusable: that is the
-     * disposition of the current settlement of the operation or root that just ended.
+     * Memory-only observation: a missing connection, a missing owner or a stopped owner latches retirement and drops
+     * the owner from the map. `true` makes fenced entries refuse; the Host must stop all unfenced aliases and dispose
+     * of the session. `false` is not clearance: consult the settlement of the current attempt or root.
      */
     public function isRetired(): bool
     {
@@ -221,8 +227,7 @@ final class LanguageCoreMatchedMutations
     }
 
     /**
-     * The reusable plan of one table: the actual database, the table, the unsigned INT identity domain and the writable
-     * columns. Built once per table after the schema was adopted.
+     * Cached by table once the schema is adopted; the same key column and writable set must be passed on each call.
      *
      * @internal
      *
@@ -237,11 +242,15 @@ final class LanguageCoreMatchedMutations
         return $this->plans[$table] ??= new SafeMatchedIdentityMutationPlan($this->schema, $table, [$keyColumn => MatchedMutationIdentityDomain::integer('0', '4294967295')], $writable);
     }
 
-    /** @internal */
+    /**
+     * A null settlement or a known `NoAccess` disposition is ignored without updating the historical evidence (the call
+     * never took the connection). Otherwise replaces the historical settlement and failure evidence. The historical
+     * receipt does not grant reuse authority; consult the current attempt's settlement.
+     *
+     * @internal
+     */
     public function recordAttempt(?MatchedMutationSettlementDTO $settlement, ?MatchedMutationFailureEvidenceDTO $evidence): void
     {
-        // A call that never took the connection (no receipt, or a known `NoAccess` refusal) is not an attempt that ran: it
-        // leaves the historical evidence as it was and grants nothing.
         if ($settlement === null || $settlement->disposition === MatchedMutationDispositionEnum::NoAccess) {
             return;
         }

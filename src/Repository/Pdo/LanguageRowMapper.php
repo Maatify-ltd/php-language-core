@@ -11,12 +11,13 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
 
 /**
- * The one place where stored rows become DTOs. Every column is read exactly as stored: nothing is coerced, defaulted
- * or turned into `null` to hide a bad value. A value the column type allows but the package does not (an `is_active`
- * other than 0 or 1, a `direction` that is not `ltr` or `rtl`, such as the empty ENUM value of a non-strict insert,
- * a non-canonical number) raises `LanguageStorageException`. The one normalization is deliberate and unchanged from
- * before: in a `LanguageDTO` an empty `icon` is read as `null` (the Admin Kernel accepts an empty string to clear an
- * icon, and no consumer distinguishes the two); `LanguageSettingsDTO` returns the icon exactly as stored.
+ * The one place where stored rows become DTOs. Required for every language row: `name`, `code`, `created_at` as
+ * non-empty strings; `id` as a positive integer; `is_active` flag; `fallback_language_id` nullable but positive if
+ * supplied; `direction` as a valid `TextDirectionEnum` backing value when present. No full column-range, UTF-8 or
+ * cross-field validation: `sort_order` fits PHP int losslessly; the schema owns the storage range. Nullable base-row
+ * fields (`fallback_language_id`, `updated_at`) and optional join fields (`icon`, `direction` from settings,
+ * `sort_order`) default to `null` when absent or unjoined. An empty `icon` is normalised to `null` in `language()`
+ * and `directoryEntry()`; `settings()` returns the icon exactly as stored.
  *
  * @internal
  */
@@ -87,6 +88,9 @@ final class LanguageRowMapper
     }
 
     /**
+     * Settings row: positive `language_id`, valid `direction` enum, lossless integer `sort_order`, nullable raw `icon`
+     * (empty string is stored and returned as-is); missing or invalid required fields raise `LanguageStorageException`.
+     *
      * @param array<string, mixed> $row
      * @throws LanguageStorageException
      */
@@ -100,11 +104,13 @@ final class LanguageRowMapper
         );
     }
 
+    /** Returns `null` for an empty string; otherwise the value unchanged. */
     private static function emptyAsNull(?string $value): ?string
     {
         return $value === '' ? null : $value;
     }
 
+    /** Accepts the exact backing value of `TextDirectionEnum` (`ltr` or `rtl`); throws `LanguageStorageException` on any other value. */
     private static function direction(mixed $value, string $table): TextDirectionEnum
     {
         $direction = is_string($value) ? TextDirectionEnum::tryFrom($value) : null;
