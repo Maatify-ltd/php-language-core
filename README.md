@@ -37,7 +37,13 @@ Framework-agnostic PHP library for the language registry: language identity, pre
 
 ## Installation
 
-`maatify/php-language-core` is not published to a Composer registry yet; the first release is prepared as the release candidate `1.0.0-rc.1`. Until it is published there is no registry install command to run, and development uses this repository directly until a release candidate is qualified and published.
+This README is part of the artifact for the exact target `1.0.0-rc.1`, the first release candidate of the intended `1.0.0`. **Publication State at qualification: unpublished.** That is a statement about the time of qualification: it does not claim that `1.0.0-rc.1` is published, latest, installable or supported, and it does not describe any later state. A published Stable release line does not exist yet.
+
+The exact installation target resolves through Composer only after `1.0.0-rc.1` has actually been published to Packagist with its GitHub distribution. Run this command only after that publication; before it, the version does not resolve, and development uses this repository directly:
+
+```bash
+composer require maatify/php-language-core:1.0.0-rc.1
+```
 
 **Destructive installation — fresh database only.** The schema contains `DROP TABLE IF EXISTS` and removes existing language and settings data. It is not a migration or upgrade. An existing Host must use its own migration; see [Database](DATABASE.md). The package ships no rows: your application creates the languages it needs.
 
@@ -113,7 +119,7 @@ Five runnable examples in [`examples/`](examples/) use the production autoload a
 
 ## Quality Status
 
-PHPStan level `max` (no baseline) over `src`, `tests`, `scripts` and `examples`; php-cs-fixer `@PER-CS3x0` formatting check; unit tests; integration tests on real MariaDB 11.8 and MySQL 8.4 with a residue check; a Consumer Verification Harness that installs the package into a clean project; and a smoke run of every example. These gates run in the standalone [CI workflow](.github/workflows/ci.yml) (PHP 8.4, 8.5 and 8.6; the lowest dependencies are exercised on PHP 8.4). The package is in development and unpublished.
+PHPStan level `max` (no baseline) over `src`, `tests`, `scripts` and `examples`; php-cs-fixer `@PER-CS3x0` formatting check; unit tests; integration tests on real MariaDB 11.8 and MySQL 8.4 with a residue check; a Consumer Verification Harness that installs the package into a clean project; and a smoke run of every example. These gates run in the standalone [CI workflow](.github/workflows/ci.yml) (PHP 8.4, 8.5 and 8.6; the lowest dependencies are exercised on PHP 8.4). This is the artifact of the unpublished target `1.0.0-rc.1` (Publication State at qualification: unpublished); gates pass on the exact commit under test and do not by themselves qualify or publish a release.
 
 ## Development
 
@@ -136,12 +142,14 @@ Run these commands from the package root. The [local verification guide](CONTRIB
 | `composer test` | Complete suite: Unit + Integration; uses the same Integration orchestration as `test:integration` |
 | `composer verify:consumer` | Consumer Verification Harness: installs the package into a clean project and runs a workflow on the real database, twice |
 | `composer verify:examples` | Runs every root example on a freshly installed schema |
+| `composer verify:release-artifact -- --target=<exact SemVer> --sha=<commit> --evidence-dir=<absolute new directory>` | Release Artifact Verification, mechanical component A, on the exact clean commit: builds a `git archive` and a `composer archive`, checks required and prohibited files, byte correspondence to the commit tree and relative links in each, and the deterministic facts of the `RP-…` obligations; retains the archives, listings and hashes outside the repository. A mechanical pass is not a Release Artifact Verification pass: the Lead's semantic review is separate |
+| `composer verify:published-artifact -- --target=<exact SemVer> --sha=<qualified commit> --evidence=<retained evidence> --acceptance-reference=<recorded acceptance> --evidence-dir=<absolute new directory>` | Published Artifact Verification, to run only after publication: installs the exact version from Packagist into a fresh isolated Composer root, proves from Composer's installed metadata that `dist` was used, and compares the installed files with the qualified representation. It needs the network and is not part of any CI gate here |
 
 `composer test:integration`, `composer verify:consumer` and `composer verify:examples` share one orchestration (`scripts/with-integration-db.sh`) over one Compose definition (`compose.integration.yaml`): start the database, wait for its health check, run the command with `LANGUAGE_CORE_INTEGRATION_DB_DSN` / `_USER` / `_PASSWORD` / `_RUN_TOKEN` (temporary, per-run, non-production), then tear everything down including volumes, on success and failure; a failed teardown fails the run. The tests, the harness and the example runner refuse to touch any database that is not provably this run's disposable instance (loopback host, `language_core_integration`, user `language_core_it`, and a per-run marker database). Set `LANGUAGE_CORE_INTEGRATION_DB_IMAGE` to run against another engine image (default `mariadb:11.8`; CI also uses `mysql:8.4`).
 
 ### CI
 
-`.github/workflows/ci.yml` (standalone, pinned actions, least privilege) runs the same entry points: `Quality` (validate, resolve, platform check, `composer audit --abandoned=fail` on Composer 2.10+, `composer check:static`), `Workflow lint`, `Tests` on seven legs: PHP 8.4 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4, PHP 8.4 with the lowest dependencies on MariaDB 11.8, and PHP 8.5 and 8.6 with the latest dependencies on both, the `Consumer harness` (PHP 8.4 on MariaDB 11.8, PHP 8.6 on MySQL 8.4), the `Examples` smoke run (same two pairs), and the stable `Package CI gate` that branch protection should require. Every job that runs PHP verifies the installed PHP patch floor first. Latest jobs remove the root platform emulation in their disposable CI checkout before resolving; the lowest leg retains the declared technical minimum. Each root resolution records the actual Persistence version. Composer eligibility remains separate from verified support and interpreter security. Local runs prove the selected PHP/dependency/engine combination, not release qualification.
+`.github/workflows/ci.yml` (standalone, pinned actions, least privilege) runs the same entry points: `Quality` (validate, resolve, platform check, `composer audit --abandoned=fail` on Composer 2.10+, `composer check:static`), `Workflow lint`, `Tests` on seven legs: PHP 8.4 with the latest dependencies on MariaDB 11.8 and on MySQL 8.4, PHP 8.4 with the lowest dependencies on MariaDB 11.8, and PHP 8.5 and 8.6 with the latest dependencies on both, the `Consumer harness` (PHP 8.4 on MariaDB 11.8, PHP 8.6 on MySQL 8.4), the `Examples` smoke run (same two pairs), the `Release Artifact Verification` job (mechanical component A on the exact tested commit and the prepared target, with the archives and hashes retained as a workflow artifact), and the stable `Package CI gate` that branch protection should require. Every job that runs PHP verifies the installed PHP patch floor first. Latest jobs remove the root platform emulation in their disposable CI checkout before resolving; the lowest leg retains the declared technical minimum. Each root resolution records the actual Persistence version. Composer eligibility remains separate from verified support and interpreter security. Local runs prove the selected PHP/dependency/engine combination, not release qualification.
 
 ## License
 

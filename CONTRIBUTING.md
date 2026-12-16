@@ -93,6 +93,24 @@ These local sequences provide evidence for the state and combination actually ru
 
 Cover behavior changes through the relevant public entry point. Use the real database for changes to SQL, constraints, collation or transactions. Capture a failing test before correcting a reproducible defect and a passing result after it.
 
+## Release verification
+
+Release Artifact Verification checks the exact commit that is a release candidate, with the exact target, before qualification. Run it from a clean checkout of that commit (no tracked change and no untracked file); it needs `git`, `composer` and `tar` and writes its evidence to a new, absolute directory outside the repository:
+
+```bash
+composer verify:release-artifact -- --target=1.0.0-rc.1 --sha="$(git rev-parse HEAD)" --evidence-dir="$(mktemp -d)/evidence"
+```
+
+It builds a `git archive` and a `composer archive` from a fresh clone pinned to that commit and reports, for every release presentation obligation, its mechanical result (component `A`) and leaves the semantic component (`B`) to the Lead. It checks, in each archive, the required files (the runtime source, the manifest, the release-facing documents, the examples, the schema and the files they link to), the prohibited paths (`vendor`, `composer.lock`, environment files, keys, IDE metadata, caches), byte correspondence to the commit tree and that every relative link of the consumer documents resolves. The retained evidence holds both archives and their listings, the hash of every file in each, the release-facing file hashes and the commands that ran. A mechanical pass is not a Release Artifact Verification pass: that also needs the Lead's review of the raw files and this evidence. The `release-artifact` job runs the same command on the exact tested commit in CI and retains the evidence as a workflow artifact.
+
+After the exact version has actually been published, Published Artifact Verification installs it from Packagist into a fresh isolated Composer root and compares what was installed with the qualified archive. It consumes the retained evidence and the reference to the recorded Lead acceptance, needs the network and is not run by CI here:
+
+```bash
+composer verify:published-artifact -- --target=1.0.0-rc.1 --sha=<release-qualified commit> --evidence=<path>/release-artifact-evidence.json --acceptance-reference=<recorded acceptance URL> --evidence-dir="$(mktemp -d)/evidence"
+```
+
+It fails when the metadata exposes no `dist`, when Composer fell back to `source` (proven from the installed metadata, not from a flag), when a reference differs from the qualified commit, or when any installed file differs from the qualified `git archive`, and it records whether the cause is a channel fault or a content fault. The tests for both commands use test-owned fixtures and run without the network, live documents or a release tag.
+
 ## Pull requests
 
 Explain the change, its scope, and the verification you ran. Include relevant tests and update any public contract, guide or example affected by the change. Follow the repository workflow and wait for applicable checks and review before requesting integration.

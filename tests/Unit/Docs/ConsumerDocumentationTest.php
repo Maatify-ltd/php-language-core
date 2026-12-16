@@ -123,17 +123,40 @@ final class ConsumerDocumentationTest extends TestCase
         self::assertMatchesRegularExpression('/\[!\[PHP\]\(https:\/\/img\.shields\.io\/badge\/PHP-[^)]+-8892BF\)\]\(composer\.json\)/', $readme);
 
         self::assertStringNotContainsString('for-the-badge', $readme, 'The README default badge style is the small Shields style.');
-        self::assertStringNotContainsString('packagist.org', strtolower($readme), 'An unpublished package has no Packagist surface.');
+        self::assertStringNotContainsString('packagist.org', strtolower($readme), 'No Packagist badge, link or dynamic display before publication.');
         self::assertStringNotContainsString('img.shields.io/packagist', $readme);
         self::assertDoesNotMatchRegularExpression('/Status-(Stable|Release%20Candidate|Pre-Release)/', $readme);
     }
 
-    public function testReadmeNeverClaimsPublication(): void
+    public function testReadmeShowsTheExactInstallTargetOnlyAfterAnExplicitPublicationConditionAndNeverClaimsPublication(): void
     {
         $readme = self::read('README.md');
 
-        self::assertMatchesRegularExpression('/not (yet )?published/i', $readme);
-        self::assertStringNotContainsString('composer require maatify/php-language-core', $readme, 'No install command may resolve a version that is not published.');
+        self::assertStringContainsString('Publication State at qualification: unpublished', $readme, 'the artifact time-scopes its publication state');
+        self::assertSame(1, preg_match_all('/composer require maatify\/php-language-core\S*/', $readme, $commands), 'exactly one install command is shown');
+        self::assertSame(['composer require maatify/php-language-core:1.0.0-rc.1'], $commands[0], 'the exact target, never another version or an unversioned command');
+
+        $installation = substr($readme, (int) strpos($readme, "\n## Installation\n"));
+        $installation = substr($installation, 0, (int) strpos($installation, '```bash'));
+        self::assertMatchesRegularExpression('/resolves through Composer only after `1\.0\.0-rc\.1` has actually been published/', $installation, 'the condition precedes the command');
+        self::assertStringContainsString('does not claim that `1.0.0-rc.1` is published, latest, installable or supported', $installation);
+        self::assertStringNotContainsString('releases/tag', $readme, 'no link to a tag or Release that does not exist');
+    }
+
+    public function testSecurityLabelsTheArtifactLifecycleSeparatelyFromTheSupportLines(): void
+    {
+        $security = self::read('SECURITY.md');
+        $support = substr($security, (int) strpos($security, "\n## Supported versions\n"));
+        $support = substr($support, 0, (int) strpos($support, "\n## Release artifact lifecycle\n"));
+        $lifecycle = substr($security, (int) strpos($security, "\n## Release artifact lifecycle\n"));
+        $lifecycle = substr($lifecycle, 0, (int) strpos($lifecycle, "\n## Reporting a vulnerability\n"));
+
+        self::assertNotSame('', trim($support));
+        self::assertStringContainsString('no supported Stable release line', $support);
+        self::assertStringContainsString('A release candidate is never a supported line', $support);
+        self::assertStringNotContainsString('1.0.0-rc.1', $support, 'the supported lines never name the prepared target');
+        self::assertStringContainsString('`1.0.0-rc.1`', $lifecycle);
+        self::assertStringContainsString('Publication State at qualification: unpublished', $lifecycle);
     }
 
     /** @return array<string, array{string, string}> */

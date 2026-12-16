@@ -5,7 +5,11 @@
 
 ## Supported versions
 
-`maatify/php-language-core` is in development and is not published. There is currently no supported Stable release line, and no release candidate is published yet.
+There is currently no supported Stable release line: no Stable release of `maatify/php-language-core` is published. A release candidate is never a supported line. This section names published support lines only.
+
+## Release artifact lifecycle
+
+This artifact is the prepared release candidate `1.0.0-rc.1` of the intended `1.0.0`. Publication State at qualification: unpublished. Its lifecycle identity is separate from the support lines above: preparing the target does not publish it and does not make it supported.
 
 ## Reporting a vulnerability
 
