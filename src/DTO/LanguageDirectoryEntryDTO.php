@@ -11,14 +11,16 @@ use JsonSerializable;
  * The identity row is joined with its settings row; `listActiveForSelect` returns `LanguageDTO` items instead, which
  * carry no `sortOrder`.
  *
- * The constructor holds the passed values and applies no validation or normalization. `direction` and `sortOrder` come
- * from `NOT NULL` columns, so they are `null` exactly when no settings row is joined (`hasSettings()` is then `false`);
- * `direction` is the raw `ltr` or `rtl` string. `icon` is `null` when there is no settings row, when the settings row
- * stores no icon, and when the stored icon is an empty string (the mapper reads an empty icon as `null`); `null` alone
- * does not distinguish the three cases — use `hasSettings()`. `hasSettings()` returns `true` when `direction` is
- * non-null; it reflects the joined state and does not query or validate a database row. `createdAt` is the database
- * timestamp text. `updatedAt` is `null` until the first update and carries no promise that a no-op update changes it.
- * `fallbackLanguageId` is `null` when no fallback is configured.
+ * The constructor holds the passed values and applies no validation or normalization. In mapped joined rows,
+ * `direction` and `sortOrder` come from `NOT NULL` columns and are `null` exactly when no settings row was joined
+ * (`hasSettings()` is then `false`); a manually constructed DTO may hold any value the caller passes. `direction` is
+ * the raw `ltr` or `rtl` string. `icon` is `null` when there is no settings row, when the settings row stores no
+ * icon, and when the stored icon is an empty string (the mapper reads an empty icon as `null`); `null` alone does not
+ * distinguish the three cases — use `hasSettings()`. `hasSettings()` returns `true` when `direction` is non-null; it
+ * reflects the joined state and does not query or validate a database row. `sortOrder` from a mapped row is
+ * lower-first and not guaranteed unique. `createdAt` is the database timestamp text. `updatedAt` is `null` until the
+ * first update and carries no promise that a no-op update changes it. `fallbackLanguageId` is `null` when no fallback
+ * is configured.
  */
 final readonly class LanguageDirectoryEntryDTO implements JsonSerializable
 {

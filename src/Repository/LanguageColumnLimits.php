@@ -99,6 +99,9 @@ final class LanguageColumnLimits
     }
 
     /**
+     * Accepts `null` and an empty string; validates non-null values for UTF-8 encoding and character count (at most
+     * {@see self::ICON} UTF-8 characters, not bytes). Throws before SQL.
+     *
      * @throws LanguageCoreInvalidArgumentException
      */
     public static function icon(?string $icon): void
@@ -109,6 +112,8 @@ final class LanguageColumnLimits
     }
 
     /**
+     * Validates UTF-8 encoding and character count (at most `$maximum` UTF-8 characters, not bytes). Throws before SQL.
+     *
      * @throws LanguageCoreInvalidArgumentException
      */
     private static function check(string $field, string $value, int $maximum): void

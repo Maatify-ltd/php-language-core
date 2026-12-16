@@ -43,6 +43,14 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
         private PDO $pdo,
     ) {}
 
+    /**
+     * Checks the retirement fence before any statement. Duplicate-key classification: in exception mode confirms with
+     * fresh statement `errorInfo` and raises `LanguageAlreadyExistsException` with the native exception as its cause;
+     * in non-exception mode classifies fresh `errorInfo` and raises `LanguageAlreadyExistsException` with a diagnostic
+     * `PDOException` as its cause, or `LanguageStorageException` for other failures. A false cursor close after a
+     * successful INSERT raises `LanguageStorageException` (no previous); `lastInsertId` is validated to be a positive
+     * int representable as a PHP int without loss.
+     */
     public function create(
         string $name,
         string $code,

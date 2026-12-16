@@ -55,8 +55,10 @@ use Maatify\LanguageCore\Exception\LanguageUpdateFailedException;
  * Activation, rename, code and fallback changes look up the language first, then raise `LanguageNotFoundException`
  * when the write reports no matching target; a sort-order move raises it for no settings row. Settings updates raise
  * `LanguageNotFoundException` at the language lookup, but `LanguageUpdateFailedException` when upsert returns `false`.
- * The matched updates decide their target with a settled locking lookup. A code duplicate (driver 1062) on create becomes
- * `LanguageAlreadyExistsException` in all three PDO error modes with the driver error as its cause; on a code change it does so in all three modes only
+ * The matched updates decide their target with a settled locking lookup. A code duplicate (driver 1062) on create
+ * becomes `LanguageAlreadyExistsException` in all three PDO error modes — in exception mode its cause is the native
+ * `PDOException`, in silent/warning mode its cause is a diagnostic `PDOException` from the fresh statement `errorInfo`;
+ * on a code change it does so in all three modes only
  * when the persistence evidence verifies that the intended UPDATE raised it (its cause is that same first failure; in
  * silent and warning modes the real persistence exception, no invented driver error).
  * Other database failures follow the mode-specific Failure Handling table. A Host warning handler can throw before

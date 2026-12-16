@@ -11,7 +11,8 @@ use Maatify\PhpPersistence\Pagination\Enum\SortDirectionEnum;
 use Maatify\PhpPersistence\Pagination\ValueObject\SortWhitelist;
 
 /**
- * The SQL shared by the two operational read implementations: one select list, one FROM, the WHERE built from
+ * The SQL shared by the operational read implementations and the Consumer directory reader: one select list, one FROM,
+ * the WHERE built from
  * `LanguageSearchCriteria` (every value bound, nothing concatenated except fixed fragments and integers) and the fixed
  * ORDER BY of each `LanguageSearchOrderEnum` case.
  *
@@ -157,7 +158,12 @@ final class LanguageDirectorySql
         return [$conditions === [] ? '' : 'WHERE ' . implode(' AND ', $conditions), $parameters];
     }
 
-    /** The fixed `ORDER BY` clause for the given `LanguageSearchOrderEnum` case. */
+    /**
+     * The fixed `ORDER BY` clause for the given `LanguageSearchOrderEnum` case. `BySortOrderThenId` and
+     * `BySortOrderThenName` place languages without a settings row (`sort_order IS NULL`) after all others, then order
+     * by position ascending, then by id or name as the tie-breaker. `searchPage` controls its own ordering through the
+     * pagination config and does not use this method.
+     */
     public static function orderBy(LanguageSearchOrderEnum $order): string
     {
         return match ($order) {

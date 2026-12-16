@@ -25,11 +25,11 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
  * with no package wrapper; native PDO and Host throwables still escape unchanged. A returned next position outside
  * signed INT column capacity raises LanguageStorageException (no previous) after the shared next-position read and
  * before any subsequent write; PHP integer exhaustion inside the shared engine raises OrderingExecutionException
- * first. A move that fails after one of its statements ran has mandatory settlement (the savepoint inside a caller
- * transaction is rolled back; outside a caller transaction an owned transaction is rolled back and confirmed as a
- * mandatory step — that is distinct from the best-effort undo of an ordinary read/write path). Stable Persistence
- * preserves the original throwable when secondary cleanup fails; this does not prove rollback succeeded or the
- * connection is reusable. A deadlock or lock timeout that the server uses to end the caller's transaction cannot be
+ * first. A move that fails after one of its statements ran attempts undo (the savepoint inside a caller
+ * transaction is rolled back, or outside a caller transaction an owned transaction is rolled back); if the cleanup
+ * itself throws, Stable Persistence preserves the original throwable and does not prove rollback succeeded or the
+ * connection is reusable. This undo is distinct from the best-effort undo of an ordinary read/write path, but it is
+ * not guaranteed. A deadlock or lock timeout that the server uses to end the caller's transaction cannot be
  * undone by this package; a lock timeout that did not end the caller's transaction is a separate case.
  */
 interface LanguageSettingsRepositoryInterface

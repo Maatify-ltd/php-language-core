@@ -18,7 +18,7 @@ use Maatify\PhpPersistence\Pagination\Enum\SortDirectionEnum;
 use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
 
-/** Public whole-set/count/page reads agree for large inputs on native/emulated connections, without duplicate rows. */
+/** Public whole-set/count/page reads agree for large inputs in `ERRMODE_EXCEPTION` on native and emulated prepared-statement connections, without duplicate rows; the failure path is a separate witness. */
 final class LargeIdListReadContractIntegrationTest extends MariaDbTestCase
 {
     /** @return array<string, array{bool, int}> */

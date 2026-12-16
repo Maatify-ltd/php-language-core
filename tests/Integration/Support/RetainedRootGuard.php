@@ -100,8 +100,9 @@ final class RetainedRootGuard
     }
 
     /**
-     * Whether the destructive fixture cleanup may run: always after a confirmed handback; after an unconfirmed one only once
-     * every registered workload session is affirmatively gone.
+     * Whether the destructive fixture cleanup may run: after a confirmed handback, only when every registered session
+     * also carries a positive-integer identity (an unknown identity carries the same guard as an unconfirmed handback);
+     * after an unconfirmed handback, only once every registered workload session is affirmatively gone.
      */
     public function cleanupPermitted(): bool
     {

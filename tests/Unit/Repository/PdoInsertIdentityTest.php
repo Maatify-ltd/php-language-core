@@ -16,7 +16,7 @@ use PDOStatement;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
-/** Post-insert identity failures must never become a different positive id or reach a settings write. */
+/** Post-insert identity failures (mocked execute, not a native INSERT) must never become a different positive id or reach a settings write. */
 final class PdoInsertIdentityTest extends TestCase
 {
     /** @return array<string, array{string}> */

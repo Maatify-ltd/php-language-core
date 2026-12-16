@@ -12,8 +12,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The package enums (Unit): the stored/serialized values are a contract (they are the column values and the error
- * codes other systems read).
+ * The package enums (Unit): the `TextDirectionEnum` stored values are the column values, and the
+ * `LanguageCoreErrorCodeEnum` values are the error codes other systems read.
  */
 final class EnumsTest extends TestCase
 {

@@ -16,8 +16,9 @@ use PDO;
 use WeakMap;
 
 /**
- * The one `maatify/php-persistence` matched-mutation owner of a qualified connection, shared by every repository of
- * this package on that connection (the persistence library allows a single live registration per `PDO`).
+ * The one `maatify/php-persistence` matched-mutation owner of a qualified connection, shared by the identity and
+ * settings repositories of this package on that connection (the persistence library allows a single live registration
+ * per `PDO`; context, directory and search readers do not use it).
  *
  * Basic use needs nothing from the Host: the repositories obtain the owner on first use. A Host that groups several
  * writes into one business unit (Professional use) takes the same owner from here, retains the root it opens, and

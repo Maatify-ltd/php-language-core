@@ -69,7 +69,9 @@ final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryRead
 
     /**
      * Active rows that have a settings row (`INNER JOIN`), ordered by `s.sort_order ASC, l.id ASC`. Rows without a
-     * settings row are excluded. Items are `LanguageDTO`; `direction` and `icon` are populated, `sortOrder` is not carried.
+     * settings row are excluded. Items are `LanguageDTO`; `direction` is populated from the settings row; `icon` may be
+     * `null` when the settings row stores no icon or an empty icon (the mapper normalises empty to `null`); `sortOrder`
+     * is not carried.
      */
     public function listActiveForSelect(): LanguageCollectionDTO
     {

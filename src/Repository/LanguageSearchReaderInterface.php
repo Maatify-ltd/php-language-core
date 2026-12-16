@@ -43,8 +43,7 @@ interface LanguageSearchReaderInterface
      * schema, case-insensitive), active or not: the same entry `getById` returns for its id, with the stored code and
      * casing. Equality, not substring or wildcard matching; the input is not trimmed or normalized. `null` when no
      * language matches. An empty code is an input fast path that returns `null` without a query; this is a read
-     * contract, not proof that a row with an empty code cannot exist in the database. No package-imposed cap on the
-     * result count; server packet and resource limits still apply.
+     * contract, not proof that a row with an empty code cannot exist in the database.
      *
      * @throws LanguageStorageException
      */

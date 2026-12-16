@@ -35,8 +35,10 @@ final class PdoMatchedUpdate
     }
 
     /**
-     * One matched update outside any scope of the caller (the exact failure escapes untranslated): through the owner directly once the schema is known, and
-     * after a short resource scope (which admits the connection first) for the first update of a connection.
+     * One matched update (the exact failure escapes untranslated): through the shared owner directly when the schema is
+     * known, or after a short dedicated resource scope to admit the connection and read the schema (for the first update
+     * on this connection). The update never joins a raw caller transaction; the brief schema scope ends (handed back)
+     * before the matched operation runs.
      *
      * @param list<string> $writable
      * @param array<string, int|string|bool|null> $assignments

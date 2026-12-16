@@ -11,12 +11,11 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
 
 /**
- * The one place where stored rows become DTOs. Every column is read exactly as stored: nothing is coerced, defaulted
- * or turned into `null` to hide a bad value. A value the column type allows but the package does not (an `is_active`
- * other than 0 or 1, a `direction` that is not `ltr` or `rtl`, such as the empty ENUM value of a non-strict insert,
- * a non-canonical number) raises `LanguageStorageException`. The one normalization is deliberate and unchanged from
- * before: in a `LanguageDTO` an empty `icon` is read as `null` (the Admin Kernel accepts an empty string to clear an
- * icon, and no consumer distinguishes the two); `LanguageSettingsDTO` returns the icon exactly as stored.
+ * The one place where stored rows become DTOs. Required columns are read and converted to their domain types
+ * (`integer`, `flag`, `direction`); a column value outside the expected type or range raises `LanguageStorageException`.
+ * Optional join fields (`icon`, `direction` from settings, `sort_order`) default to `null` when absent or unjoined.
+ * An empty `icon` is normalised to `null` in `language()` and `directoryEntry()` (a nullable icon column); `settings()`
+ * returns the icon exactly as stored.
  *
  * @internal
  */

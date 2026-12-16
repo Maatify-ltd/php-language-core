@@ -10,9 +10,9 @@ use ReflectionClass;
 use ReflectionMethod;
 
 /**
- * Mechanical checks that the supporting documents agree with the code (W6e): ARCHITECTURE and DATABASE do not restate
- * what the schema file and the Package Reference own, every type the code declares is named where the documents
- * inventory it, the CI statements match the workflow, the source DocBlock coverage of register row 31 holds, and the
+ * Mechanical checks that the supporting documents agree with the code: ARCHITECTURE and DATABASE do not restate what
+ * the schema file and the Package Reference own, every type the code declares is named where the documents inventory
+ * it, the CI statements match the workflow, the source DocBlock coverage of the conformance register holds, and the
  * register states a reason for every row that is still open.
  */
 final class DocumentationConsistencyTest extends TestCase

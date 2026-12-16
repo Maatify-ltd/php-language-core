@@ -14,9 +14,11 @@ use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
 
 /**
- * A duplicate code and a foreign-key error are classified the same way in all three PDO error modes, on a real
- * database with the real unique key and foreign key. `ERRMODE_WARNING` with a handler that throws a PDOException
- * carrying a 23000/1062 pair from a foreign-key E_WARNING must not be reclassified as a duplicate code.
+ * A duplicate code and a foreign-key error are classified in all three PDO error modes, on a real database with the
+ * real unique key and foreign key. In `ERRMODE_WARNING`, a handler that throws a `PDOException` carrying a 23000/1062
+ * pair from a foreign-key E_WARNING (driver code 1452) must not be reclassified as a duplicate code: the handler's
+ * own `PDOException` is the previous of the resulting `LanguageStorageException`, and it is the exact object the
+ * handler threw. The connection's error mode is unchanged after the violation and no row is inserted.
  */
 final class LanguageCoreErrorModeIntegrationTest extends MariaDbTestCase
 {

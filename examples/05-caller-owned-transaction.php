@@ -43,7 +43,7 @@ function thrownBy(callable $work): ?Throwable
     return null;
 }
 
-/** The registry count counts as empty only when it is affirmatively zero in a native representation (never `false`, `null` or text). */
+/** The registry count counts as empty only when it is affirmatively zero: the native integer 0 or the string `'0'` (never `false`, `null`, or any other text). */
 function isEmptyRegistry(mixed $count): bool
 {
     return $count === 0 || $count === '0';

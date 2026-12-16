@@ -58,6 +58,11 @@ final class ConsumerHarnessProtectionTest extends TestCase
         IntegrationDatabase::assertEmpty($this->pdo);
     }
 
+    /**
+     * Bounded independent affirmative probe: excludes the baseline sessions, the fixture session, and the probe itself
+     * (`CONNECTION_ID()`); returns `true` only when the count is exactly the integer 0 or the string `'0'`, `false` on
+     * probe failure or budget exhaustion.
+     */
     private function noOtherSessionRemains(int $attempts = 100): bool
     {
         $probe = IntegrationDatabase::another();

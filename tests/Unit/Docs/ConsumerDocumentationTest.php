@@ -15,7 +15,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Mechanical checks of the release-facing consumer documentation required by `std-library-presentation` 6.0.0: the
+ * Mechanical checks of the release-facing consumer documentation required by `std-library-presentation` 7.1.0: the
  * files exist, the README follows the template, the badges match the package's real publication state, every link
  * resolves, `llms.txt` has the required shape, the guide's capability map reaches an example for every capability, and
  * the License section and the Author block are the ones the standard requires.

@@ -19,9 +19,11 @@ use Maatify\LanguageCore\DTO\LanguageDTO;
  * Persistence of language identity (table `maa_language_core_languages`).
  *
  * Failures are raised, never returned. With the connection in `ERRMODE_EXCEPTION` a database error is the connection's
- * own `PDOException`, unchanged; in `ERRMODE_SILENT` or `ERRMODE_WARNING` it is a `LanguageStorageException` (for a failed
- * statement with the driver's error as its previous exception; in `ERRMODE_WARNING` a Host error handler that turns the
- * `E_WARNING` into an exception supplies the exception itself). The matched updates (`setActive`, `updateName`,
+ * own `PDOException`, unchanged; in `ERRMODE_SILENT` or `ERRMODE_WARNING` a failed statement raises
+ * `LanguageStorageException` with a diagnostic `PDOException` from the fresh `errorInfo` as its previous (or no
+ * previous when the driver reports nothing usable); in `ERRMODE_WARNING` a Host error handler that throws for the
+ * `E_WARNING` supplies the throwable itself. A verified duplicate-key failure on `create` or `updateCode` raises
+ * `LanguageAlreadyExistsException` instead. The matched updates (`setActive`, `updateName`,
  * `updateCode`, `clearFallbackLanguage`, the fallback write) keep the genuine first failure and decide from the
  * persistence evidence instead: a library-detected or driver-returned failure propagates as the
  * `maatify/php-persistence` execution exception directly (no package wrapper; no driver `PDOException` is invented),
@@ -47,7 +49,9 @@ interface LanguageRepositoryInterface
      * driver code `1062` (integer or string), confirms with fresh statement errorInfo that the evidence agrees, and
      * raises `LanguageAlreadyExistsException` with the original exception as its cause; if that inspection or the
      * confirmation itself throws, the original exception is preserved and rethrown unchanged. In `ERRMODE_SILENT` and
-     * `ERRMODE_WARNING` a failed execute that did not throw classifies the fresh errorInfo from the failed statement.
+     * `ERRMODE_WARNING` a failed execute that did not throw classifies the fresh `errorInfo` and raises
+     * `LanguageAlreadyExistsException` with a diagnostic `PDOException` from that `errorInfo` as its cause, or
+     * `LanguageStorageException` for other failures.
      * A Host warning handler's exception propagates unchanged in every mode. No duplicate attribution is attached to
      * prepare, cursor-close or lastInsertId failures; failed cursor close after a successful INSERT prevents the id
      * read and raises `LanguageStorageException`. No compensation or replay follows any failure.

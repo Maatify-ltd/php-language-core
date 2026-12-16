@@ -8,7 +8,9 @@ use Maatify\Exceptions\Exception\Validation\InvalidArgumentMaatifyException;
 
 /**
  * An input to a Command, search criteria, service method or repository is outside its contract: an empty,
- * over-long or non-UTF-8 name or code, a non-UTF-8 or over-long icon, an invalid id or search filter, a move position
+ * over-long or non-UTF-8 name or code, a non-UTF-8 or over-long icon, a service or repository id below 1, a criteria ids member that is not a positive integer, a criteria codes member
+ * that is empty or not valid UTF-8, a criteria scalar string filter (code, codeContains, nameContains, text) that is a
+ * literal empty string, a move position
  * below 1, a raw repository sort_order outside signed INT (-2147483648..2147483647), or an identity assigned to
  * an unsigned INT column outside 0..4294967295 (upsert language_id, initial or linked fallback_language_id).
  * Rejected inputs never start a write. Commands, criteria and repository column guards reject before any SQL;

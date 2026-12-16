@@ -32,8 +32,8 @@ use Maatify\LanguageCore\Exception\LanguageCoreInvalidArgumentException;
  * - `isActive`: `null` omits this filter; `true` keeps only active languages; `false` keeps only inactive ones (a
  *   filter, not an omission). `direction`: `null` omits this filter; a language without a settings row never matches
  *   a non-null direction. `requireSettings`: `true` keeps only languages that have a settings row.
- * - `order`: the sort order for non-paged search and count (`search` and `count`); a paged request (`searchPage`)
- *   controls its own order independently of this field.
+ * - `order`: the sort order for non-paged `search` only; `count` ignores the ordering field regardless of what it
+ *   is set to; a paged request (`searchPage`) controls its own order independently of this field.
  *
  * All validation is performed in the constructor; a constructed instance is valid.
  *

@@ -12,8 +12,8 @@ use Maatify\LanguageCore\Enum\LanguageCoreErrorCodeEnum;
  * does not use `PDO::ERRMODE_EXCEPTION` (a `previous` is set only when actual `errorInfo` was available from the
  * driver — not on every non-exception-mode failure), a stored row cannot be read as a language record (required column
  * missing or invalid), an INSERT yielded no valid positive identity representable without loss as a PHP int (the INSERT
- * already ran; the identity may exist in the database), or a cursor close returned `false` after a successful INSERT
- * (identity unreadable, no previous). On a connection in `ERRMODE_EXCEPTION` the connection's own `PDOException`
+ * already ran; the identity may exist in the database), or a cursor close returned `false` after any successfully executed statement (no previous; for `create`, a close
+ * failure prevents reading the new id). On a connection in `ERRMODE_EXCEPTION` the connection's own `PDOException`
  * propagates unchanged and is not wrapped here; in `ERRMODE_WARNING` an exception that a Host error handler throws
  * for the `E_WARNING` also propagates unchanged. Actual `maatify/php-persistence` execution failures during pagination and sort-order operations
  * propagate as the shared execution exception directly and are not wrapped here; local capacity, native PDO and Host

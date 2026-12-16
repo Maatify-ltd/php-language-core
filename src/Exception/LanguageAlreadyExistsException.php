@@ -9,18 +9,24 @@ use Maatify\Exceptions\Contracts\ErrorCodeInterface;
 use Maatify\LanguageCore\Exception\LanguageAlreadyExistsEscalationPolicy;
 
 /**
- * A language code is already taken. Raised by `createLanguage` and `updateLanguageCode` when the service precheck
- * detects the conflict (before SQL; `$previous` is `null`), and by the repository's `create` and `updateCode` when the
- * unique key rejects a duplicate — the repository verifies the driver code is `1062` and the SQLSTATE is `23000` on
- * the actual first shared/native failure, then passes the original driver error as `$previous`. CONFLICT category,
- * error code `LANGUAGE_ALREADY_EXISTS`, HTTP 409 — the severity is independent of whether `$previous` is set.
+ * A language code is already taken. Raised by `createLanguage` and `updateLanguageCode` when the service's precheck
+ * detects the conflict before the write (`$previous` is `null`; the service queries the registry before writing), and
+ * by the repository's `create` and `updateCode` when a unique-key violation is verified:
+ * — INSERT thrown-path (exception mode): the native `PDOException` for SQLSTATE `23000` / driver code `1062` (int or
+ *   string), confirmed by fresh statement `errorInfo`; `$previous` is that native exception.
+ * — INSERT false-return-path (non-exception mode): a diagnostic `PDOException` constructed from the fresh statement
+ *   `errorInfo` (not a prior thrown exception); `$previous` is that diagnostic.
+ * — Matched UPDATE: the shared/native first throwable with SQLSTATE `23000` / driver code `1062`, verified by the
+ *   persistence library's evidence; `$previous` is that first throwable.
+ * CONFLICT category, error code `LANGUAGE_ALREADY_EXISTS`, HTTP 409 — the severity is independent of `$previous`.
  */
 final class LanguageAlreadyExistsException extends LanguageCoreConflictException
 {
     /**
      * @param string $code the code that is taken, as supplied
-     * @param \Throwable|null $previous the original driver error when the repository verified a unique-key violation;
-     *                                  `null` when the service's own precheck raised this exception before any SQL
+     * @param \Throwable|null $previous the driver error or persistence throwable when the repository verified a
+     *                                  unique-key violation; `null` when the service's own precheck raised this
+     *                                  exception before the write
      */
     public function __construct(string $code, ?\Throwable $previous = null)
     {

@@ -19,7 +19,11 @@ final class PdoStatements
 {
     private function __construct() {}
 
-    /** Wraps `PDO::prepare`; throws {@see LanguageStorageException} when prepare returns false. */
+    /**
+     * Wraps `PDO::prepare`. On a connection in `ERRMODE_EXCEPTION` a failure propagates as the connection's own
+     * `PDOException`; in non-exception modes a `false` return raises `LanguageStorageException` with a diagnostic
+     * previous from `PDO::errorInfo`.
+     */
     public static function prepare(PDO $pdo, string $sql): PDOStatement
     {
         $statement = $pdo->prepare($sql);
@@ -31,7 +35,11 @@ final class PdoStatements
         return $statement;
     }
 
-    /** Wraps `PDO::query` for parameter-free SQL; throws {@see LanguageStorageException} when query returns false. */
+    /**
+     * Wraps `PDO::query` for parameter-free SQL. On a connection in `ERRMODE_EXCEPTION` a failure propagates as the
+     * connection's own `PDOException`; in non-exception modes a `false` return raises `LanguageStorageException` with
+     * a diagnostic previous from `PDO::errorInfo`.
+     */
     public static function query(PDO $pdo, string $sql): PDOStatement
     {
         $statement = $pdo->query($sql);
@@ -67,9 +75,10 @@ final class PdoStatements
     }
 
     /**
-     * The driver's error of a failed statement as a `PDOException` (to travel as the previous exception), or `null`
-     * when the driver reported none. Used by callers that read `errorInfo` directly (the false-return path in silent
-     * and warning modes) rather than catching a thrown exception.
+     * A diagnostic `PDOException` built from usable `errorInfo` (a string SQLSTATE and a numeric driver code) to
+     * travel as the previous exception; `null` when the driver reports no usable pair. The constructed exception
+     * carries the SQLSTATE and driver code from the array — it was not thrown by the driver and is a diagnostic
+     * carrier only. Used by callers that read `errorInfo` directly (the false-return path in silent and warning modes).
      *
      * @param array<array-key, mixed> $errorInfo
      */
@@ -86,8 +95,10 @@ final class PdoStatements
     }
 
     /**
-     * A stored integer column read exactly: an int, or a string in canonical integer form (no sign other than a
-     * leading minus, no leading zeros, no decimals, no exponent, no spaces), at least `$minimum`.
+     * A stored integer column read exactly: a PHP `int`, or a decimal string in canonical form (optional leading
+     * minus, no leading zeros, no decimal point, no exponent, no spaces) whose integer roundtrip (`(string)(int)`)
+     * matches, at least `$minimum`. Raises `LanguageStorageException` when the value is not representable or is below
+     * `$minimum`.
      *
      * @throws LanguageStorageException
      */
@@ -157,8 +168,8 @@ final class PdoStatements
     }
 
     /**
-     * A stored `TINYINT(1)` flag as a bool. The column has no `CHECK`, so only 0 and 1 (as an int, a numeric string or a
-     * bool) are accepted; any other value is a row that cannot be read.
+     * A stored `TINYINT(1)` flag as a bool: accepts exactly `true`, `1` (int), or `'1'` (string) for `true`, and
+     * `false`, `0` (int), or `'0'` (string) for `false`. Any other value raises `LanguageStorageException`.
      *
      * @throws LanguageStorageException
      */
