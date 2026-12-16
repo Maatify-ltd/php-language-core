@@ -22,8 +22,8 @@ use WeakMap;
  * settings repositories consult this fence at their operation entry boundaries; context, directory and search readers
  * do not.
  *
- * Basic use needs nothing from the Host: the repositories obtain the owner on first use. A Host that groups several
- * writes into one business unit (Professional use) takes the same owner from here, retains the root it opens
+ * Basic use needs nothing from the Host: the repositories obtain the owner on first use. A Host that groups matched
+ * updates with other work into one business unit (Professional use) takes the same owner from here, retains the root it opens
  * (`$root = $owner->newTransaction()`) and runs the unit with `$root->run(...)`. The matched updates are called outside
  * `hostWork`; the Host's own raw reads and writes of the same connection go inside it. The Host then reads the receipt
  * that fits what actually happened, and sends no further SQL on the connection before it has:

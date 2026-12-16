@@ -31,7 +31,7 @@ The canonical registry of supported languages.
 *   `PRIMARY KEY (id)`.
 *   `UNIQUE KEY uq_maa_language_core_languages_code (code)`.
 *   `KEY idx_maa_language_core_languages_is_active (is_active)` and `KEY idx_maa_language_core_languages_fallback (fallback_language_id)`.
-*   `fk_maa_language_core_languages_fallback`: `fallback_language_id` references `maa_language_core_languages(id)`, `ON DELETE SET NULL`. The schema does not stop a language from being its own fallback or a fallback cycle (a `CHECK` is impossible on a column with `ON DELETE SET NULL`, and no trigger is used, see [DEC-015](docs/decisions/DEC-015-fallback-integrity-in-guarded-writes.md)): those guarantees hold for writes that go through the library's guarded interfaces (`linkFallbackUnlessCycle`, `LanguageManagementService::setFallbackLanguage`), and a writer that issues SQL against the table owns the invariant.
+*   `fk_maa_language_core_languages_fallback`: `fallback_language_id` references `maa_language_core_languages(id)`, `ON DELETE SET NULL`. The schema does not stop a language from being its own fallback or a fallback cycle (a `CHECK` is impossible on a column with `ON DELETE SET NULL`, and no trigger is used, see [DEC-015](docs/decisions/DEC-015-fallback-integrity-in-guarded-writes.md)): the guarded interfaces (`linkFallbackUnlessCycle`, `LanguageManagementService::setFallbackLanguage`) refuse a self-link and closing a new cycle for the writes that go through them; they neither repair nor globally validate cycles that external SQL stored earlier, and a writer that issues SQL against the table owns the invariant.
 
 ## 2. maa_language_core_language_settings
 

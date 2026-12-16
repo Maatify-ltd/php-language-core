@@ -12,10 +12,10 @@ A zero affected-row count alone can mean either a missing target or a matched no
 
 ## Decision
 
-1. The five matched mutations run through one qualified, bound matched-mutation owner per connection (`LanguageCoreMatchedMutations`, over `maatify/php-persistence`). Basic use owns its own settled attempt; a Host that groups several writes retains the owner's root (Professional use).
+1. The five matched mutations run through one qualified, bound matched-mutation owner per connection (`LanguageCoreMatchedMutations`, over `maatify/php-persistence`). Basic use owns its own settled attempt; a Host that groups matched updates with other work within the supported root boundary retains the owner's root (Professional use).
 2. The shared persistence authority, its receipts and its stop and disposal boundary decide settlement, retirement and reuse. The package neither duplicates a locking or transaction engine nor offers a raw caller-owned bypass.
 3. A matched update refuses an ordinary raw caller transaction before any write.
-4. This is not a ban on raw operations: raw `create` and the sort-order move keep composing with a raw caller transaction under their own contracts.
+4. This is not a ban on raw operations: raw `create`, settings `upsert` and the sort-order move may be grouped in an ordinary caller-owned scope under their own contracts.
 
 ## Rationale
 
