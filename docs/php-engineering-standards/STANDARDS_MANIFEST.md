@@ -5,8 +5,8 @@
 - **Overall Resolution Status:** `VALID`
 - **Adoption Model:** Selective pinned adoption
 - **Upstream Repository:** `https://github.com/Maatify-ltd/php-engineering-standards.git`
-- **Adoption Commit:** `9dcad5d50792a52ae3855c3c015efd92e7ecc81c`
-- **Adoption Date:** `2026-12-14`
+- **Adoption Commit:** `48aaf43afc08fa3766dc6320f7960b05a598e619`
+- **Adoption Date:** `2026-12-16`
 - **Additional Standards:** None
 - **Explicit Exceptions/Overrides:** None
 
@@ -72,7 +72,7 @@ The final Stage 2 set contains 13 applicable standards. Excluded candidates are 
 |---|---:|---|---|
 | `std-github-phase-stack-workflow` | `5.1.0` | [GITHUB_PHASE_STACK_WORKFLOW_AR.md](standards/GITHUB_PHASE_STACK_WORKFLOW_AR.md) | `repository-governance @ /` |
 | `std-ai-collaboration-workflow` | `14.0.0` | [AI_COLLABORATION_WORKFLOW_AR.md](standards/ai/AI_COLLABORATION_WORKFLOW_AR.md) | `repository-governance @ /` |
-| `std-public-contract-evolution` | `1.1.0` | [PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md](standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md) | `composer-package @ /`; `repository-governance @ /` |
+| `std-public-contract-evolution` | `1.2.0` | [PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md](standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md) | `composer-package @ /`; `repository-governance @ /` |
 | `std-decision-governance` | `1.1.0` | [DECISION_GOVERNANCE_STANDARD_AR.md](standards/governance/DECISION_GOVERNANCE_STANDARD_AR.md) | `repository-governance @ /` |
 | `std-documentation-lifecycle` | `3.1.1` | [DOCUMENTATION_LIFECYCLE_STANDARD_AR.md](standards/governance/DOCUMENTATION_LIFECYCLE_STANDARD_AR.md) | `composer-package @ /`; `repository-governance @ /` |
 | `std-ci-workflow` | `10.2.0` | [CI_WORKFLOW_STANDARD.md](standards/packages/CI_WORKFLOW_STANDARD.md) | `composer-package @ /` |
@@ -115,28 +115,15 @@ The 16 pinned standards files preserve upstream relative layout. Required relati
 
 ### Upgrade and version integrity
 
-The upgrade moves the adoption from `14505abd4e3790a02c0e0830aa3bd273ebbc0e70` to `9dcad5d50792a52ae3855c3c015efd92e7ecc81c` (central tree `c4f5d29fbf6b07369fd0db5e0ac1011b4af0273c`), the central reconciliation selected for [issue #18](https://github.com/Maatify-ltd/php-language-core/issues/18). Both Profiles and three Standards are byte-identical between the two snapshots and are not replaced; the other 11 pinned files change. Normal engineering tasks use this local snapshot; they do not float with upstream.
+This upgrade moves the adoption from `9dcad5d50792a52ae3855c3c015efd92e7ecc81c` to `48aaf43afc08fa3766dc6320f7960b05a598e619` (central tree `363444b56c951a0da01aac4f938b65fc27ab4e61`), the exact central source selected by the Owner for the Public Contract Evolution transition recorded in [issue #3](https://github.com/Maatify-ltd/php-language-core/issues/3). The earlier upgrade to `9dcad5d50792a52ae3855c3c015efd92e7ecc81c` ([issue #18](https://github.com/Maatify-ltd/php-language-core/issues/18)) remains historical and is not restated.
+
+Of the 39 pinned files (16 Standards/Control files and 23 Operational Assets), 38 are byte-identical (blob and mode) between the two sources and are not replaced. The one changed file is `standards/contracts/PUBLIC_CONTRACT_EVOLUTION_STANDARD_AR.md`: `std-public-contract-evolution` `1.1.0` (blob `0513f5b214ce18aecaab6d95b68da936901663ae`, the Frozen Version Baseline named by the new version) to `1.2.0` (blob `681950fe4251f4c55efa512e10c91812fd450c9c`). Both Profiles (`composer-package` `6.0.0`, `repository-governance` `4.0.0`), the Control Set, the 14 candidates (13 applicable, `std-external-provider-verification` excluded), the selected Operational Assets and every other Standard version are unchanged. The version `1.2.0` adds the optional transition path of §3.4 and does not change §1 applicability for this package. Normal engineering tasks use this local snapshot; they do not float with upstream.
 
 | Artifact ID | Previous adopted version | Adopted version |
 |---|---|---|
-| `std-standards-adoption` | `5.0.2` | `5.1.0` |
-| `composer-package` | `6.0.0` | `6.0.0` |
-| `repository-governance` | `4.0.0` | `4.0.0` |
-| `std-github-phase-stack-workflow` | `5.0.0` | `5.1.0` |
-| `std-ai-collaboration-workflow` | `13.0.0` | `14.0.0` |
-| `std-public-contract-evolution` | `1.0.0` | `1.1.0` |
-| `std-decision-governance` | `1.0.0` | `1.1.0` |
-| `std-documentation-lifecycle` | `3.1.1` | `3.1.1` |
-| `std-ci-workflow` | `10.1.0` | `10.2.0` |
-| `std-composer-package` | `10.0.0` | `10.1.0` |
-| `std-library-presentation` | `7.0.1` | `7.1.0` |
-| `std-package-building` | `7.1.1` | `7.2.0` |
-| `std-php-coding-style` | `1.0.3` | `1.1.0` |
-| `std-php-runtime-security` | `1.0.0` | `1.0.0` |
-| `std-php-source-documentation` | `1.0.0` | `1.0.0` |
-| `std-testing` | `5.1.0` | `5.2.0` |
+| `std-public-contract-evolution` | `1.1.0` | `1.2.0` |
 
-Every changed file has a different version; files that keep their version are byte-identical to the previous pin. For ten of the eleven changed files the artifact's own version history cites the exact blob previously pinned here as its Frozen Version Baseline or protected identity. PHP Coding Style `1.1.0` has no in-file version history; its transition is the central Owner decision DEC-067 (central issue #236, PR #246; central #223 records closure of the earlier verifier direction). No frozen-version/content mismatch is found, and no Freeze, Finalization or completion of the adoption is claimed before acceptance and merge. All final pinned files are verified byte-for-byte against the exact source snapshot.
+No Freeze, Finalization or completion of the adoption is claimed before acceptance and merge. The changed file is verified byte-for-byte against the exact source snapshot.
 
 ## Adoption Validity and Implementation Conformance
 
