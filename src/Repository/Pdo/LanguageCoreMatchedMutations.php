@@ -28,14 +28,15 @@ use WeakMap;
  * `hostWork`; the Host's own raw reads and writes of the same connection go inside it. The Host then reads the receipt
  * that fits what actually happened, and sends no further SQL on the connection before it has:
  *
- * - on a natural return of `run()`, `$root->settlement()` for that attempt; it clears the connection only when it shows
- *   an owned root, the expected transaction outcome, host action `None` and a gate that is not retired;
- * - when `run()` throws, `$root->failureOf($caught)` for that exact throwable; an old receipt, a `NotAdmitted` receipt or
- *   a `settlement()` read in a `finally` block for both paths proves nothing about the failure, and the Host does not
- *   probe a stopped connection or retry blindly.
+ * - on a natural return of `run()`, `$root->settlement()`; on a throw, `$root->failureOf($caught)` for that exact
+ *   throwable. The receipt must be the one of this attempt, not an earlier one;
+ * - after either path the connection is cleared only when that receipt shows ownership `Owned`, the outcome the Host
+ *   expected and host action `None`, together with a gate that is not retired (the gate's retirement is a separate
+ *   observation, not part of the receipt). A missing receipt, an unexpected outcome or a stop means the Host withholds
+ *   the resource: no probe, no speculative rollback and no retry.
  *
- * The exact receipt rule is in the Package Reference, Matched updates and connection qualification, and runs in
- * `examples/05-caller-owned-transaction.php`.
+ * The one canonical recipe is in the Package Reference, Matched updates and connection qualification (*Consuming a
+ * retained root's receipt*), and runs in `examples/05-caller-owned-transaction.php`.
  *
  * The owner uses the guarded non-strict profile: valid updates run in strict and non-strict sessions alike, and the
  * package never changes a session or connection setting. The Host owns the `PDO`, its qualification (an exact

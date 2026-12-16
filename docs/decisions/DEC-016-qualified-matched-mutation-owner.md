@@ -8,7 +8,7 @@
 
 ## Context
 
-A plain UPDATE that matches no row looks the same as a successful no-op, so a concurrent insert could turn a missing-target update into a false success ([#1](https://github.com/Maatify-ltd/php-language-core/issues/1)). Deciding the target first and then updating needs a locking read, a bounded settlement and a clear owner of the transaction. In an arbitrary caller-owned raw transaction the ownership of settlement, cleanup and connection reuse after a failure is ambiguous. The earlier investigation is in [#3](https://github.com/Maatify-ltd/php-language-core/issues/3#issuecomment-7704414393).
+A zero affected-row count alone can mean either a missing target or a matched no-op under changed-row semantics, and an earlier update-then-existence probe could observe a concurrent insert between its two statements and report a false success for a missing target ([#1](https://github.com/Maatify-ltd/php-language-core/issues/1)). Not every plain UPDATE or connection reports a no-op the same way as an absence. Deciding the target first and then updating needs a locking read, a bounded settlement and a clear owner of the transaction. In an arbitrary caller-owned raw transaction the ownership of settlement, cleanup and connection reuse after a failure is ambiguous. The earlier investigation is in [#3](https://github.com/Maatify-ltd/php-language-core/issues/3#issuecomment-7704414393).
 
 ## Decision
 
@@ -31,4 +31,4 @@ A plain UPDATE that matches no row looks the same as a successful no-op, so a co
 
 ## Canonical Contract / Current Owner
 
-This record keeps the rationale only. The current normative contract is owned by the gate, repository and service contracts and the [Package Reference](../../LANGUAGE_CORE_PACKAGE_REFERENCE.md) (*Matched updates and connection qualification*); the [Usage Guide](../guides/USAGE_GUIDE.md) and the examples teach how to consume it.
+This record keeps the rationale only. The current normative contract is owned by the gate, repository and service contracts ([`LanguageCoreMatchedMutations`](../../src/Repository/Pdo/LanguageCoreMatchedMutations.php), [`LanguageRepositoryInterface`](../../src/Repository/LanguageRepositoryInterface.php), [`LanguageManagementService`](../../src/Management/Service/LanguageManagementService.php)) and the [Package Reference](../../LANGUAGE_CORE_PACKAGE_REFERENCE.md) (*Matched updates and connection qualification*); the [Usage Guide](../guides/USAGE_GUIDE.md) and the examples teach how to consume it.

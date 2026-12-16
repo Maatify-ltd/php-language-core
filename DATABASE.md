@@ -1,12 +1,13 @@
 # Database Schema: Maatify/LanguageCore
 
 The canonical definition is [`schema/schema.language_core.sql`](schema/schema.language_core.sql): it holds the policies
-(primary key, soft delete, display order, uniqueness, foreign keys, charset), a `COMMENT` on every column and the
+(primary key, display order, uniqueness, foreign keys, charset), a `COMMENT` on every column and the
 install statements. This page summarises it; the schema file wins on any disagreement. The package owns exactly two
 tables, both with the table prefix `maa_language_core_` and `PRIMARY KEY (id)`, both `InnoDB` with charset `utf8mb4`
 and collation `utf8mb4_unicode_ci`. The collation compares text case-insensitively, so a `code` that differs from an
-existing one only in case is a duplicate under the unique key. The package never deletes a row and uses no soft
-delete: `is_active` is a global activation flag that this package's reads honour, not a soft-delete mechanism.
+existing one only in case is a duplicate under the unique key. The package never deletes a row. `is_active` is a
+global activation flag, not a soft-delete mechanism: only the Consumer reads and an explicit `isActive` filter apply it, and the
+Management, context and identity reads may return inactive languages.
 
 Install the schema file on a **fresh** database only: it contains `DROP TABLE IF EXISTS` statements that destroy existing data
 in these tables. It is not a migration or upgrade; changing an existing database is the Host's own migration, not part of
@@ -38,7 +39,7 @@ UI-specific configuration for languages. At most one row per language.
 
 | Column        | Type             | Description                                                              |
 |:--------------|:-----------------|:-------------------------------------------------------------------------|
-| `id`          | `INT UNSIGNED`   | Primary Key, auto-increment. An internal surrogate; nothing references it. |
+| `id`          | `INT UNSIGNED`   | Primary Key, auto-increment. An internal surrogate; no package table references it. |
 | `language_id` | `INT UNSIGNED`   | The owning language, `maa_language_core_languages(id)`. Unique.          |
 | `direction`   | `ENUM(ltr, rtl)` | Text direction. Default `ltr`.                                           |
 | `icon`        | `VARCHAR(255)`   | Path or URL to the flag icon, stored as supplied; `NULL` = none.         |
