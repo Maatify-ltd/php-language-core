@@ -147,11 +147,14 @@ final readonly class LanguageManagementService
     /**
      * Registers a language and its settings and returns the new language id.
      *
-     * When `fromPdo` or a custom owned creation boundary commits, the returned id is confirmed and committed; inside a
-     * joined caller transaction or under trusted work (retained root) the id is pending its owner's outcome. A throw
-     * does not prove rollback, absence or connection reusability. The language is placed at the next sort position (a
-     * plain read of the maximum, so two concurrent creations can get the same position). The position is written only
-     * on settings INSERT; a settings row initialized or moved by another request keeps its position.
+     * When `fromPdo` or a custom owned creation boundary commits, the returned id is confirmed; inside a joined caller
+     * transaction or under trusted work (retained root) the id is pending its owner's outcome. A throw does not prove
+     * rollback, absence or connection reusability. The language is placed at the next sort position (a plain read of
+     * the maximum, so two concurrent creations can get the same position). The position is written only on settings
+     * INSERT; a settings row initialized or moved by another request keeps its position. Local statement/read/close
+     * guards and the capacity/id check raise `LanguageStorageException`; native PDO and Host throwables propagate
+     * unchanged from the repository; the custom boundary's atomicity and the returned id are the composer's obligation
+     * (the service checks only that the result is a positive `int`).
      *
      * @throws \Maatify\LanguageCore\Exception\LanguageStorageException when the next sort position (after the shared next-position read) cannot fit the signed INT column before any write, or the inserted identity id is invalid/unrepresentable (after INSERT, before any settings write; the identity is rolled back by an owned boundary when that rollback is confirmed; otherwise it is reconciled through the connection's real owner)
      * @throws \Maatify\PhpPersistence\Ordering\Exception\OrderingExecutionException when the shared engine raises an execution failure on the next-position read (or PHP integer exhaustion on 32-bit PHP before the local guard)

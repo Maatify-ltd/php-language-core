@@ -44,17 +44,15 @@ interface LanguageRepositoryInterface
      * before SQL; null is unchanged, zero has no additional positivity restriction here, and a missing in-range
      * fallback is still the database's FK error. This input check is separate from the post-insert id check below.
      *
-     * Duplicate-key classification (PDO implementation): in `ERRMODE_EXCEPTION` the error mode is recorded before the
-     * execute; if the execute throws, the implementation inspects the original `PDOException` for SQLSTATE `23000` and
-     * driver code `1062` (integer or string), confirms with fresh statement errorInfo that the evidence agrees, and
-     * raises `LanguageAlreadyExistsException` with the original exception as its cause; if that inspection or the
-     * confirmation itself throws, the original exception is preserved and rethrown unchanged. In `ERRMODE_SILENT` and
-     * `ERRMODE_WARNING` a failed execute that did not throw classifies the fresh `errorInfo` and raises
-     * `LanguageAlreadyExistsException` with a diagnostic `PDOException` from that `errorInfo` as its cause, or
-     * `LanguageStorageException` for other failures.
-     * A Host warning handler's exception propagates unchanged in every mode. No duplicate attribution is attached to
-     * prepare, cursor-close or lastInsertId failures; failed cursor close after a successful INSERT prevents the id
-     * read and raises `LanguageStorageException`. No compensation or replay follows any failure.
+     * Duplicate-key classification (PDO implementation): the error mode is recorded before execute. A thrown
+     * `PDOException` is classified only when the recorded mode is `ERRMODE_EXCEPTION`, it carries exact SQLSTATE
+     * `23000` and driver code `1062` (int or string), and fresh statement `errorInfo` confirms that exact pair; a
+     * missing or disagreeing pair, or a throwing confirmation, preserves the original object unchanged. If execute
+     * returns false, fresh statement `errorInfo` is classified independently of mode: an exact pair raises
+     * `LanguageAlreadyExistsException` with a diagnostic previous; otherwise `LanguageStorageException` with a
+     * diagnostic previous only when usable. If `errorInfo` inspection itself throws on the false-return path, that
+     * throwable propagates. No duplicate attribution is attached to prepare, cursor-close or lastInsertId failures.
+     * A Host warning handler's throwable propagates unchanged in every mode. No compensation or replay.
      *
      * An invalid, missing or unrepresentable lastInsertId raises `LanguageStorageException` after the INSERT; the
      * identity may already exist in the database. No settings write follows that failure in the management service, and

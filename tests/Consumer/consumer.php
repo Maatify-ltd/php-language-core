@@ -168,8 +168,9 @@ set_exception_handler(static function (Throwable $unexpected): never {
 });
 
 /**
- * Runs a retained root and reads the root receipt only on an unexpected throw, then fails closed at once (the
- * connection is never reused); `$allowed` is the one throw the scenario expects and does not trigger a receipt read.
+ * Runs a retained root and reads the receipt only on an unexpected throw, then fails closed (the connection is never
+ * reused); `$allowed` is the one expected throw and does not trigger a receipt read. The caller checks the natural
+ * receipt separately; no implicit handback is assumed.
  */
 function runRoot(PdoBoundMatchedMutationTransaction $root, callable $unit, ?Throwable $allowed = null): void
 {
@@ -193,9 +194,9 @@ function check(bool $condition, string $message): void
 }
 
 /**
- * The number a single-value query returns (a count). It is also trusted-work code of a root (`hostWork`), so it follows that
- * contract: a failed query, a missing or non-integer value and a cursor that is not confirmed closed all THROW (the root
- * then reports its own receipt), and nothing follows a failed read.
+ * The number a single-value query returns. Accepts any PHP `int` or a canonical non-negative decimal string cast to
+ * `int`; confirms cursor close. No integer round-trip guarantee. A failed query, a missing/non-castable value or an
+ * unconfirmed close all throw.
  */
 function count_of(PDO $pdo, string $sql): int
 {
@@ -237,7 +238,12 @@ function entry(PdoLanguageSearchReader $search, int $id): LanguageDirectoryEntry
     return $search->getById($id) ?? fail('the language ' . $id . ' is missing');
 }
 
-/** @param class-string<Throwable> $expected */
+/**
+ * Asserts that `$action` throws an instance of `$expected`; rethrows `HarnessFailure` from within the action
+ * unchanged; calls `fail()` if nothing is thrown or the thrown type does not match.
+ *
+ * @param class-string<Throwable> $expected
+ */
 function throws(string $expected, callable $action, string $message): Throwable
 {
     try {

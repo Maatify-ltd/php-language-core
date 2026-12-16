@@ -27,9 +27,9 @@ use Throwable;
  * another statement of the same move already ran), never mocked. `createLanguage` failure tests cover all three error
  * modes; sort-order operation coverage depends on the sub-test.
  *
- * In `ERRMODE_EXCEPTION` the connection's `PDOException` reaches the caller unchanged; in `ERRMODE_SILENT` and
- * `ERRMODE_WARNING` the library's own execution exception propagates directly (no driver error is invented: the library
- * does not expose one, and the package does not wrap it in a `LanguageStorageException`).
+ * In `ERRMODE_EXCEPTION` the connection's own `PDOException` type is asserted at the caller; in `ERRMODE_SILENT` and
+ * the suppressed-warning test the shared `OrderingExecutionException` type is asserted directly (no package wrapper);
+ * the independent throwing-handler test asserts `ErrorException` type.
  */
 final class LanguageCoreOrderingErrorModeIntegrationTest extends MariaDbTestCase
 {

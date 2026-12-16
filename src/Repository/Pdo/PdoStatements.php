@@ -9,9 +9,9 @@ use PDO;
 use PDOStatement;
 
 /**
- * Statement helpers shared by the PDO repositories: on a connection that does not throw, a statement that cannot be
- * prepared or run raises `LanguageStorageException` instead of being reported through a return value (on a connection
- * in `ERRMODE_EXCEPTION` the `PDOException` propagates).
+ * Statement helpers shared by the PDO repositories. Common rule: a thrown native or Host throwable propagates
+ * unchanged; a returned failure raises `LanguageStorageException` with a diagnostic previous only when the driver
+ * reports usable `errorInfo`.
  *
  * @internal
  */
@@ -20,9 +20,8 @@ final class PdoStatements
     private function __construct() {}
 
     /**
-     * Wraps `PDO::prepare`. On a connection in `ERRMODE_EXCEPTION` a failure propagates as the connection's own
-     * `PDOException`; in non-exception modes a `false` return raises `LanguageStorageException` with a diagnostic
-     * previous from `PDO::errorInfo`.
+     * Wraps `PDO::prepare`. Applies the common rule: thrown propagates unchanged; `false` raises
+     * `LanguageStorageException` with a diagnostic previous from `PDO::errorInfo` when usable.
      */
     public static function prepare(PDO $pdo, string $sql): PDOStatement
     {
@@ -36,9 +35,8 @@ final class PdoStatements
     }
 
     /**
-     * Wraps `PDO::query` for parameter-free SQL. On a connection in `ERRMODE_EXCEPTION` a failure propagates as the
-     * connection's own `PDOException`; in non-exception modes a `false` return raises `LanguageStorageException` with
-     * a diagnostic previous from `PDO::errorInfo`.
+     * Wraps `PDO::query` for parameter-free SQL. Applies the common rule: thrown propagates unchanged; `false` raises
+     * `LanguageStorageException` with a diagnostic previous from `PDO::errorInfo` when usable.
      */
     public static function query(PDO $pdo, string $sql): PDOStatement
     {
@@ -81,8 +79,9 @@ final class PdoStatements
     /**
      * A diagnostic `PDOException` built from usable `errorInfo` (a string SQLSTATE and a numeric driver code) to
      * travel as the previous exception; `null` when the driver reports no usable pair. The constructed exception
-     * carries the SQLSTATE and driver code from the array — it was not thrown by the driver and is a diagnostic
-     * carrier only. Used by callers that read `errorInfo` directly (the false-return path in silent and warning modes).
+     * carries the SQLSTATE and the driver code cast to `int` — it was not thrown by the driver and is a diagnostic
+     * carrier only, not a strict duplicate predicate. Used by callers that read `errorInfo` directly (the false-return
+     * path in silent and warning modes).
      *
      * @param array<array-key, mixed> $errorInfo
      */
@@ -191,8 +190,8 @@ final class PdoStatements
     }
 
     /**
-     * Confirms the end of a statement's cursor: a `closeCursor()` that returns `false` is a failure, never a result. Trusted
-     * `hostWork` and every participating raw operation must leave no open cursor and must raise a failed close.
+     * Confirms the end of a statement's cursor: `false` raises `LanguageStorageException` without a previous; a thrown
+     * failure propagates unchanged. Helpers do not require all readers to call close.
      *
      * @throws LanguageStorageException
      */
@@ -203,6 +202,7 @@ final class PdoStatements
         }
     }
 
+    /** `null`, empty or `'00000'` is a normal end; any other returned SQLSTATE raises `LanguageStorageException` without a previous. */
     private static function assertNoReadError(PDOStatement $statement): void
     {
         $code = $statement->errorCode();

@@ -7,9 +7,10 @@ namespace Maatify\LanguageCore\Exception;
 use Maatify\Exceptions\Exception\Validation\InvalidArgumentMaatifyException;
 
 /**
- * An input to a Command, search criteria, service method or repository is outside its contract: an empty, over-long
- * or blank name or code, a non-UTF-8 or over-long icon, a non-null `CreateLanguageCommand` fallback id or an
- * `UpdateLanguageSettingsCommand` language id below 1, a non-list ids/codes criteria input, a criteria ids member
+ * An input to a Command, search criteria, service method or repository is outside its contract: a literal-empty or
+ * non-UTF-8 name or code, a column character-limit violation; command/service blank-name and code-format violations;
+ * a non-UTF-8 or over-long icon; a non-null `CreateLanguageCommand` fallback id or an
+ * `UpdateLanguageSettingsCommand` language id below 1; a non-list ids/codes criteria input, a criteria ids member
  * that is not a positive PHP int, a criteria codes member that is not a non-empty valid UTF-8 string, a criteria
  * scalar string filter (code, codeContains, nameContains, text) that is a literal empty string, a move position
  * below 1, a raw repository sort_order outside signed INT (-2147483648..2147483647), or an identity assigned to

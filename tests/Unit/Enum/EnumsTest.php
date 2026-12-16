@@ -12,8 +12,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Pins the `LanguageCoreErrorCodeEnum` case names and serialized values that other systems read; the
- * `TextDirectionEnum` column-value and round-trip assertions have their own test here.
+ * Pins all three package enums: the `LanguageCoreErrorCodeEnum` case names and serialized values that other systems
+ * read; the `TextDirectionEnum` column-value and round-trip assertions; and the `LanguageSearchOrderEnum` documented
+ * case set. Each enum has its own test method.
  */
 final class EnumsTest extends TestCase
 {

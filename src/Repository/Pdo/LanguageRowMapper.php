@@ -11,12 +11,13 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
 
 /**
- * The one place where stored rows become DTOs. Required columns (`id`, `name`, `code`, `is_active`, `created_at`) are
- * read and converted to their domain types (`integer`, `flag`, `direction`); a column value outside the expected type
- * or range raises `LanguageStorageException`. Nullable base-row fields (`fallback_language_id`, `updated_at`) and
+ * The one place where stored rows become DTOs. Required columns: `name`, `code`, `created_at` as non-empty strings;
+ * `id` and `fallback_language_id` as positive integers when present; exact integer/flag conversions; `direction` as a
+ * valid enum when present. No full column-range, UTF-8 or cross-field validation: `sort_order` fits PHP int
+ * losslessly; the schema owns the storage range. Nullable base-row fields (`fallback_language_id`, `updated_at`) and
  * optional join fields (`icon`, `direction` from settings, `sort_order`) default to `null` when absent or unjoined.
- * An empty `icon` is normalised to `null` in `language()` and `directoryEntry()` (a nullable icon column); `settings()`
- * returns the icon exactly as stored.
+ * An empty `icon` is normalised to `null` in `language()` and `directoryEntry()`; `settings()` returns the icon
+ * exactly as stored.
  *
  * @internal
  */
@@ -87,6 +88,9 @@ final class LanguageRowMapper
     }
 
     /**
+     * Settings row: positive `language_id`, valid `direction` enum, lossless integer `sort_order`, nullable raw `icon`
+     * (empty string is stored and returned as-is); missing or invalid required fields raise `LanguageStorageException`.
+     *
      * @param array<string, mixed> $row
      * @throws LanguageStorageException
      */

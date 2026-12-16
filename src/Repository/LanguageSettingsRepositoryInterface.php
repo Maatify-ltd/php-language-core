@@ -18,21 +18,13 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
 /**
  * Persistence of language presentation settings (table `maa_language_core_language_settings`).
  *
- * All operations check the retirement fence before any statement. Ordinary read/upsert failures follow
- * `LanguageRepositoryInterface`: the connection's own PDOException propagates unchanged when thrown; a statement
- * reported failed without throwing raises LanguageStorageException, as does an unreadable stored row. In
- * ERRMODE_WARNING a throwing Host error handler supplies the original throwable. An upsert FK violation (unknown
- * language id inside the unsigned INT range) is a database error, not a package exception. In moveSortOrder() and
- * getNextSortOrder(), actual maatify/php-persistence execution exceptions propagate directly, with no package
- * wrapper; native PDO and Host throwables still escape unchanged. A returned next position outside
- * signed INT column capacity raises LanguageStorageException (no previous) after the shared next-position read and
- * before any subsequent write; PHP integer exhaustion inside the shared engine raises OrderingExecutionException
- * first. A move that fails after one of its statements ran attempts undo (the savepoint inside a caller
- * transaction is rolled back, or outside a caller transaction an owned transaction is rolled back); if the cleanup
- * itself throws, Stable Persistence preserves the original throwable and does not prove rollback succeeded or the
- * connection is reusable. This undo is distinct from the best-effort undo of an ordinary read/write path, but it is
- * not guaranteed. A deadlock or lock timeout that the server uses to end the caller's transaction cannot be
- * undone by this package; a lock timeout that did not end the caller's transaction is a separate case.
+ * PDO settings operations consult the retirement fence. An in-range unknown language id is a database FK failure:
+ * thrown native or Host throwable propagates unchanged; a statement reported failed without throwing raises local
+ * `LanguageStorageException`. On a thrown move failure the shared engine attempts cleanup of its owned transaction
+ * or operation savepoint as applicable, preserves the primary throwable, and neither cleanup nor connection reuse is
+ * proven by the throw. Ordinary raw reads and upsert do not own or undo a caller transaction. In `moveSortOrder`
+ * and `getNextSortOrder`, actual `maatify/php-persistence` execution failures propagate directly with no package
+ * wrapper; native PDO and Host throwables escape unchanged.
  */
 interface LanguageSettingsRepositoryInterface
 {
@@ -45,7 +37,8 @@ interface LanguageSettingsRepositoryInterface
      * Returns the settings row of the language whose code equals the supplied code under the column collation
      * (`utf8mb4_unicode_ci` in the shipped schema, case-insensitive), read in one statement; the same raw result as
      * `getByLanguageId` for that language's id (an icon stored as an empty string stays an empty string). `null` when
-     * no language has that code or the language has no settings row; an empty code finds nothing without a query.
+     * no language has that code or the language has no settings row; an empty code finds nothing without a query
+     * (the empty fast path runs after the retirement fence).
      */
     public function getByLanguageCode(string $code): ?LanguageSettingsDTO;
 
@@ -75,22 +68,18 @@ interface LanguageSettingsRepositoryInterface
      * Moves a language to a new position in the global order, delegated to `maatify/php-persistence`. A target above
      * the last position is limited to the last position and the languages in between shift by one. `true` on a
      * completed move and on a no-op (already at the position); `false` when the language has no settings row, in which
-     * case nothing changed. Inside a Host transaction, an initial locking-read miss returns before creating an operation
-     * savepoint. A target-update miss after the mutation window requires confirmed rollback to and release of that
-     * savepoint; an owned `false` requires confirmed rollback. A failed mandatory settlement raises and does not
-     * prove connection reusability. `$newSortOrder` must be at least 1. A database error is the connection's
-     * `PDOException` in `ERRMODE_EXCEPTION` and the `maatify/php-persistence` execution exception propagated directly
-     * in the other modes (no package wrapper; see the interface description for the undo).
+     * case nothing changed. Inside a Host transaction, an initial locking-read miss returns before creating an
+     * operation savepoint. `$newSortOrder` must be at least 1. Actual `maatify/php-persistence` execution failures
+     * propagate directly with no package wrapper; native PDO and Host throwables escape unchanged.
      */
     public function moveSortOrder(int $languageId, int $newSortOrder): bool;
 
     /**
-     * `MAX(sort_order) + 1`, or `1` when the table is empty, delegated to `maatify/php-persistence`. A plain read that
-     * takes no lock. A database or statement error propagates as the connection's own `PDOException` in
-     * `ERRMODE_EXCEPTION`, or as the `maatify/php-persistence` execution exception (`OrderingExecutionException`)
-     * directly in the other modes (no package wrapper; no previous exception is invented). A next position outside the
-     * signed INT column capacity raises `LanguageStorageException` (the local capacity guard; no previous exception) on
-     * 64-bit PHP before any subsequent write. On 32-bit PHP, PHP integer exhaustion inside the shared engine raises
+     * `MAX(sort_order) + 1`, or `1` when the table is empty, delegated to `maatify/php-persistence`. A plain read
+     * that takes no lock. Actual `maatify/php-persistence` execution failures propagate directly with no package
+     * wrapper; native PDO and Host throwables escape unchanged. A next position outside the signed INT column capacity
+     * raises `LanguageStorageException` (the local capacity guard; no previous exception) on 64-bit PHP before any
+     * subsequent write. On 32-bit PHP, PHP integer exhaustion inside the shared engine raises
      * `OrderingExecutionException` before the local guard fires. This is a storage limit, not a maximum number of
      * languages.
      */

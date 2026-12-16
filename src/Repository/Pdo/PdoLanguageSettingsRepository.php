@@ -22,9 +22,12 @@ use Maatify\LanguageCore\Repository\LanguageColumnLimits;
 use PDO;
 
 /**
- * PDO implementation of `LanguageSettingsRepositoryInterface` on table `maa_language_core_language_settings`. See
- * the interface for the shared error contract and per-operation result semantics. All operations check the retirement
- * fence; the sort-order move uses `ScopedOrderingManager` and runs outside the retained matched root.
+ * PDO implementation of `LanguageSettingsRepositoryInterface` on table `maa_language_core_language_settings`. Raw
+ * reads and upsert check close and own no transaction; the empty-code fast path runs after the fence; upsert returns
+ * `true` including on a no-op. The sort-order move uses `ScopedOrderingManager` with a caller-transaction savepoint
+ * for the mutation window; an initial locking-read miss precedes the savepoint. Next sort order: plain unlocked
+ * `MAX+1` or `1` on an empty table; a next position outside signed INT capacity raises `LanguageStorageException`
+ * with no previous; shared PHP integer exhaustion raises `OrderingExecutionException` first.
  */
 final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRepositoryInterface
 {

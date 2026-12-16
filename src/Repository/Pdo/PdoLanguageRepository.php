@@ -24,9 +24,10 @@ use Maatify\LanguageCore\Exception\LanguageStorageException;
 use Maatify\LanguageCore\Repository\LanguageColumnLimits;
 
 /**
- * PDO implementation of `LanguageRepositoryInterface` on table `maa_language_core_languages`. See the interface for
- * the shared error contract and per-operation result semantics. Settlement context for failed matched mutations
- * follows `LanguageCoreMatchedMutations`; the connection is retired after any matched-mutation failure.
+ * PDO implementation of `LanguageRepositoryInterface` on table `maa_language_core_languages`. Identity reads use the
+ * retirement fence and confirm cursor close before mapping or returning absence. Raw create owns no transaction.
+ * Matched changes require the qualified shared owner; Basic settlement vs a pending result in a retained root, no raw
+ * caller transaction. Consult current settlement and the retirement state, not a historical receipt.
  */
 final readonly class PdoLanguageRepository implements LanguageRepositoryInterface
 {
@@ -46,12 +47,10 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
     ) {}
 
     /**
-     * Checks the retirement fence before any statement. Duplicate-key classification: in exception mode confirms with
-     * fresh statement `errorInfo` and raises `LanguageAlreadyExistsException` with the native exception as its cause;
-     * in non-exception mode classifies fresh `errorInfo` and raises `LanguageAlreadyExistsException` with a diagnostic
-     * `PDOException` as its cause, or `LanguageStorageException` for other failures. A false cursor close after a
-     * successful INSERT raises `LanguageStorageException` (no previous); `lastInsertId` is validated to be a positive
-     * int representable as a PHP int without loss.
+     * Validates inputs before SQL, applies the retirement fence, executes INSERT once and confirms cursor close before
+     * reading the positive losslessly representable id. Only verified duplicate evidence is classified as described in
+     * `LanguageRepositoryInterface::create`; other native and Host throwables escape unchanged. No owned transaction,
+     * replay or compensation.
      */
     public function create(
         string $name,

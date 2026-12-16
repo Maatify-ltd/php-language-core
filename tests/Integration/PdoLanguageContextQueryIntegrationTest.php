@@ -9,10 +9,9 @@ use Maatify\LanguageCore\Repository\Pdo\PdoLanguageContextQuery;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
 
 /**
- * `PdoLanguageContextQuery` on a real MariaDB (Integration): three operations — id and code lookups plus one
- * whole-set list. The reads join the
- * settings when there are any, order the lists by position (languages without settings last, then id) and read an
- * unknown language as none. The registry bound of the list reads is checked in
+ * `PdoLanguageContextQuery` on a real MariaDB (Integration): one whole-set list and two lookups (id and code), on
+ * both native and emulated prepared-statement connections. The list read joins optional settings, orders by position
+ * (languages without settings last, then id), and returns all states. The whole-set size contract is verified in
  * `LanguageRegistryHasNoMaximumIntegrationTest`.
  */
 final class PdoLanguageContextQueryIntegrationTest extends MariaDbTestCase

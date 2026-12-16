@@ -36,7 +36,7 @@ final class WorkloadDisposal
 
     /**
      * Opens one more workload connection with its identity ACCOUNTED FOR FROM THE START: the slot is recorded as `null`
-     * before the connection is opened. A failure (throw) of `$open` leaves the slot `null`; a non-positive-integer (or
+     * before the connection is opened. Either callable throwing leaves the slot `null`; a non-positive-integer (or
      * non-integer) returned by `$identityOf` is recorded in the slot as-is. `endConfirmed` treats both as unknown and
      * returns `false`, which forbids the destructive cleanup.
      *
@@ -58,10 +58,11 @@ final class WorkloadDisposal
     }
 
     /**
-     * Predicate only: does not run the destructive fixture cleanup. Returns `true` only after every session's end is
-     * affirmatively confirmed (the integer 0 from `$liveCount`). Returns `false` when: `$sessions` is empty,
-     * `$attempts` is less than 1, any session identity is not a positive integer, the probe throws, or the
-     * confirmation budget is exhausted without an affirmative zero.
+     * Attempts disposal of every session, then probes for confirmation; does not run the destructive fixture cleanup.
+     * Returns `true` only after every session's end is affirmatively confirmed (the integer 0 from `$liveCount`);
+     * a dispose failure is not an end. Returns `false` when: `$sessions` is empty, `$attempts` is less than 1, any
+     * session identity is not a positive integer, the probe throws, or the confirmation budget is exhausted without an
+     * affirmative zero.
      *
      * @param array<array-key, mixed> $sessions
      * @param callable(int): void $dispose

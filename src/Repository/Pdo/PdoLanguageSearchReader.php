@@ -17,9 +17,10 @@ use PDO;
 
 /**
  * PDO implementation of `LanguageSearchReaderInterface` and `LanguageSearchPageReaderInterface`. Filters and orders
- * are SQL; column collation decides what a fragment matches. `search` returns every match without a declared maximum;
- * `searchPage` pages the same filters through `maatify/php-persistence`'s `PdoPaginator`. Checks the retirement
- * fence before each operation. See the interfaces for the shared error contract and per-operation result semantics.
+ * are SQL; column collation decides what a fragment matches. `search` returns every match with no cap imposed by this
+ * package; `searchPage` pages the same filters through `maatify/php-persistence`'s `PdoPaginator`. This reader does
+ * not consult the matched-mutation retirement fence; the Host owns the connection. See the interfaces for result and
+ * failure contracts.
  */
 final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInterface, LanguageSearchPageReaderInterface
 {

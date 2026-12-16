@@ -11,8 +11,9 @@ use PDO;
 
 /**
  * PDO implementation of `LanguageContextQueryInterface`. Queries `maa_language_core_languages` LEFT-joined with
- * `maa_language_core_language_settings`; checks the retirement fence before each operation. See the interface for
- * the shared error contract and per-operation result semantics.
+ * `maa_language_core_language_settings`; returns any-state languages with optional joined settings. This reader does
+ * not consult the matched-mutation retirement fence; the Host owns the connection. See the interface for result and
+ * failure contracts.
  */
 final readonly class PdoLanguageContextQuery implements LanguageContextQueryInterface
 {

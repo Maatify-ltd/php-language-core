@@ -12,10 +12,10 @@ use Maatify\PhpPersistence\Pagination\ValueObject\SortWhitelist;
 
 /**
  * The SQL shared by the operational read implementations and the Consumer directory reader: one select list, one FROM,
- * whole-set and filtered COUNT, the WHERE built from `LanguageSearchCriteria` (every value bound, nothing concatenated
- * except fixed fragments and integers), the fixed ORDER BY of each `LanguageSearchOrderEnum` case
- * (`BySortOrderThenName` uses name as the tie-breaker after sort_order), and the pagination descriptor for the shared
- * `PdoPaginator`.
+ * filtered COUNT and unfiltered COUNT_ALL, the WHERE built from `LanguageSearchCriteria` (every value bound, nothing
+ * concatenated except fixed fragments and integers), the fixed ORDER BY of each `LanguageSearchOrderEnum` case
+ * (`BySortOrderThenName` uses position, then name, then id; `BySortOrderThenId` uses position then id; settings-less
+ * rows last in both position orders only), and the pagination descriptor for the shared `PdoPaginator`.
  *
  * @internal
  */

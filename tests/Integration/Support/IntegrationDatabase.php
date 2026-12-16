@@ -12,9 +12,9 @@ use RuntimeException;
 /**
  * Opens the Integration connections, but only to a database proven disposable. `connect()` runs the disposability
  * guard; additional connections (including the information-schema connection) rely on `connect()` having run first.
- * `installSchema()` requires `connect()` to have already run on the same test. A connection is in
- * `ERRMODE_EXCEPTION`, the recommended mode, unless the test asks for another one: the package supports every PDO
- * error mode. A scalar result of `fetchAll()` may also be `false` on a failed fetch without throwing.
+ * The fixture schema connection allows multi-statements; workload connections do not. `installSchema()` requires
+ * `connect()` to have already run on the same test. A connection is in `ERRMODE_EXCEPTION`, the recommended mode,
+ * unless the test asks for another one: the package supports every PDO error mode.
  */
 final class IntegrationDatabase
 {
@@ -82,7 +82,10 @@ final class IntegrationDatabase
         return self::open($dsn, self::requiredEnv('LANGUAGE_CORE_INTEGRATION_DB_USER'), $errorMode);
     }
 
-    /** The first column of the first row of a query on the given connection (may be `false` when no row exists); a failed query is an error. */
+    /**
+     * The first column of the first row of a query on the given connection via `fetchColumn`; `false` when no row
+     * exists or when the fetch itself failed without throwing. A failed query is an error.
+     */
     public static function scalar(PDO $pdo, string $sql): mixed
     {
         $statement = $pdo->query($sql);

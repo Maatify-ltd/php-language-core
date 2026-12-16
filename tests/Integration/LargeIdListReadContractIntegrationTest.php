@@ -19,10 +19,10 @@ use PDO;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
- * Large-input contract for `PdoLanguageSearchReader` and `PdoLanguagePaginator`. Id-list success tests cover all
- * three PDO error modes on native and emulated connections; code-list success tests cover `ERRMODE_EXCEPTION` on
- * native and emulated connections only (via `prepareModes`). Duplicate rows are forbidden. The failure path covers
- * every error mode independently.
+ * Large-input contract for `PdoLanguageSearchReader` search/count/searchPage (shared `PdoPaginator`). Id-list
+ * success tests cover all three PDO error modes on native and emulated connections; code-list success tests cover
+ * `ERRMODE_EXCEPTION` on native and emulated connections only (via `prepareModes`). Duplicate rows are forbidden.
+ * The failure path covers every error mode independently.
  */
 final class LargeIdListReadContractIntegrationTest extends MariaDbTestCase
 {

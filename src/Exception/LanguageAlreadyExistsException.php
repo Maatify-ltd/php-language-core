@@ -24,9 +24,9 @@ final class LanguageAlreadyExistsException extends LanguageCoreConflictException
 {
     /**
      * @param string $code the code that is taken, as supplied
-     * @param \Throwable|null $previous the driver error or persistence throwable when the repository verified a
-     *                                  unique-key violation; `null` when the service's own precheck raised this
-     *                                  exception before the write
+     * @param \Throwable|null $previous the exact native exception or shared/native throwable on the thrown-path, the
+     *                                  diagnostic PDO previous on the false-return path; `null` when the service's
+     *                                  own precheck raised this exception before the write
      */
     public function __construct(string $code, ?\Throwable $previous = null)
     {

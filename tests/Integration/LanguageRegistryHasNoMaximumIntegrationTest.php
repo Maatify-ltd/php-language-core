@@ -12,9 +12,9 @@ use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
 
 /**
- * The registry has no declared maximum, so every repository read that returns it whole returns all of it,
- * however many languages it holds (here 100, the old maximum, 101, one past it, and 2500, a registry of thousands). The four whole-set reads are
- * checked; the search and directory reads have their own tests.
+ * Three whole-set collection reads: `listAll` and `listAllWithContext` select all states; `listActiveForSelect`
+ * selects active rows with settings. Counts by independent SQL predicate; sizes 100/101/2500 with and without
+ * pre-existing rows in rolled-back fixtures. Search and other directory reads have their own tests.
  *
  * Each read selects different rows (all languages, active ones, active ones with a settings row), so a fixture is
  * built per read: rows are added until the read's own predicate, counted independently in SQL, selects exactly the

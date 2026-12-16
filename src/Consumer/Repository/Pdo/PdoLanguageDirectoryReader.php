@@ -15,7 +15,8 @@ use PDO;
 /**
  * PDO implementation of the Consumer contract `LanguageDirectoryReaderInterface` (`maa_language_core_languages` joined
  * with its `maa_language_core_language_settings` row; `LEFT JOIN` for the entry reads, `INNER JOIN` for
- * `listActiveForSelect`).
+ * `listActiveForSelect`; active rows only). This reader does not consult the matched-mutation retirement fence; the
+ * Host owns the connection.
  */
 final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryReaderInterface
 {
