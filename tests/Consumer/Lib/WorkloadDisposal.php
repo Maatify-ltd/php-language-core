@@ -58,11 +58,12 @@ final class WorkloadDisposal
     }
 
     /**
-     * Attempts disposal of every session, then probes for confirmation; does not run the destructive fixture cleanup.
-     * Returns `true` only after every session's end is affirmatively confirmed (the integer 0 from `$liveCount`);
-     * a dispose failure is not an end. Returns `false` when: `$sessions` is empty, `$attempts` is less than 1, any
-     * session identity is not a positive integer, the probe throws, or the confirmation budget is exhausted without an
-     * affirmative zero.
+     * Validates first (empty sessions, insufficient attempts, non-int or non-positive-int identity → returns `false`
+     * immediately, without disposal or probing), then attempts disposal of every session, then probes for
+     * confirmation; does not run the destructive fixture cleanup. A non-int result from `$liveCount` immediately
+     * refuses (not an end). Returns `true` only after every session's end is affirmatively confirmed (the exact
+     * integer 0 from `$liveCount`); a dispose failure is not an end. Returns `false` on probe throw or budget
+     * exhaustion without an affirmative zero.
      *
      * @param array<array-key, mixed> $sessions
      * @param callable(int): void $dispose

@@ -12,14 +12,15 @@ use Maatify\LanguageCore\Tests\Integration\Support\IntegrationDatabase;
 use Maatify\LanguageCore\Tests\Integration\Support\MariaDbTestCase;
 
 /**
- * Three whole-set collection reads: `listAll` and `listAllWithContext` select all states; `listActiveForSelect`
- * selects active rows with settings. Counts by independent SQL predicate; sizes 100/101/2500 with and without
+ * Three whole-set collection reads: `listAll` and `listAllWithContext` both use an all-state predicate; `listActiveForSelect`
+ * uses an active-with-settings predicate. Counts by independent SQL predicate; sizes 100/101/2500 with and without
  * pre-existing rows in rolled-back fixtures. Search and other directory reads have their own tests.
  *
- * Each read selects different rows (all languages, active ones, active ones with a settings row), so a fixture is
- * built per read: rows are added until the read's own predicate, counted independently in SQL, selects exactly the
- * wanted number. That holds whatever the database already contains (the case "with pre-existing languages" adds
- * active, inactive and settings-less ones first). Everything runs in a transaction that is rolled back.
+ * Each read has its own predicate (`listAll`/`listAllWithContext`: all states; `listActiveForSelect`: active with
+ * settings row), so a fixture is built per read: rows are added until the read's own SQL predicate, counted
+ * independently, selects exactly the wanted number. That holds whatever the database already contains (the case "with
+ * pre-existing languages" adds active, inactive and settings-less rows first). Everything runs in a transaction that
+ * is rolled back.
  */
 final class LanguageRegistryHasNoMaximumIntegrationTest extends MariaDbTestCase
 {

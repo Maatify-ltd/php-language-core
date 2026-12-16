@@ -22,10 +22,10 @@ use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Failure and mutation-outcome contract of the PDO repositories, on a mocked connection: a statement that fails
- * without a `PDOException` raises `LanguageStorageException`, an unreadable row raises, and a duplicate code raises
- * `LanguageAlreadyExistsException` (simulated witnesses only; the actual matched-mutation contracts are Integration
- * tests). Ordering library exceptions propagate directly without being wrapped in `LanguageStorageException`.
+ * Failure and mutation-outcome contract of the PDO repositories, on a mocked connection: a simulated returned false
+ * raises `LanguageStorageException`; a simulated thrown throwable propagates unchanged; an unreadable row raises
+ * `LanguageStorageException`; a duplicate code raises `LanguageAlreadyExistsException` (simulated witnesses only;
+ * the actual matched-mutation contracts are Integration tests). Ordering library exceptions propagate directly.
  */
 final class PdoRepositoryFailureSemanticsTest extends TestCase
 {

@@ -14,8 +14,8 @@ use Maatify\LanguageCore\Exception\LanguageCoreInvalidArgumentException;
  *
  * - `ids`: the language ids to keep (a list of positive PHP ints, with no declared count cap). An empty list omits
  *   this predicate. Duplicates do not multiply results. The PDO reader preserves these integers using a bound JSON
- *   array for a list beyond the native parameter budget; ordinary lists keep named placeholders.
- *   Server packet and resource limits still apply.
+ *   array for a list beyond the combined native parameter budget (ids + codes + other filter bindings + two reserved
+ *   page bindings); ordinary lists keep named placeholders. Server packet and resource limits still apply.
  * - `code`: equality under the column collation (case-insensitive with the shipped `utf8mb4_unicode_ci` schema),
  *   not substring or wildcard matching. A `null` code omits this filter. `search`, `count` and `searchPage` share
  *   this predicate; returned entries keep the stored code and casing. `codeContains`, `nameContains`: a literal
@@ -27,7 +27,7 @@ use Maatify\LanguageCore\Exception\LanguageCoreInvalidArgumentException;
  *   language matches when its code equals any of them under the column collation, as `code` does. Values are kept as
  *   supplied (no trimming, case folding, format check, numeric conversion or truncation). Duplicates do not multiply
  *   results. The list is combined with AND with every other filter, `ids` and `code` included. An empty list omits
- *   this predicate. Like `ids`, a list beyond the native parameter budget is bound as one JSON array of strings,
+ *   this predicate. Like `ids`, a list beyond the combined native parameter budget is bound as one JSON array of strings,
  *   compared under the same collation; server packet and resource limits still apply.
  * - `isActive`: `null` omits this filter; `true` keeps only active languages; `false` keeps only inactive ones (a
  *   filter, not an omission). `direction`: `null` omits this filter; a language without a settings row never matches

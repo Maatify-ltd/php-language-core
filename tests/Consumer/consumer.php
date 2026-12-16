@@ -170,7 +170,7 @@ set_exception_handler(static function (Throwable $unexpected): never {
 /**
  * Runs a retained root and reads the receipt only on an unexpected throw, then fails closed (the connection is never
  * reused); `$allowed` is the one expected throw and does not trigger a receipt read. The caller checks the natural
- * receipt separately; no implicit handback is assumed.
+ * and expected-throw receipt separately; no implicit handback is assumed.
  */
 function runRoot(PdoBoundMatchedMutationTransaction $root, callable $unit, ?Throwable $allowed = null): void
 {

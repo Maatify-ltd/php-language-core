@@ -11,13 +11,13 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
 use Maatify\LanguageCore\Exception\LanguageStorageException;
 
 /**
- * The one place where stored rows become DTOs. Required columns: `name`, `code`, `created_at` as non-empty strings;
- * `id` and `fallback_language_id` as positive integers when present; exact integer/flag conversions; `direction` as a
- * valid enum when present. No full column-range, UTF-8 or cross-field validation: `sort_order` fits PHP int
- * losslessly; the schema owns the storage range. Nullable base-row fields (`fallback_language_id`, `updated_at`) and
- * optional join fields (`icon`, `direction` from settings, `sort_order`) default to `null` when absent or unjoined.
- * An empty `icon` is normalised to `null` in `language()` and `directoryEntry()`; `settings()` returns the icon
- * exactly as stored.
+ * The one place where stored rows become DTOs. Required for every language row: `name`, `code`, `created_at` as
+ * non-empty strings; `id` as a positive integer; `is_active` flag; `fallback_language_id` nullable but positive if
+ * supplied; `direction` as a valid `TextDirectionEnum` backing value when present. No full column-range, UTF-8 or
+ * cross-field validation: `sort_order` fits PHP int losslessly; the schema owns the storage range. Nullable base-row
+ * fields (`fallback_language_id`, `updated_at`) and optional join fields (`icon`, `direction` from settings,
+ * `sort_order`) default to `null` when absent or unjoined. An empty `icon` is normalised to `null` in `language()`
+ * and `directoryEntry()`; `settings()` returns the icon exactly as stored.
  *
  * @internal
  */
@@ -104,11 +104,13 @@ final class LanguageRowMapper
         );
     }
 
+    /** Returns `null` for an empty string; otherwise the value unchanged. */
     private static function emptyAsNull(?string $value): ?string
     {
         return $value === '' ? null : $value;
     }
 
+    /** Accepts the exact backing value of `TextDirectionEnum` (`ltr` or `rtl`); throws `LanguageStorageException` on any other value. */
     private static function direction(mixed $value, string $table): TextDirectionEnum
     {
         $direction = is_string($value) ? TextDirectionEnum::tryFrom($value) : null;

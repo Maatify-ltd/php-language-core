@@ -18,13 +18,15 @@ use Maatify\LanguageCore\Enum\TextDirectionEnum;
 /**
  * Persistence of language presentation settings (table `maa_language_core_language_settings`).
  *
- * PDO settings operations consult the retirement fence. An in-range unknown language id is a database FK failure:
- * thrown native or Host throwable propagates unchanged; a statement reported failed without throwing raises local
- * `LanguageStorageException`. On a thrown move failure the shared engine attempts cleanup of its owned transaction
- * or operation savepoint as applicable, preserves the primary throwable, and neither cleanup nor connection reuse is
- * proven by the throw. Ordinary raw reads and upsert do not own or undo a caller transaction. In `moveSortOrder`
- * and `getNextSortOrder`, actual `maatify/php-persistence` execution failures propagate directly with no package
- * wrapper; native PDO and Host throwables escape unchanged.
+ * PDO settings operations consult the retirement fence. For ordinary raw reads: a thrown native or Host throwable
+ * propagates unchanged; a returned false raises `LanguageStorageException` with a diagnostic previous only when
+ * usable; an unreadable row raises `LanguageStorageException`. In `upsert`, an unknown in-range language id is a
+ * database FK failure (see `upsert` doc). On a thrown move failure the shared engine attempts cleanup of its owned
+ * transaction or operation savepoint as applicable, preserves the primary throwable, and neither cleanup nor
+ * connection reuse is proven by the throw; a thrown move failure cannot restore an ordinary caller transaction
+ * actually ended by the server. Ordinary raw reads and upsert do not own or undo a caller transaction. In
+ * `moveSortOrder` and `getNextSortOrder`, actual `maatify/php-persistence` execution failures propagate directly
+ * with no package wrapper; native PDO and Host throwables escape unchanged.
  */
 interface LanguageSettingsRepositoryInterface
 {

@@ -18,8 +18,9 @@ use JsonSerializable;
  * stored icon is an empty string (the mapper reads an empty icon as `null`); `null` alone does not distinguish the
  * three cases — use `hasSettings()`; `sortOrder` is signed, lower-first and not guaranteed unique; `createdAt` is the
  * database timestamp text; `updatedAt` is `null` until the first update and carries no promise that a no-op update
- * changes it; `fallbackLanguageId` is `null` when no fallback is configured. `hasSettings()` is a pure PHP predicate:
- * it returns `true` when `direction` is non-null.
+ * changes it; `fallbackLanguageId` is `null` when no fallback is configured. `hasSettings()` is a pure PHP predicate
+ * on joined settings presence: `true` when `direction` is non-null; it does not distinguish null icon within a present
+ * settings row from an absent row (null and empty icon are both normalized to null in `icon`).
  */
 final readonly class LanguageDirectoryEntryDTO implements JsonSerializable
 {

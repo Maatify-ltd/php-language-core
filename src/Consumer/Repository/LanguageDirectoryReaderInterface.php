@@ -19,10 +19,9 @@ use Maatify\LanguageCore\Exception\LanguageStorageException;
  *
  * A lookup that finds nothing returns `null`. An empty code or an id below 1 is an input fast path that returns `null`
  * without a query; this is a read contract on the input, not a physical guarantee that the database cannot hold such
- * a row. Failures are raised, never returned: with the connection in `ERRMODE_EXCEPTION` a database error is the
- * connection's own `PDOException`, unchanged; otherwise, and for a stored row that cannot be read as a language, it is
- * a `LanguageStorageException` (in `ERRMODE_WARNING` an exception that a Host error handler throws for the `E_WARNING`
- * replaces it). Exact table: the Package Reference, Failure Handling.
+ * a row. Failures are raised, never returned: a thrown native or Host throwable propagates unchanged; a returned failure
+ * raises `LanguageStorageException` with a diagnostic previous only when usable; an unreadable row raises
+ * `LanguageStorageException`. Exact table: the Package Reference, Failure Handling.
  */
 interface LanguageDirectoryReaderInterface
 {

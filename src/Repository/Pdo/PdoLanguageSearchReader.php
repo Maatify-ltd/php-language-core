@@ -51,7 +51,8 @@ final readonly class PdoLanguageSearchReader implements LanguageSearchReaderInte
     }
 
     /**
-     * Pages the same filters as `search` through `PdoPaginator`; the page request controls ordering.
+     * Pages the same filters as `search` through `PdoPaginator`; the page request controls ordering. No snapshot
+     * guaranteed. Actual shared/native/Host/mapper failures: see `LanguageSearchPageReaderInterface`.
      *
      * @return PageResultDTO<LanguageDirectoryEntryDTO>
      */

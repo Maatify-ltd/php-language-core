@@ -40,11 +40,10 @@ interface LanguageSearchPageReaderInterface
      * The package guarantees no snapshot. A consumer that needs one reads the pages inside a transaction at a suitable isolation level on its own connection
      * (the package uses the connection as given).
      *
-     * Failures follow the package's error modes: on a connection in `PDO::ERRMODE_EXCEPTION` the `PDOException` is the
-     * connection's own, unchanged; on a connection that does not throw, a failed statement propagates the paginator's
-     * `PaginationExecutionException` directly (no package wrapper; in `ERRMODE_WARNING` an exception that a Host error
-     * handler throws for the `E_WARNING` replaces it). The paginator does not expose its statement's driver error, so
-     * unlike the other reads there is no driver `PDOException` to keep, and none is invented.
+     * Failures follow actual execution provenance: a thrown native or Host throwable propagates unchanged; an actual
+     * shared paginator execution failure propagates the `PaginationExecutionException` directly (no package wrapper).
+     * The paginator does not expose its statement's driver error, so no driver `PDOException` is kept or invented.
+     * An unreadable row raises `LanguageStorageException` without an invented previous.
      *
      * @return PageResultDTO<LanguageDirectoryEntryDTO>
      * @throws \Maatify\PhpPersistence\Pagination\Exception\PaginationExecutionException

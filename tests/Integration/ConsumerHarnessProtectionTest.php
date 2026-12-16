@@ -61,7 +61,8 @@ final class ConsumerHarnessProtectionTest extends TestCase
     /**
      * Bounded independent affirmative probe: excludes the baseline sessions, the fixture session, and the probe itself
      * (`CONNECTION_ID()`); returns `true` only when the count is exactly the integer 0 or the string `'0'`, `false` on
-     * probe failure or budget exhaustion.
+     * probe failure or budget exhaustion. The probe connection is established outside try and can throw; no cleanup
+     * authority is implied by this method.
      */
     private function noOtherSessionRemains(int $attempts = 100): bool
     {

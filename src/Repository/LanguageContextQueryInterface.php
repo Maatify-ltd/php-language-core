@@ -8,10 +8,9 @@ use Maatify\LanguageCore\DTO\LanguageCollectionDTO;
 use Maatify\LanguageCore\DTO\LanguageDTO;
 
 /**
- * Read model joining a language with its settings row. Failures are raised, never returned: with the connection in
- * `ERRMODE_EXCEPTION` a database error is its `PDOException`, unchanged; otherwise, and for a stored row that cannot be read
- * as a language, it is a `LanguageStorageException` (in `ERRMODE_WARNING` an exception that a Host error handler throws for the `E_WARNING`
- * replaces it).
+ * Read model joining a language with its settings row. Failures are raised, never returned: a thrown native or Host throwable propagates unchanged; a returned failure
+ * raises `LanguageStorageException` with a diagnostic previous only when usable; an unreadable row raises
+ * `LanguageStorageException`.
  */
 interface LanguageContextQueryInterface
 {

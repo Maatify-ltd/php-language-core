@@ -125,25 +125,25 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
         return $id;
     }
 
-    /** Delegates to `identityBy('id', $id, false)`: queries even when `$id` is below 1, no input fast path. */
+    /** Identity only (no settings join); `null` on no match. No input fast path: queries even when `$id` is below 1. */
     public function getById(int $id): ?LanguageDTO
     {
         return $this->identityBy('id', $id, false);
     }
 
-    /** Locking read; delegates to `identityBy('id', $id, true)`. Queries even when `$id` is below 1. Caller must own the transaction. */
+    /** Identity only, locking read (FOR UPDATE); `null` on no match. Caller must own the transaction. No input fast path. */
     public function getByIdForUpdate(int $id): ?LanguageDTO
     {
         return $this->identityBy('id', $id, true);
     }
 
-    /** Delegates to `identityBy('code', $code, false)`: queries even when `$code` is empty, no input fast path. */
+    /** Identity only (no settings join); `null` on no match. No input fast path: queries even when `$code` is empty. */
     public function getByCode(string $code): ?LanguageDTO
     {
         return $this->identityBy('code', $code, false);
     }
 
-    /** Locking read; delegates to `identityBy('code', $code, true)`. Queries even when `$code` is empty. Caller must own the transaction. */
+    /** Identity only, locking read (FOR UPDATE); `null` on no match. Caller must own the transaction. No input fast path. */
     public function getByCodeForUpdate(string $code): ?LanguageDTO
     {
         return $this->identityBy('code', $code, true);
@@ -171,9 +171,10 @@ final readonly class PdoLanguageRepository implements LanguageRepositoryInterfac
     }
 
     /**
-     * Named-lock scope, locking reads and matched UPDATE. `false` when the language row for `$id` does not exist; `null`
-     * when the link would form a cycle; `true` on a settled Basic matched result (including a no-op); may be pending
-     * under a retained root. The lock scope is Basic outside a Host root, subordinate inside one.
+     * Named-lock scope, locking reads and matched UPDATE. Any natural tri-state result is returned only after proven
+     * lock release. `false` when the language row for `$id` does not exist; `null` when the link would form a cycle;
+     * `true` on a settled Basic matched result (including a no-op); `true` may be pending under a retained root. The
+     * lock scope is Basic outside a Host root, subordinate inside one.
      */
     public function linkFallbackUnlessCycle(int $id, int $fallbackLanguageId): ?bool
     {

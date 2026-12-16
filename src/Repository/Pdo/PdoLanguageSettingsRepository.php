@@ -115,8 +115,10 @@ final readonly class PdoLanguageSettingsRepository implements LanguageSettingsRe
     }
 
     /**
-     * Delegates to `ScopedOrderingManager::moveWithinScope`: no scope column, global sort order. The ordering engine
-     * joins a caller-owned transaction with a savepoint when one is open, or opens its own.
+     * Delegates to `ScopedOrderingManager::moveWithinScope`: no scope column, global sort order. An initial
+     * locking-read miss before the savepoint returns `false` (no settings row); the ordering engine joins a
+     * caller-owned transaction with a savepoint for the mutation window when one is open, or opens its own. `true` on
+     * a completed move and on a no-op (already at the target position).
      */
     public function moveSortOrder(int $languageId, int $newSortOrder): bool
     {

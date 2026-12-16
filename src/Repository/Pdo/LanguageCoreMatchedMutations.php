@@ -17,9 +17,10 @@ use WeakMap;
 
 /**
  * The one `maatify/php-persistence` matched-mutation owner of a qualified connection, used by the identity
- * repository's matched updates (the five settled changes plus the fallback link); settings operations are raw, not
- * matched. The persistence library allows a single live registration per `PDO`. Both the identity and settings
- * repositories consult this fence before each statement; context, directory and search readers do not.
+ * repository's matched updates (four ordinary settled changes plus the guarded fallback link); settings operations
+ * are raw, not matched. The persistence library allows a single live registration per `PDO`. Both the identity and
+ * settings repositories consult this fence at their operation entry boundaries; context, directory and search readers
+ * do not.
  *
  * Basic use needs nothing from the Host: the repositories obtain the owner on first use. A Host that groups several
  * writes into one business unit (Professional use) takes the same owner from here, retains the root it opens, and
@@ -105,9 +106,11 @@ final class LanguageCoreMatchedMutations
 
     /**
      * Refuses, before any SQL, a connection that a matched mutation stopped or retired. Memory only; it registers
-     * nothing, so a connection that never ran a matched update is not affected. Called at the PDO identity/create and
-     * settings entry boundaries before every statement, and at the fromPdo creation boundary before transaction
-     * control. It cannot fence raw aliases, independent context, directory and search readers or Host statements.
+     * nothing, so an unregistered connection (one that never ran through `for()`) is left alone without throwing.
+     * Called once per operation call at the PDO identity/create and settings entry boundaries — not before each
+     * individual prepare/execute/fetch/close — and at the `fromPdo` creation boundary before transaction control.
+     * `true` forces every fenced entry to refuse; stopping unfenced aliases is the Host's responsibility. It cannot
+     * fence raw aliases, independent context, directory and search readers or Host statements.
      *
      * @throws InvalidTransactionConfigurationException when the connection is stopped or retired
      */

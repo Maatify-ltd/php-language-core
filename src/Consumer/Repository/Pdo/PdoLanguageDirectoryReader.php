@@ -27,7 +27,7 @@ final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryRead
         private PDO $pdo,
     ) {}
 
-    /** Empty code is an input fast path returning `null` without a query. */
+    /** Active rows only (WHERE `is_active = 1`), code equality under column collation. `null` on no match or empty input (fast path, no query). */
     public function findActiveByCode(string $code): ?LanguageDirectoryEntryDTO
     {
         if ($code === '') {
@@ -37,7 +37,7 @@ final readonly class PdoLanguageDirectoryReader implements LanguageDirectoryRead
         return $this->one(LanguageDirectorySql::SELECT . ' WHERE l.code = :code AND l.is_active = 1 LIMIT 1', ['code' => $code]);
     }
 
-    /** `id` below 1 is an input fast path returning `null` without a query. */
+    /** Active rows only (WHERE `is_active = 1`). `null` on no match; id below 1 is an input fast path (no query). */
     public function findActiveById(int $id): ?LanguageDirectoryEntryDTO
     {
         if ($id < 1) {

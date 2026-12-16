@@ -19,20 +19,22 @@ use Maatify\LanguageCore\DTO\LanguageDTO;
  * Persistence of language identity (table `maa_language_core_languages`).
  *
  * Failures are raised, never returned. For ordinary statements and reads: a thrown native or Host throwable
- * propagates unchanged; a returned failure raises `LanguageStorageException` with a diagnostic previous from fresh
- * `errorInfo` only when usable (or no previous). A stored row that cannot be read as a language raises
- * `LanguageStorageException`. A verified duplicate-key failure on `create` or `updateCode` raises
- * `LanguageAlreadyExistsException` instead. The matched updates (`setActive`, `updateName`, `updateCode`,
- * `clearFallbackLanguage`, the fallback write) keep the genuine first failure and decide from the persistence
- * evidence instead: a library-detected or driver-returned failure propagates as the `maatify/php-persistence`
- * execution exception directly (no package wrapper; no driver `PDOException` is invented), an external or
- * unattributed Throwable escapes unchanged. Exact table: the Package Reference, Failure Handling.
+ * propagates unchanged; a returned false from prepare/query/execute raises `LanguageStorageException` with a
+ * diagnostic previous from fresh `errorInfo` only when usable (or no previous); a failed close or unreadable-row
+ * guard raises `LanguageStorageException` without an invented previous. A verified duplicate-key failure on `create`
+ * or `updateCode` raises `LanguageAlreadyExistsException` instead. The matched updates (`setActive`, `updateName`,
+ * `updateCode`, `clearFallbackLanguage`, the fallback write) require a qualified connection through the shared
+ * matched-mutation owner and refuse an unqualified raw caller transaction; a library-detected or driver-returned
+ * failure propagates as the `maatify/php-persistence` execution exception directly (no package wrapper; no driver
+ * `PDOException` is invented), an external or unattributed Throwable escapes unchanged. Exact table: the Package
+ * Reference, Failure Handling.
  *
- * The four settled matched mutations (`setActive`, `updateName`, `updateCode`, `clearFallbackLanguage`) report whether
- * a target row matched: `true` when the language exists, also when the values did not change; `false` when no language
- * has that id. Each is decided by a settled locking lookup before any UPDATE, through the shared `maatify/php-persistence`
- * matched-mutation owner; see the Package Reference, Matched updates and connection qualification. `create` returns a
- * positive int (not a match report). `linkFallbackUnlessCycle` returns a tri-state `?bool`.
+ * The four ordinary matched mutations (`setActive`, `updateName`, `updateCode`, `clearFallbackLanguage`) report a
+ * settled Basic matched result: `true` when the language exists (including no-op); `false` when no language has that
+ * id; each result may be pending under a retained root. Each is decided by a settled locking lookup before any UPDATE,
+ * through the shared `maatify/php-persistence` matched-mutation owner; see the Package Reference, Matched updates and
+ * connection qualification. `create` returns a positive int (not a match report). `linkFallbackUnlessCycle` reports a
+ * settled Basic matched tri-state `?bool`, also potentially pending under a retained root.
  */
 interface LanguageRepositoryInterface
 {
@@ -52,8 +54,10 @@ interface LanguageRepositoryInterface
      * throwable propagates. No duplicate attribution is attached to prepare, cursor-close or lastInsertId failures.
      * A Host warning handler's throwable propagates unchanged in every mode. No compensation or replay.
      *
-     * An invalid, missing or unrepresentable lastInsertId raises `LanguageStorageException` after the INSERT; the
-     * identity may already exist in the database. No settings write follows that failure in the management service, and
+     * A successful INSERT followed by a failed cursor close raises `LanguageStorageException` before `lastInsertId` is
+     * called: the id cannot be read. An invalid, missing or unrepresentable `lastInsertId` raises
+     * `LanguageStorageException`; the identity may already exist in the database. No settings write follows either
+     * failure in the management service, and
      * the caller retains transaction ownership: this repository does not roll back, delete the identity or retry.
      * An empty name or code, a name over 64 characters, a code over 16 or either not valid UTF-8 raises
      * `LanguageCoreInvalidArgumentException` before any statement, in every `sql_mode` (a non-strict session would
@@ -124,7 +128,7 @@ interface LanguageRepositoryInterface
     public function updateName(int $id, string $name): bool;
 
     /**
-     * Sets the code without the service checks (only the column limit and the literal-empty guard: an empty code or over 16 characters, or a code not valid UTF-8, raises `LanguageCoreInvalidArgumentException` before any statement, in every `sql_mode`); a code that is already taken raises `LanguageAlreadyExistsException` only when the persistence evidence verifies a duplicate key of the intended UPDATE execute (its previous exception is that same first failure: the original `PDOException` in exception mode, the persistence execution exception in silent/warning mode; never a driver fact that was not reported). Any other failure, a foreign-key error included, is never a duplicate. `false`: no such language.
+     * Sets the code without the service checks (only the column limit and the literal-empty guard: an empty code or over 16 characters, or a code not valid UTF-8, raises `LanguageCoreInvalidArgumentException` before any statement, in every `sql_mode`); a code that is already taken raises `LanguageAlreadyExistsException` only when the persistence evidence verifies a duplicate key of the intended UPDATE execute (its previous is the exact first throwable proven by the persistence evidence; never a driver fact that was not reported). Any other failure, a foreign-key error included, is never a duplicate. `false`: no such language.
      */
     public function updateCode(int $id, string $code): bool;
 }

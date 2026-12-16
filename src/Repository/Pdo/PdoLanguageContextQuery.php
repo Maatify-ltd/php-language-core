@@ -45,13 +45,13 @@ final readonly class PdoLanguageContextQuery implements LanguageContextQueryInte
         private PDO $pdo,
     ) {}
 
-    /** Delegates to `contextBy('id', $id)`: queries even when `$id` is below 1, no input fast path. */
+    /** Any state, optional settings (LEFT JOIN); `null` on no match. No input fast path: queries even when `$id` is below 1. */
     public function getByIdWithContext(int $id): ?LanguageDTO
     {
         return $this->contextBy('id', $id);
     }
 
-    /** Empty code is an input fast path returning `null` without a query; delegates to `contextBy` otherwise. */
+    /** Any state, optional settings (LEFT JOIN); `null` on no match or empty input (fast path, no query). */
     public function getByCodeWithContext(string $code): ?LanguageDTO
     {
         if ($code === '') {

@@ -162,8 +162,8 @@ final class LanguageDirectorySql
     /**
      * The fixed `ORDER BY` clause for the given `LanguageSearchOrderEnum` case. `BySortOrderThenId` and
      * `BySortOrderThenName` place languages without a settings row (`sort_order IS NULL`) after all others, then order
-     * by position ascending, then by id or name as the tie-breaker. `searchPage` controls its own ordering through the
-     * pagination config and does not use this method.
+     * by position ascending; `BySortOrderThenId` uses id as the tie-breaker, `BySortOrderThenName` uses name then id.
+     * `searchPage` controls its own ordering through the pagination config and does not use this method.
      */
     public static function orderBy(LanguageSearchOrderEnum $order): string
     {

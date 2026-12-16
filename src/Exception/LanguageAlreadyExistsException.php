@@ -14,7 +14,7 @@ use Maatify\LanguageCore\Exception\LanguageAlreadyExistsEscalationPolicy;
  * by the repository's `create` and `updateCode` when a unique-key violation is verified:
  * — INSERT thrown-path (exception mode): the native `PDOException` for SQLSTATE `23000` / driver code `1062` (int or
  *   string), confirmed by fresh statement `errorInfo`; `$previous` is that native exception.
- * — INSERT false-return-path (non-exception mode): a diagnostic `PDOException` constructed from the fresh statement
+ * — INSERT false-return path: a diagnostic `PDOException` constructed from the fresh statement
  *   `errorInfo` (not a prior thrown exception); `$previous` is that diagnostic.
  * — Matched UPDATE: the persistence evidence verifies duplicate-key failure of the intended UPDATE execute; `$previous`
  *   is the exact first shared/native throwable (not a fabricated driver exception).
