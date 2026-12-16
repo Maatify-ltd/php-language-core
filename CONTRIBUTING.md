@@ -1,6 +1,6 @@
 # Contributing to maatify/php-language-core
 
-`maatify/php-language-core` owns the language registry: which languages exist, their presentation settings (direction, icon, sort position) and their fallback links, stored in MySQL/MariaDB through PDO. Translations, locale negotiation, authorization, request handling and the Host's own data belong elsewhere. See the [Package Reference](LANGUAGE_CORE_PACKAGE_REFERENCE.md) and the [active decisions](docs/decisions/DECISIONS_INDEX.md).
+`maatify/php-language-core` owns the language registry: which languages exist, their presentation settings (direction, icon, sort position) and their fallback links, stored in MySQL/MariaDB through PDO. Translations, locale negotiation, authorization, request handling and the Host's own data belong elsewhere. See the [Package Reference](LANGUAGE_CORE_PACKAGE_REFERENCE.md) and the [Decision Index](docs/decisions/DECISIONS_INDEX.md).
 
 Contribute reproducible bug reports, documentation corrections, test coverage, or changes within the package's approved scope. Discuss changes to architecture, public contracts, schema guarantees, or package boundaries before implementation and follow the decision process in [AGENTS.md](AGENTS.md). Where the package does not yet conform to the standards, the [Standards Conformance Register](docs/conformance/STANDARDS_CONFORMANCE_REGISTER.md) lists the gap; do not use the current layout as a pattern for new code.
 

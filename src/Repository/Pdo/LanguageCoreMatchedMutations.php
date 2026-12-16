@@ -22,23 +22,21 @@ use WeakMap;
  * settings repositories consult this fence at their operation entry boundaries; context, directory and search readers
  * do not.
  *
- * Basic use needs nothing from the Host: the repositories obtain the owner on first use. A Host that groups several
- * writes into one business unit (Professional use) takes the same owner from here, retains the root it opens, and
- * consumes the root's settlement on return and on throw:
+ * Basic use needs nothing from the Host: the repositories obtain the owner on first use. A Host that groups matched
+ * updates with other work into one business unit (Professional use) takes the same owner from here, retains the root it opens
+ * (`$root = $owner->newTransaction()`) and runs the unit with `$root->run(...)`. The matched updates are called outside
+ * `hostWork`; the Host's own raw reads and writes of the same connection go inside it. The Host then reads the receipt
+ * that fits what actually happened, and sends no further SQL on the connection before it has:
  *
- * ```php
- * $owner = LanguageCoreMatchedMutations::for($pdo)->owner();
- * $root = $owner->newTransaction();
- * try {
- *     $root->run(static function () use ($languages, $id): void {
- *         // Participating matched updates are called outside hostWork; raw reads and writes of the Host go inside it.
- *         $languages->updateName($id, 'English');
- *         $languages->setActive($id, true);
- *     });
- * } finally {
- *     $receipt = $root->settlement(); // read its host action before any further SQL on the connection
- * }
- * ```
+ * - on a natural return of `run()`, `$root->settlement()`; on a throw, `$root->failureOf($caught)` for that exact
+ *   throwable. The receipt must be the one of this attempt, not an earlier one;
+ * - after either path the connection is cleared only when that receipt shows ownership `Owned`, the outcome the Host
+ *   expected and host action `None`, together with a gate that is not retired (the gate's retirement is a separate
+ *   observation, not part of the receipt). A missing receipt, an unexpected outcome or a stop means the Host withholds
+ *   the resource: no probe, no speculative rollback and no retry.
+ *
+ * The one canonical recipe is in the Package Reference, Matched updates and connection qualification (*Consuming a
+ * retained root's receipt*), and runs in `examples/05-caller-owned-transaction.php`.
  *
  * The owner uses the guarded non-strict profile: valid updates run in strict and non-strict sessions alike, and the
  * package never changes a session or connection setting. The Host owns the `PDO`, its qualification (an exact
