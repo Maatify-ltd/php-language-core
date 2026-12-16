@@ -87,7 +87,7 @@ jobs:
       matrix:
         include:
           # Minimum PHP minor, latest and lowest dependencies; the lowest run resolves the supported Stable
-          # maatify/php-persistence floor (1.1.0), while latest can resolve compatible Stable updates.
+          # maatify/php-persistence floor (1.2.0), while latest can resolve compatible Stable updates.
           - { php: "8.4", dependencies: latest, database: "mariadb:11.8" }
           - { php: "8.4", dependencies: lowest, database: "mariadb:11.8" }
           - { php: "8.4", dependencies: latest, database: "mysql:8.4" }
@@ -220,10 +220,50 @@ jobs:
           LANGUAGE_CORE_INTEGRATION_DB_IMAGE: ${{ matrix.database }}
         run: composer verify:examples
 
+  release-artifact:
+    name: Release Artifact Verification (mechanical, exact SHA)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # The exact prepared target; tests/Unit/Scripts/CiWorkflowContractTest.php keeps it equal to the CHANGELOG target.
+      RELEASE_ARTIFACT_TARGET: "1.0.0-rc.1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: none
+          coverage: none
+
+      - name: Install the pinned, checksum-verified Composer
+        run: |
+          scripts/install-composer.sh "${RUNNER_TEMP}/composer-bin"
+          echo "${RUNNER_TEMP}/composer-bin" >> "${GITHUB_PATH}"
+
+      - name: Release Artifact Verification (mechanical A; git archive and composer archive of this exact commit)
+        run: >-
+          composer verify:release-artifact --
+          --target="${RELEASE_ARTIFACT_TARGET}"
+          --sha="${GITHUB_SHA}"
+          --evidence-dir="${RUNNER_TEMP}/release-artifact-evidence"
+
+      - name: Retain the verification evidence (both archives, listings, hashes)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-artifact-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/release-artifact-evidence
+          retention-days: 90
+          if-no-files-found: warn
+
   gate:
     name: Package CI gate
     if: always()
-    needs: [quality, workflow-lint, tests, consumer, examples]
+    needs: [quality, workflow-lint, tests, consumer, examples, release-artifact]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
