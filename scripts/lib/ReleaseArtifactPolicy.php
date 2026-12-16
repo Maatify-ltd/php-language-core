@@ -83,28 +83,40 @@ final class ReleaseArtifactPolicy
     }
 
     /**
-     * Composer's normalized form of a version (VersionParser::normalize for numeric versions), so that `1.0.0-rc.1`,
-     * `v1.0.0-rc.1` and `1.0.0-RC1` are one version and `1.0.0-rc.10` is another. Null when it is not such a version.
+     * Composer's own normalized form of a version, from the supported `composer/semver` parser (a development
+     * dependency of this repository, never a runtime one): `1.0.0-rc.1`, `v1.0.0-rc.1` and `1.0.0-RC1` are one version,
+     * `1.0.0-rc.10` is another, and input the parser rejects (such as `v1.0.0-rc.1+`) is null.
+     *
+     * @throws RuntimeException when the parser is not installed: the verification fails closed instead of guessing
      */
     public static function normalizeVersion(string $version): ?string
     {
-        $version = trim($version);
-        if (preg_match('{^v?(\d{1,5})(\.\d++)?(\.\d++)?(\.\d++)?[._-]?(?:(stable|beta|b|RC|alpha|a|patch|pl|p)((?:[.-]?\d+)*+)?)?([.-]?dev)?(\+.*)?$}i', $version, $match) !== 1) {
+        if (!class_exists(\Composer\Semver\VersionParser::class)) {
+            $autoload = dirname(__DIR__, 2) . '/vendor/autoload.php';
+            if (is_file($autoload)) {
+                require_once $autoload;
+            }
+        }
+        if (!class_exists(\Composer\Semver\VersionParser::class)) {
+            throw new RuntimeException('Prerequisite missing: composer/semver (a development dependency) is not installed; run `composer install` in this repository.');
+        }
+        try {
+            return (new \Composer\Semver\VersionParser())->normalize(trim($version));
+        } catch (UnexpectedValueException) {
             return null;
         }
-        $normalized = $match[1] . (($match[2] ?? '') !== '' ? $match[2] : '.0') . (($match[3] ?? '') !== '' ? $match[3] : '.0') . (($match[4] ?? '') !== '' ? $match[4] : '.0');
-        $stability = strtolower($match[5] ?? '');
-        if ($stability !== '' && $stability !== 'stable') {
-            $expanded = match ($stability) {
-                'alpha', 'a' => 'alpha',
-                'beta', 'b' => 'beta',
-                'rc' => 'RC',
-                default => 'patch',
-            };
-            $normalized .= '-' . $expanded . ltrim($match[6] ?? '', '.-');
-        }
+    }
 
-        return ($match[7] ?? '') !== '' ? $normalized . '-dev' : $normalized;
+    /**
+     * Whether a text names the exact version, as a whole version and not as part of another one: `1.0.0-rc.1` is not
+     * named by `1.0.0-rc.10`, by `11.0.0-rc.1` or by `1.0.0-rc.1.5`, while `v1.0.0-rc.1`, a closing sentence period and
+     * Markdown punctuation around it still name it.
+     */
+    public static function namesTarget(string $text, string $target): bool
+    {
+        $pattern = '/(?<![0-9A-Za-z_.+-])v?' . preg_quote($target, '/') . '(?![0-9A-Za-z_+]|[.-][0-9A-Za-z])/';
+
+        return preg_match($pattern, $text) === 1;
     }
 
     public function isDevelopmentOnly(string $path): bool

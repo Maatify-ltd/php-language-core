@@ -55,7 +55,7 @@ final class PublishedArtifactVerifier
     /**
      * @param Closure(string): list<array<string, mixed>> $metadata the metadata entries of a package
      * @param Closure(string, string, string): array{composerVersion: string, effectiveConfig: string, commands: list<array{command: string, status: int}>, installedPackage: array<string, mixed>, packagePath: string} $installer installs `package` at `version` under the given work directory
-     * @param Closure(array<array-key, mixed>, string): array<string, string> $published reads the published dist directly: path => sha256
+     * @param Closure(array<array-key, mixed>, string): array{files: array<string, string>, response: array<string, mixed>} $published reads the published dist directly: the response identity and path => sha256
      * @param list<string> $tarCommand the tar executable
      */
     public function __construct(
@@ -160,12 +160,13 @@ final class PublishedArtifactVerifier
             }
         }
         $this->checkRequiredSet($required, $maps['git'], $maps['composer'], is_array($data['releaseFacing'] ?? null) ? $data['releaseFacing'] : []);
+        $treeFiles = $this->checkTreeInventory($data['requiredTreeFiles'] ?? null, $maps['git'], $maps['composer']);
 
         if (($this->failures['evidence'] ?? []) !== []) {
             return null;
         }
 
-        return ['git' => $maps['git'], 'composer' => $maps['composer'], 'required' => $required, 'bundle' => $bundle];
+        return ['git' => $maps['git'], 'composer' => $maps['composer'], 'required' => array_values(array_unique([...$required, ...$treeFiles])), 'bundle' => $bundle];
     }
 
     /**
@@ -256,12 +257,14 @@ final class PublishedArtifactVerifier
 
             return [];
         }
-        $actual = $this->hashRetainedArchive($retained);
-        if ($actual === null) {
+        $read = $this->readRetainedArchive($retained, $name);
+        if ($read === null) {
             $this->fail('evidence', 'The retained ' . $name . ' archive cannot be read.');
 
             return [];
         }
+        $actual = $read['files'];
+        $this->checkListing($name, $archive, $directory, $read['listing']);
         if ($actual !== $map) {
             $differing = array_values(array_unique([...array_keys(array_diff_assoc($actual, $map)), ...array_keys(array_diff_assoc($map, $actual))]));
             sort($differing);
@@ -273,13 +276,43 @@ final class PublishedArtifactVerifier
         return $map;
     }
 
-    /** @return array<string, string>|null path => sha256 of every file of a retained archive */
-    private function hashRetainedArchive(string $archive): ?array
+    /**
+     * The retained listing must be the listing of the retained archive, with the entry count the record states: a
+     * missing, truncated or altered listing is rejected before the channel is asked.
+     *
+     * @param array<array-key, mixed> $archive
+     * @param list<string> $actual the normalized entries of the retained archive
+     */
+    private function checkListing(string $name, array $archive, string $directory, array $actual): void
+    {
+        $listing = $archive['listing'] ?? null;
+        if (!is_string($listing) || $listing === '' || basename($listing) !== $listing) {
+            $this->fail('evidence', 'The evidence names no retained listing for the ' . $name . ' archive.');
+
+            return;
+        }
+        $path = $directory . '/' . $listing;
+        if (!is_file($path)) {
+            $this->fail('evidence', 'The retained ' . $name . ' listing is absent beside the evidence record: ' . $listing);
+
+            return;
+        }
+        if (@file_get_contents($path) !== ReleaseArtifactVerifier::listingText($actual)) {
+            $this->fail('evidence', 'The retained ' . $name . ' listing is not the listing of the retained archive (missing, truncated or altered).');
+        }
+        if (($archive['entryCount'] ?? null) !== count($actual)) {
+            $this->fail('evidence', 'The entry count of the ' . $name . ' archive in the record is not the count of the retained archive.');
+        }
+    }
+
+    /** @return array{files: array<string, string>, listing: list<string>}|null path => sha256 of every file, and the entries, of a retained archive */
+    private function readRetainedArchive(string $archive, string $name): ?array
     {
         $work = ReleaseCommandRunner::makeTemporaryDirectory('maatify-pav-bundle-');
         try {
+            $list = ReleaseCommandRunner::run([...$this->tarCommand, '-tf', $archive]);
             $result = ReleaseCommandRunner::run([...$this->tarCommand, '-xf', $archive, '-C', $work]);
-            if ($result['status'] !== 0) {
+            if ($list['status'] !== 0 || $result['status'] !== 0) {
                 return null;
             }
             $files = [];
@@ -292,10 +325,67 @@ final class PublishedArtifactVerifier
             }
             ksort($files);
 
-            return $files;
+            return ['files' => $files, 'listing' => ReleaseArtifactVerifier::normalizeListing($list['stdout'], $name)];
         } finally {
-            ReleaseCommandRunner::removeTree($work);
+            $this->removeConfirmed($work);
         }
+    }
+
+    /** A temporary directory is removed and its removal is confirmed; otherwise the cleanup failure is part of the result. */
+    private function removeConfirmed(string $directory): void
+    {
+        ReleaseCommandRunner::removeTree($directory);
+        if (file_exists($directory)) {
+            $this->fail('cleanup', 'A temporary directory was not removed: ' . $directory);
+        }
+    }
+
+    /**
+     * The inventory of the files under the required trees that RAV proved to be carried by both archives is consumed
+     * from the bound record, and checked against the fixed policy trees and against both retained archives: every file
+     * of the qualified (git) archive under a required tree is in the inventory and in the composer archive too.
+     *
+     * @param array<string, string> $git
+     * @param array<string, string> $composer
+     * @return list<string>
+     */
+    private function checkTreeInventory(mixed $recorded, array $git, array $composer): array
+    {
+        if ($git === [] || $composer === []) {
+            return [];
+        }
+        if (!is_array($recorded) || !array_is_list($recorded)) {
+            $this->fail('evidence', 'The record carries no required-tree inventory.');
+
+            return [];
+        }
+        $inventory = [];
+        foreach ($recorded as $file) {
+            $inventory[] = ReleaseArtifactPolicy::text($file);
+        }
+        $expected = [];
+        foreach (array_keys($git) as $file) {
+            foreach ($this->policy->requiredTrees as $tree) {
+                if (str_starts_with($file, $tree)) {
+                    $expected[] = $file;
+                    break;
+                }
+            }
+        }
+        sort($expected);
+        $sorted = $inventory;
+        sort($sorted);
+        if ($sorted !== $expected) {
+            $differing = array_values(array_unique([...array_diff($expected, $sorted), ...array_diff($sorted, $expected)]));
+            $this->fail('evidence', 'The recorded required-tree inventory is not the set of files of the qualified archive under the required trees: ' . implode(', ', array_slice($differing, 0, 10)));
+        }
+        foreach ($expected as $file) {
+            if (!isset($composer[$file])) {
+                $this->fail('evidence', 'A file under a required tree is missing from the composer archive: ' . $file);
+            }
+        }
+
+        return $expected;
     }
 
     /**
@@ -470,9 +560,13 @@ final class PublishedArtifactVerifier
             return null;
         }
         $this->checkDist($dist, $sha, 'metadata');
-        $source = is_array($entry['source'] ?? null) ? $entry['source'] : null;
-        if ($source !== null) {
-            $this->checkSource($source, $sha, 'metadata');
+        if (array_key_exists('source', $entry)) {
+            // An absent source is optional; an exposed one is never ignored: a malformed one is ambiguous and not trusted.
+            if (is_array($entry['source']) && !array_is_list($entry['source'])) {
+                $this->checkSource($entry['source'], $sha, 'metadata');
+            } else {
+                $this->fail('channel', 'The metadata exposes a source that is not an object, so its reference cannot be trusted.');
+            }
         }
 
         return $dist;
@@ -518,8 +612,11 @@ final class PublishedArtifactVerifier
         $this->checkInstallationCommands($installation);
 
         $pathReal = realpath($installation['packagePath']);
+        $workReal = realpath($work);
         $bound = realpath($work . '/project/vendor');
-        $inside = $pathReal !== false && $bound !== false && str_starts_with($pathReal . '/', $bound . '/') && $pathReal !== $bound;
+        // The vendor directory itself must be the real private one: a vendor that is a link to elsewhere bounds nothing.
+        $vendorIsPrivate = $workReal !== false && $bound !== false && $bound === $workReal . '/project/vendor';
+        $inside = $vendorIsPrivate && $pathReal !== false && str_starts_with($pathReal . '/', $bound . '/') && $pathReal !== $bound;
         if (!$inside) {
             $this->fail('channel', 'The installed package path is not inside the fresh external installation root.');
         }
@@ -596,9 +693,12 @@ final class PublishedArtifactVerifier
         } elseif (($installedDist['url'] ?? null) !== ($metadataDist['url'] ?? null) || ($installedDist['type'] ?? null) !== ($metadataDist['type'] ?? null)) {
             $this->fail('channel', 'The installed dist type or URL differs from the repository metadata.');
         }
-        $installedSource = is_array($package['source'] ?? null) ? $package['source'] : null;
-        if ($installedSource !== null) {
-            $this->checkSource($installedSource, $sha, 'installed');
+        if (array_key_exists('source', $package)) {
+            if (is_array($package['source']) && !array_is_list($package['source'])) {
+                $this->checkSource($package['source'], $sha, 'installed');
+            } else {
+                $this->fail('channel', 'The installed record exposes a source that is not an object, so its reference cannot be trusted.');
+            }
         }
     }
 
@@ -639,12 +739,27 @@ final class PublishedArtifactVerifier
     {
         $record = ['url' => $dist['url'] ?? null, 'type' => $dist['type'] ?? null];
         try {
-            $content = ($this->published)($dist, $work);
+            $read = ($this->published)($dist, $work);
         } catch (Throwable $exception) {
             $this->publishedContent = 'unavailable';
 
             return [...$record, 'observed' => 'unavailable', 'reason' => $exception->getMessage()];
         }
+        // Only a positively established read can classify the cause: a complete response identity and fingerprints.
+        $content = $read['files'];
+        $response = $read['response'];
+        $complete = $content !== []
+            && ($response['finalStatus'] ?? null) === 200
+            && is_string($response['archiveSha256'] ?? null) && preg_match('/^[0-9a-f]{64}$/', $response['archiveSha256']) === 1
+            && ($response['fileCount'] ?? null) === count($content)
+            && array_filter($content, static fn(string $hash): bool => $hash !== 'symlink' && preg_match('/^[0-9a-f]{64}$/', $hash) !== 1) === [];
+        if (!$complete) {
+            $this->publishedContent = 'unavailable';
+
+            return [...$record, 'observed' => 'unavailable', 'reason' => 'The direct read did not establish a complete response identity and file fingerprints.', 'response' => $response];
+        }
+        $record['response'] = $response;
+        $record['contentHashes'] = $content;
         if ($content === $expected) {
             $this->publishedContent = 'matches';
 
@@ -695,7 +810,7 @@ final class PublishedArtifactVerifier
         }
         if (isset($this->failures['content'])) {
             return match ($this->publishedContent) {
-                'differs' => 'content-fault (proven): the published dist read directly from the approved channel differs from the qualified content as well as the installation; the immutable published content is defective, so a new exact release is required (CI Workflow Standard §2.7). Never retag or rewrite the published version.',
+                'differs' => 'content-fault (proven): the published dist, read directly from the approved channel with a positively established response (approved origin, final HTTP 200, complete fingerprints retained in the evidence), differs from the qualified content as well as the installation; the immutable published content is defective, so a new exact release is required (CI Workflow Standard §2.7). Never retag or rewrite the published version.',
                 'matches' => 'channel-fault with the qualified content intact: the published dist read directly from the approved channel carries the qualified content, so the differing installation came through the installer, cache, mirror or repository configuration; correct that and repeat PAV without a new release.',
                 default => 'undetermined: the installed content differs but the published immutable content could not be read independently, so neither a content fault nor a channel fault is established; the result is NOT PASS and no new release is prescribed.',
             };

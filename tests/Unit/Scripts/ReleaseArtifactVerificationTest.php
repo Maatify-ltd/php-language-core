@@ -407,6 +407,87 @@ final class ReleaseArtifactVerificationTest extends TestCase
         self::assertFailure($evidence, 'RP-SEC-LIFECYCLE', $expected);
     }
 
+    /** @return array<string, array{string, string}> a text that names only ANOTHER version, and the target it must not satisfy */
+    public static function adjacentVersions(): array
+    {
+        return [
+            'a longer last number' => ['1.2.30', '1.2.3'],
+            'a longer first number' => ['11.2.3', '1.2.3'],
+            'a fourth component' => ['1.2.3.4', '1.2.3'],
+            'the same release candidate of the stable target' => ['1.2.3-rc.1', '1.2.3'],
+            'a build suffix glued to the target' => ['1.2.3x', '1.2.3'],
+            'a longer pre-release number' => ['1.2.3-rc.10', '1.2.3-rc.1'],
+            'a longer pre-release number with v' => ['v1.2.3-rc.10', '1.2.3-rc.1'],
+            'a terminal substring of another target' => ['21.2.3-rc.1', '1.2.3-rc.1'],
+            'a pre-release continuation' => ['1.2.3-rc.1.5', '1.2.3-rc.1'],
+            'a dev suffix' => ['1.2.3-rc.1-dev', '1.2.3-rc.1'],
+        ];
+    }
+
+    #[DataProvider('adjacentVersions')]
+    public function testTheExactTargetIsRecognisedAsAWholeVersionNotAsASubstringOfAnotherVersion(string $other, string $target): void
+    {
+        self::assertFalse(ReleaseArtifactPolicy::namesTarget('Status: ' . $other . ' is a release target.', $target), $other);
+        self::assertFalse(ReleaseArtifactPolicy::namesTarget($other, $target));
+    }
+
+    /** @return array<string, array{string}> */
+    public static function legitimateNamings(): array
+    {
+        return ['a sentence period' => ['Status: 1.2.3. Next.'], 'a v prefix' => ['the tag v1.2.3 was prepared'], 'code' => ['`1.2.3`'], 'bold' => ['**1.2.3**'], 'a link' => ['[1.2.3](CHANGELOG.md)'], 'a comma' => ['versions 1.2.2, 1.2.3, 1.2.4'], 'a parenthesis' => ['target (1.2.3)'], 'the end of the text' => ['target 1.2.3']];
+    }
+
+    #[DataProvider('legitimateNamings')]
+    public function testTheExactTargetIsStillRecognisedWhenItIsNamedInProse(string $text): void
+    {
+        self::assertTrue(ReleaseArtifactPolicy::namesTarget($text, '1.2.3'), $text);
+    }
+
+    public function testSecurityAndIdentityDocumentsThatNameOnlyAnAdjacentReleaseCandidateFailTheMechanicalChecks(): void
+    {
+        $target = QualificationFixture::RC_TARGET;
+        $adjacent = str_replace('rc.1', 'rc.10', $target);
+        $files = QualificationFixture::files($target);
+        $this->prepare();
+        $repository = QualificationFixture::repository(['SECURITY.md' => str_replace($target, $adjacent, $files['SECURITY.md']), 'llms.txt' => str_replace($target, $adjacent, $files['llms.txt'])], $target);
+        $this->root = $repository['root'];
+        $this->sha = $repository['sha'];
+        $this->cleanup[] = $this->root;
+
+        $evidence = (new ReleaseArtifactVerifier(QualificationFixture::policy()))->verify($this->root, $target, $this->sha, $this->evidenceDirectory);
+
+        self::assertSame('FAIL', $evidence['mechanical']);
+        self::assertFailure($evidence, 'RP-SEC-LIFECYCLE', 'does not name the exact target ' . $target);
+        self::assertFailure($evidence, 'RP-ID-TARGET', 'llms.txt does not name the exact target ' . $target);
+        $install = array_filter($this->failures($evidence), static fn(string $failure): bool => str_starts_with($failure, 'RP-INSTALL'));
+        self::assertSame([], array_values($install), 'the README install command and changelog stay correct, so only the two documents are rejected');
+    }
+
+    public function testTheRecordCarriesTheRequiredTreeInventoryAndEveryListingIsTheListingOfItsArchive(): void
+    {
+        $evidence = $this->verify(['src/Other.php' => "<?php\n\nnamespace Example;\n\nfinal class Other {}\n"]);
+
+        self::assertSame('PASS', $evidence['mechanical']);
+        self::assertSame(['src/Example.php', 'src/Other.php'], $evidence['requiredTreeFiles']);
+        $archives = $evidence['archives'];
+        self::assertIsArray($archives);
+        foreach (['git', 'composer'] as $name) {
+            $archive = $archives[$name];
+            self::assertIsArray($archive);
+            $listing = ReleaseArtifactVerifier::normalizeListing(ReleaseCommandRunner::run(['tar', '-tf', $this->evidenceDirectory . '/' . $name . '-archive.tar'])['stdout'], $name);
+            self::assertSame(ReleaseArtifactVerifier::listingText($listing), file_get_contents($this->evidenceDirectory . '/' . $name . '-archive.listing'));
+            self::assertSame(count($listing), $archive['entryCount']);
+        }
+        self::assertSame(json_encode($evidence, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n", file_get_contents($this->evidenceDirectory . '/release-artifact-evidence.json'), 'the retained record is exactly the record generated');
+    }
+
+    public function testAListingIsTheSortedUnprefixedEntriesAndAnUnsafeEntryIsRefused(): void
+    {
+        self::assertSame(['a', 'a/b.txt', 'c'], ReleaseArtifactVerifier::normalizeListing("./c\n./a/\n./a/b.txt\n", 'git'));
+        $this->expectException(ReleaseVerificationRefused::class);
+        ReleaseArtifactVerifier::normalizeListing("a\n../escape\n", 'git');
+    }
+
     // ----- preconditions ------------------------------------------------------------------------------------------
 
     public function testAnotherCommitThanTheExpectedOneIsRefusedBeforeAnythingIsBuilt(): void

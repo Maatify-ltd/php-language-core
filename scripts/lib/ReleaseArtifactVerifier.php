@@ -48,6 +48,9 @@ final class ReleaseArtifactVerifier
     /** @var array<string, list<string>> failures per obligation */
     private array $failures = [];
 
+    /** The exact text of the retained evidence record, to compare with what is read back. */
+    private string $recordJson = '';
+
     /** @var array<string, string> the scrubbed environment of every Git invocation (no ambient configuration, replacement objects or repository overrides) */
     private array $gitEnvironment = [];
 
@@ -83,7 +86,7 @@ final class ReleaseArtifactVerifier
         if ($rootReal === false) {
             throw new InvalidArgumentException('The repository root does not exist: ' . $root);
         }
-        $evidenceReal = $this->prepareEvidenceDirectory($evidenceDirectory, $rootReal);
+        $evidenceReal = ReleaseCommandRunner::prepareOutputDirectory($evidenceDirectory, $rootReal);
 
         $work = ReleaseCommandRunner::makeTemporaryDirectory('maatify-rav-');
         try {
@@ -171,37 +174,6 @@ final class ReleaseArtifactVerifier
         if ($differences !== []) {
             throw new ReleaseVerificationRefused("The executing checkout does not carry the committed bytes of the commit:\n" . implode("\n", $differences));
         }
-    }
-
-    private function prepareEvidenceDirectory(string $directory, string $rootReal): string
-    {
-        if ($directory === '' || $directory[0] !== '/') {
-            throw new InvalidArgumentException('The evidence directory must be an absolute path outside the repository.');
-        }
-        $parent = realpath(dirname($directory));
-        if ($parent === false) {
-            throw new InvalidArgumentException('The parent of the evidence directory does not exist.');
-        }
-        $resolved = $parent . '/' . basename($directory);
-        if (is_link($resolved)) {
-            throw new InvalidArgumentException('The evidence directory must not be a symbolic link: ' . $resolved);
-        }
-        if ($resolved === $rootReal || str_starts_with($resolved . '/', $rootReal . '/')) {
-            throw new InvalidArgumentException('The evidence directory must be outside the repository: evidence is retained apart from the artifact.');
-        }
-        if (is_dir($resolved)) {
-            $entries = scandir($resolved);
-            if ($entries === false || count($entries) > 2) {
-                throw new InvalidArgumentException('The evidence directory must be new or empty: ' . $resolved);
-            }
-
-            return (string) realpath($resolved);
-        }
-        if (file_exists($resolved) || !mkdir($resolved, 0700)) {
-            throw new InvalidArgumentException('Cannot create the evidence directory: ' . $resolved);
-        }
-
-        return (string) realpath($resolved);
     }
 
     /**
@@ -310,6 +282,39 @@ final class ReleaseArtifactVerifier
     }
 
     /**
+     * The sorted entries of a `tar -tf` output: the form in which the listing of an archive is retained and re-checked.
+     *
+     * @return list<string>
+     */
+    public static function normalizeListing(string $tarOutput, string $name): array
+    {
+        $listing = [];
+        foreach (explode("\n", trim($tarOutput)) as $line) {
+            $entry = rtrim(str_starts_with($line, './') ? substr($line, 2) : $line, '/');
+            if ($line === '' || $entry === '') {
+                continue;
+            }
+            if ($line[0] === '/' || in_array('..', explode('/', $entry), true)) {
+                throw new ReleaseVerificationRefused('The ' . $name . ' archive has an unsafe entry: ' . $line);
+            }
+            $listing[] = $entry;
+        }
+        sort($listing);
+
+        return $listing;
+    }
+
+    /**
+     * The retained text of a listing.
+     *
+     * @param list<string> $listing
+     */
+    public static function listingText(array $listing): string
+    {
+        return implode("\n", $listing) . "\n";
+    }
+
+    /**
      * Lists, extracts and fingerprints one archive.
      *
      * @param array<string, string> $blobs
@@ -323,19 +328,8 @@ final class ReleaseArtifactVerifier
         if ($list['status'] !== 0) {
             throw new ReleaseVerificationRefused('Cannot list the ' . $name . ' archive: ' . $list['stderr']);
         }
-        $listing = [];
-        foreach (explode("\n", trim($list['stdout'])) as $line) {
-            $entry = rtrim(str_starts_with($line, './') ? substr($line, 2) : $line, '/');
-            if ($line === '' || $entry === '') {
-                continue;
-            }
-            if ($line[0] === '/' || in_array('..', explode('/', $entry), true)) {
-                throw new ReleaseVerificationRefused('The ' . $name . ' archive has an unsafe entry: ' . $line);
-            }
-            $listing[] = $entry;
-        }
-        sort($listing);
-        $this->write($listingFile, implode("\n", $listing) . "\n");
+        $listing = self::normalizeListing($list['stdout'], $name);
+        $this->write($listingFile, self::listingText($listing));
 
         mkdir($extractTo, 0700);
         $extract = ReleaseCommandRunner::run([...$this->tarCommand, '-xf', $archive, '-C', $extractTo]);
@@ -452,6 +446,20 @@ final class ReleaseArtifactVerifier
         return $required;
     }
 
+    /**
+     * The inventory of every tracked file under a required tree: the files RAV proved to be carried by both archives.
+     *
+     * @param array<string, string> $blobs
+     * @return list<string>
+     */
+    private function requiredTreeFiles(array $blobs): array
+    {
+        $files = array_values(array_filter(array_keys($blobs), fn(string $path): bool => $this->inRequiredTree($path)));
+        sort($files);
+
+        return $files;
+    }
+
     private function inRequiredTree(string $path): bool
     {
         foreach ($this->policy->requiredTrees as $prefix) {
@@ -524,7 +532,7 @@ final class ReleaseArtifactVerifier
     {
         foreach ([ReleaseArtifactPolicy::README, ReleaseArtifactPolicy::SECURITY, ReleaseArtifactPolicy::LLMS] as $file) {
             $text = $this->text($checkout, $blobs, $file);
-            if ($text === null || !str_contains($text, $target)) {
+            if ($text === null || !ReleaseArtifactPolicy::namesTarget($text, $target)) {
                 $this->fail('RP-ID-TARGET', $file . ' does not name the exact target ' . $target . '.');
             }
         }
@@ -572,7 +580,7 @@ final class ReleaseArtifactVerifier
         for ($index = $lifecycle + 1; $index < count($lines) && preg_match('/^#{1,2} /', $lines[$index]) !== 1; ++$index) {
             $section[] = $lines[$index];
         }
-        if (!str_contains(implode("\n", $section), $target)) {
+        if (!ReleaseArtifactPolicy::namesTarget(implode("\n", $section), $target)) {
             $this->fail('RP-SEC-LIFECYCLE', 'The artifact lifecycle section of SECURITY.md does not name the exact target ' . $target . '.');
         }
     }
@@ -712,6 +720,7 @@ final class ReleaseArtifactVerifier
             'mechanical' => $allFailures === [] ? 'PASS' : 'FAIL',
             'status' => 'Mechanical component A only. This is NOT a Release Artifact Verification PASS: the semantic B components and the Lead acceptance on the raw files and this evidence are still required (CI Workflow Standard §§2.5.1, 2.5.3).',
             'requiredFiles' => $required,
+            'requiredTreeFiles' => $this->requiredTreeFiles($blobs),
             'releaseFacing' => $releaseFacing,
             'archives' => $archiveEvidence,
             'archiveRules' => [
@@ -723,7 +732,8 @@ final class ReleaseArtifactVerifier
             'components' => $components,
             'failures' => $allFailures,
         ];
-        $this->write($directory . '/' . self::EVIDENCE_FILE, json_encode($evidence, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+        $this->recordJson = json_encode($evidence, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+        $this->write($directory . '/' . self::EVIDENCE_FILE, $this->recordJson);
 
         return $evidence;
     }
@@ -751,20 +761,24 @@ final class ReleaseArtifactVerifier
      */
     private function assertRetainedBundle(string $directory, array $evidence): void
     {
-        $decoded = json_decode((string) @file_get_contents($directory . '/' . self::EVIDENCE_FILE), true);
-        if (!is_array($decoded) || ($decoded['sha'] ?? null) !== $evidence['sha']) {
-            throw new ReleaseVerificationRefused('The retained evidence record cannot be read back.');
+        if (@file_get_contents($directory . '/' . self::EVIDENCE_FILE) !== $this->recordJson) {
+            throw new ReleaseVerificationRefused('The retained evidence record read back is not exactly the record that was generated.');
         }
-        $archives = is_array($decoded['archives'] ?? null) ? $decoded['archives'] : [];
+        $archives = is_array($evidence['archives'] ?? null) ? $evidence['archives'] : [];
         foreach (['git', 'composer'] as $name) {
             $archive = is_array($archives[$name] ?? null) ? $archives[$name] : [];
-            $file = $directory . '/' . ReleaseArtifactPolicy::text($archive['file'] ?? '');
-            $listing = $directory . '/' . ReleaseArtifactPolicy::text($archive['listing'] ?? '');
-            if ($archive['sha256'] === '' && $name === 'composer' && $evidence['mechanical'] !== 'PASS') {
+            if (($archive['sha256'] ?? null) === '' && $name === 'composer' && $evidence['mechanical'] !== 'PASS') {
                 continue; // a failed composer archive is recorded as a failure; its diagnostics are the evidence
             }
-            if (!is_file($file) || hash_file('sha256', $file) !== ($archive['sha256'] ?? null) || !is_file($listing)) {
+            $file = $directory . '/' . ReleaseArtifactPolicy::text($archive['file'] ?? '');
+            $listingFile = $directory . '/' . ReleaseArtifactPolicy::text($archive['listing'] ?? '');
+            if (!is_file($file) || hash_file('sha256', $file) !== ($archive['sha256'] ?? null) || !is_file($listingFile)) {
                 throw new ReleaseVerificationRefused('The retained ' . $name . ' archive or listing is absent or differs from the record.');
+            }
+            $tar = ReleaseCommandRunner::run([...$this->tarCommand, '-tf', $file]);
+            $listing = $tar['status'] === 0 ? self::normalizeListing($tar['stdout'], $name) : null;
+            if ($listing === null || @file_get_contents($listingFile) !== self::listingText($listing) || count($listing) !== ($archive['entryCount'] ?? null)) {
+                throw new ReleaseVerificationRefused('The retained ' . $name . ' listing is not the listing, with the entry count, of the retained archive.');
             }
         }
     }

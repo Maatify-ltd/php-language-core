@@ -16,6 +16,13 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/lib/ReleaseArtifactVerifier.php';
 
+try {
+    ReleaseCommandRunner::assertExternalTemporaryRoot();
+} catch (RuntimeException $exception) {
+    fwrite(STDERR, 'Refused: ' . $exception->getMessage() . "\n");
+    exit(1);
+}
+
 $options = getopt('', ['target:', 'sha:', 'evidence-dir:']);
 $target = $options['target'] ?? null;
 $sha = $options['sha'] ?? null;

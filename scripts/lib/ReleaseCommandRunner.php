@@ -17,8 +17,9 @@ final class ReleaseCommandRunner
      */
     public static function run(array $command, ?string $workingDirectory = null, ?array $environment = null): array
     {
-        $stdoutFile = tempnam(sys_get_temp_dir(), 'rcr-out');
-        $stderrFile = tempnam(sys_get_temp_dir(), 'rcr-err');
+        $temporary = self::assertExternalTemporaryRoot();
+        $stdoutFile = tempnam($temporary, 'rcr-out');
+        $stderrFile = tempnam($temporary, 'rcr-err');
         if ($stdoutFile === false || $stderrFile === false) {
             throw new RuntimeException('Cannot create temporary output files.');
         }
@@ -63,13 +64,68 @@ final class ReleaseCommandRunner
         @rmdir($path);
     }
 
+    /**
+     * An evidence output directory: absolute, new or empty, not a symbolic link, and outside the governed repository even
+     * through an aliased parent. Returns its real path.
+     *
+     * @throws InvalidArgumentException
+     */
+    public static function prepareOutputDirectory(string $directory, string $rootReal): string
+    {
+        if ($directory === '' || $directory[0] !== '/') {
+            throw new InvalidArgumentException('The evidence directory must be an absolute path outside the repository.');
+        }
+        $parent = realpath(dirname($directory));
+        if ($parent === false) {
+            throw new InvalidArgumentException('The parent of the evidence directory does not exist.');
+        }
+        $resolved = $parent . '/' . basename($directory);
+        if (is_link($resolved)) {
+            throw new InvalidArgumentException('The evidence directory must not be a symbolic link: ' . $resolved);
+        }
+        if ($resolved === $rootReal || str_starts_with($resolved . '/', $rootReal . '/')) {
+            throw new InvalidArgumentException('The evidence directory must be outside the repository: evidence is retained apart from the artifact.');
+        }
+        if (is_dir($resolved)) {
+            $entries = scandir($resolved);
+            if ($entries === false || count($entries) > 2) {
+                throw new InvalidArgumentException('The evidence directory must be new or empty: ' . $resolved);
+            }
+
+            return (string) realpath($resolved);
+        }
+        if (file_exists($resolved) || !mkdir($resolved, 0700)) {
+            throw new InvalidArgumentException('Cannot create the evidence directory: ' . $resolved);
+        }
+
+        return (string) realpath($resolved);
+    }
+
+    /**
+     * The temporary root must be outside the repository that holds these tools, even when TMPDIR points into it:
+     * verification never writes into the governed checkout.
+     *
+     * @return string the real path of the temporary root
+     * @throws RuntimeException
+     */
+    public static function assertExternalTemporaryRoot(): string
+    {
+        $base = realpath(sys_get_temp_dir());
+        $repository = realpath(__DIR__ . '/../..');
+        if ($base === false || $repository === false) {
+            throw new RuntimeException('No usable temporary directory.');
+        }
+        if ($base === $repository || str_starts_with($base . '/', $repository . '/')) {
+            throw new RuntimeException('The temporary directory (' . $base . ') is inside the governed repository; set TMPDIR to a location outside it.');
+        }
+
+        return $base;
+    }
+
     /** A fresh private temporary directory outside any repository. */
     public static function makeTemporaryDirectory(string $prefix): string
     {
-        $base = realpath(sys_get_temp_dir());
-        if ($base === false) {
-            throw new RuntimeException('No usable temporary directory.');
-        }
+        $base = self::assertExternalTemporaryRoot();
         for ($attempt = 0; $attempt < 10; ++$attempt) {
             $path = $base . '/' . $prefix . bin2hex(random_bytes(6));
             if (@mkdir($path, 0700)) {

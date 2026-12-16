@@ -22,6 +22,13 @@ declare(strict_types=1);
 require_once __DIR__ . '/lib/PublishedArtifactChannel.php';
 require_once __DIR__ . '/lib/PublishedArtifactVerifier.php';
 
+try {
+    ReleaseCommandRunner::assertExternalTemporaryRoot();
+} catch (RuntimeException $exception) {
+    fwrite(STDERR, 'Refused: ' . $exception->getMessage() . "\n");
+    exit(1);
+}
+
 $options = getopt('', ['target:', 'sha:', 'tree:', 'evidence:', 'acceptance-reference:', 'accepted-evidence-sha256:', 'evidence-dir:']);
 $target = $options['target'] ?? null;
 $sha = $options['sha'] ?? null;
@@ -53,13 +60,14 @@ if (ReleaseCommandRunner::run(['composer', '--version'])['status'] !== 0 || Rele
     fwrite(STDERR, "Missing prerequisite: composer and tar must be on PATH.\n");
     exit(69);
 }
-if (file_exists($directory) && (!is_dir($directory) || is_link($directory) || (scandir($directory) ?: []) !== ['.', '..'])) {
-    fwrite(STDERR, "The evidence directory must be new or empty.\n");
+try {
+    $directory = ReleaseCommandRunner::prepareOutputDirectory($directory, dirname(__DIR__));
+} catch (InvalidArgumentException $exception) {
+    fwrite(STDERR, $exception->getMessage() . "\n");
     exit(64);
-}
-if (!is_dir($directory) && !mkdir($directory, 0700, true)) {
-    fwrite(STDERR, "Cannot create the evidence directory.\n");
-    exit(64);
+} catch (RuntimeException $exception) {
+    fwrite(STDERR, 'Refused: ' . $exception->getMessage() . "\n");
+    exit(1);
 }
 
 $policy = ReleaseArtifactPolicy::forThisPackage();
@@ -88,5 +96,5 @@ foreach (is_array($failures) ? $failures : [] as $failure) {
     fwrite(STDOUT, '  - ' . ReleaseArtifactPolicy::text($failure) . "\n");
 }
 fwrite(STDOUT, 'Cause disposition: ' . ReleaseArtifactPolicy::text($result['causeDisposition']) . "\n");
-fwrite(STDOUT, 'Evidence retained in ' . $directory . "\n");
+fwrite(STDOUT, $retained ? 'Evidence retained in ' . $directory . "\n" : "The verification result was NOT retained.\n");
 exit($retained && $result['result'] === 'PASS' ? 0 : 1);

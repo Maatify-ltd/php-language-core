@@ -240,6 +240,466 @@ final class PublishedArtifactVerificationTest extends TestCase
         self::assertFailure($result, 'evidence', 'retained composer archive does not have the hash the record states');
     }
 
+    /** @return array<string, array{Closure(string): void, string}> */
+    public static function alteredListings(): array
+    {
+        return [
+            'a deleted listing' => [static function (string $file): void {
+                unlink($file);
+            }, 'listing is absent beside the evidence record'],
+            'a truncated listing' => [static function (string $file): void {
+                file_put_contents($file, implode("\n", array_slice(explode("\n", trim((string) file_get_contents($file))), 0, 3)) . "\n");
+            }, 'is not the listing of the retained archive'],
+            'an emptied listing' => [static function (string $file): void {
+                file_put_contents($file, '');
+            }, 'is not the listing of the retained archive'],
+            'a listing with an entry the archive does not hold' => [static function (string $file): void {
+                file_put_contents($file, (string) file_get_contents($file) . "extra.txt\n");
+            }, 'is not the listing of the retained archive'],
+            'a listing with an entry renamed' => [static function (string $file): void {
+                file_put_contents($file, str_replace('README.md', 'README.txt', (string) file_get_contents($file)));
+            }, 'is not the listing of the retained archive'],
+        ];
+    }
+
+    /** @param Closure(string): void $alter */
+    #[DataProvider('alteredListings')]
+    public function testADeletedTruncatedOrAlteredRetainedListingIsRejectedBeforeTheChannelIsAsked(Closure $alter, string $expected): void
+    {
+        foreach (['git', 'composer'] as $name) {
+            $directory = $this->copyBundle();
+            $alter($directory . '/' . $name . '-archive.listing');
+            $channelReached = false;
+
+            $result = $this->verifier(metadata: static function () use (&$channelReached): array {
+                $channelReached = true;
+
+                return [];
+            })->verify($directory . '/release-artifact-evidence.json', self::TARGET, self::$sha, self::$tree, self::ACCEPTANCE, (string) hash_file('sha256', $directory . '/release-artifact-evidence.json'));
+
+            self::assertSame('NOT PASS', $result['result'], $name);
+            self::assertFailure($result, 'evidence', $expected);
+            self::assertFalse($channelReached, 'a bundle whose ' . $name . ' listing is not verifiable never reaches the channel');
+        }
+    }
+
+    public function testAnEntryCountThatIsNotTheCountOfTheRetainedArchiveIsRejectedBeforeTheChannel(): void
+    {
+        $directory = $this->copyBundle();
+        $record = self::arrayOf(json_decode((string) file_get_contents($directory . '/release-artifact-evidence.json'), true));
+        $record = self::withArchive($record, 'git', ['entryCount' => 3]);
+        file_put_contents($directory . '/release-artifact-evidence.json', json_encode($record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+        $result = $this->verifier()->verify($directory . '/release-artifact-evidence.json', self::TARGET, self::$sha, self::$tree, self::ACCEPTANCE, (string) hash_file('sha256', $directory . '/release-artifact-evidence.json'));
+
+        self::assertFailure($result, 'evidence', 'entry count of the git archive');
+    }
+
+    public function testTheRetainedRecordCarriesTheRequiredTreeInventoryThatRavProved(): void
+    {
+        self::assertSame(['src/Example.php'], self::strings($this->evidence()['requiredTreeFiles'] ?? null));
+    }
+
+    /** A bundle for a package with a second runtime file, optionally rebuilt without that file in the composer archive. */
+    private function bundleWithRuntimeFileMissingFromComposerArchive(): string
+    {
+        $repository = QualificationFixture::repository(['src/Other.php' => "<?php\n\nnamespace Example;\n\nfinal class Other {}\n"], self::TARGET);
+        $directory = ReleaseCommandRunner::makeTemporaryDirectory('maatify-tree-');
+        $this->cleanup[] = $directory;
+        $this->cleanup[] = $repository['root'];
+        $evidence = (new ReleaseArtifactVerifier(QualificationFixture::policy()))->verify($repository['root'], self::TARGET, $repository['sha'], $directory);
+        self::assertSame('PASS', $evidence['mechanical']);
+        self::assertSame(['src/Example.php', 'src/Other.php'], self::strings($evidence['requiredTreeFiles'] ?? null));
+        $this->bundleSha = $repository['sha'];
+        $this->bundleTree = QualificationFixture::git($repository['root'], ['rev-parse', 'HEAD^{tree}']);
+
+        // The composer archive is rebuilt without src/Other.php and the record, listing and hashes are rewritten to agree with it: a
+        // consistent bundle that only the required-tree inventory can show to be incomplete.
+        $phar = new \PharData($directory . '/composer-archive.tar');
+        $phar->delete('src/Other.php');
+        unset($phar);
+        $record = self::arrayOf(json_decode((string) file_get_contents($directory . '/release-artifact-evidence.json'), true));
+        $files = self::arrayOf(self::arrayOf(self::arrayOf($record['archives'] ?? null)['composer'] ?? null)['files'] ?? null);
+        unset($files['src/Other.php']);
+        $listing = ReleaseArtifactVerifier::normalizeListing(ReleaseCommandRunner::run(['tar', '-tf', $directory . '/composer-archive.tar'])['stdout'], 'composer');
+        file_put_contents($directory . '/composer-archive.listing', ReleaseArtifactVerifier::listingText($listing));
+        $record = self::withArchive($record, 'composer', ['files' => $files, 'sha256' => hash_file('sha256', $directory . '/composer-archive.tar'), 'entryCount' => count($listing)]);
+        file_put_contents($directory . '/release-artifact-evidence.json', json_encode($record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+        return $directory;
+    }
+
+    private string $bundleSha = '';
+    private string $bundleTree = '';
+
+    public function testARuntimeFileUnderARequiredTreeMissingFromOneArchiveIsRejectedWhileOtherFilesRemain(): void
+    {
+        $directory = $this->bundleWithRuntimeFileMissingFromComposerArchive();
+
+        $result = $this->verifier()->verify($directory . '/release-artifact-evidence.json', self::TARGET, $this->bundleSha, $this->bundleTree, self::ACCEPTANCE, (string) hash_file('sha256', $directory . '/release-artifact-evidence.json'));
+
+        self::assertSame('NOT PASS', $result['result']);
+        self::assertFailure($result, 'evidence', 'A file under a required tree is missing from the composer archive: src/Other.php');
+    }
+
+    public function testARecordWhoseRequiredTreeInventoryWasShrunkIsRejected(): void
+    {
+        $directory = $this->copyBundle();
+        $record = self::arrayOf(json_decode((string) file_get_contents($directory . '/release-artifact-evidence.json'), true));
+        $record['requiredTreeFiles'] = [];
+        file_put_contents($directory . '/release-artifact-evidence.json', json_encode($record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+        $result = $this->verifier()->verify($directory . '/release-artifact-evidence.json', self::TARGET, self::$sha, self::$tree, self::ACCEPTANCE, (string) hash_file('sha256', $directory . '/release-artifact-evidence.json'));
+
+        self::assertFailure($result, 'evidence', 'required-tree inventory is not the set of files of the qualified archive');
+    }
+
+    public function testARecordWithNoRequiredTreeInventoryIsRejected(): void
+    {
+        $directory = $this->copyBundle();
+        $record = self::arrayOf(json_decode((string) file_get_contents($directory . '/release-artifact-evidence.json'), true));
+        unset($record['requiredTreeFiles']);
+        file_put_contents($directory . '/release-artifact-evidence.json', json_encode($record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+        $result = $this->verifier()->verify($directory . '/release-artifact-evidence.json', self::TARGET, self::$sha, self::$tree, self::ACCEPTANCE, (string) hash_file('sha256', $directory . '/release-artifact-evidence.json'));
+
+        self::assertFailure($result, 'evidence', 'carries no required-tree inventory');
+    }
+
+    /** @return array<string, array{mixed}> */
+    public static function malformedSources(): array
+    {
+        return ['a string' => ['git'], 'null' => [null], 'a number' => [7], 'a boolean' => [true], 'an empty list' => [[]]];
+    }
+
+    #[DataProvider('malformedSources')]
+    public function testAMetadataSourceThatIsExposedButNotAnObjectIsAmbiguousAndRejected(mixed $source): void
+    {
+        $installed = false;
+        $result = $this->verify(
+            metadata: fn(): array => [[...$this->entry(), 'source' => $source]],
+            installer: function (string $work, string $name) use (&$installed): array {
+                $installed = true;
+
+                return $this->fakeInstall($work, $name);
+            },
+        );
+
+        self::assertSame('NOT PASS', $result['result']);
+        self::assertFailure($result, 'channel', 'not an object');
+        self::assertFalse($installed, 'an ambiguous source reference is never installed');
+    }
+
+    public function testAnAbsentMetadataSourceIsOptionalAndIsNotAFailureByItself(): void
+    {
+        $entry = $this->entry();
+        unset($entry['source']);
+        $result = $this->verify(metadata: static fn(): array => [$entry], package: ['source' => null]);
+
+        $reasons = implode("\n", $this->failures($result));
+        self::assertStringNotContainsString('The metadata', $reasons, 'the metadata without a source is accepted');
+        self::assertStringContainsString('installed record exposes a source that is not an object', $reasons, 'a null source exposed by the installed record is not an absent one');
+    }
+
+    #[DataProvider('malformedSources')]
+    public function testAnInstalledSourceThatIsExposedButNotAnObjectIsRejected(mixed $source): void
+    {
+        $result = $this->verify(package: ['source' => $source]);
+
+        self::assertSame('NOT PASS', $result['result']);
+        self::assertFailure($result, 'channel', 'installed record exposes a source that is not an object');
+    }
+
+    /** @return array<string, array{string}> */
+    public static function malformedVersions(): array
+    {
+        return [
+            'an empty build metadata' => ['v1.2.3-rc.1+'],
+            'a trailing dot' => ['v1.2.3-rc.1.'],
+            'a double v' => ['vv1.2.3-rc.1'],
+            'a missing number' => ['v1.2.-rc.1'],
+        ];
+    }
+
+    #[DataProvider('malformedVersions')]
+    public function testAMalformedVersionIsNeverTheExactReleaseCandidate(string $malformed): void
+    {
+        self::assertNull(ReleaseArtifactPolicy::normalizeVersion($malformed), 'Composer rejects ' . $malformed);
+        $result = $this->verify(metadata: fn(): array => [[...$this->entry($malformed, null)]]);
+
+        self::assertSame('NOT PASS', $result['result']);
+        self::assertFailure($result, 'channel', 'exposes no exact version');
+    }
+
+    public function testTheVersionSemanticsAreComposersOwnParserNotACopyOfIt(): void
+    {
+        $parser = new \Composer\Semver\VersionParser();
+        foreach (['1.2.3-rc.1', 'v1.2.3-rc.1', '1.2.3-RC1', '1.2.3-rc.10', '1.2.3-rc.1+build.5', 'v1.2.3', '1.2.3-beta.2', '1.2.3-p1', '1.2.3-patch.1', '1.2.3-dev', 'dev-main'] as $version) {
+            self::assertSame($parser->normalize($version), ReleaseArtifactPolicy::normalizeVersion($version), $version);
+        }
+        self::assertNotSame(ReleaseArtifactPolicy::normalizeVersion('1.2.3-rc.1'), ReleaseArtifactPolicy::normalizeVersion('1.2.3-rc.10'));
+    }
+
+    public function testAVendorDirectoryThatIsItselfALinkOutOfTheFreshRootDoesNotBoundThePackagePath(): void
+    {
+        $external = ReleaseCommandRunner::makeTemporaryDirectory('maatify-external-vendor-');
+        $this->cleanup[] = $external;
+        $result = $this->verify(installer: function (string $work, string $name) use ($external): array {
+            mkdir($work . '/project', 0777, true);
+            symlink($external, $work . '/project/vendor');
+
+            return $this->fakeInstall($work, $name);
+        });
+
+        self::assertSame('NOT PASS', $result['result']);
+        self::assertFailure($result, 'channel', 'installed package path is not inside the fresh external installation root');
+    }
+
+    public function testAnEvidenceDirectoryInsideTheGovernedRepositoryAndAnAliasedParentAreRefused(): void
+    {
+        $repository = dirname(__DIR__, 3);
+        $inside = $repository . '/pav-evidence-' . bin2hex(random_bytes(4));
+        $alias = ReleaseCommandRunner::makeTemporaryDirectory('maatify-alias-') . '/to-repo';
+        $this->cleanup[] = dirname($alias);
+        symlink($repository, $alias);
+
+        foreach ([$inside, $alias . '/pav-evidence-' . bin2hex(random_bytes(4))] as $directory) {
+            $result = $this->runCommandLine($this->commandLineArguments($directory));
+            self::assertSame(64, $result['status'], $result['stderr']);
+            self::assertStringContainsString('outside the repository', $result['stderr']);
+            self::assertDirectoryDoesNotExist($directory, 'nothing is written into the governed checkout');
+        }
+    }
+
+    public function testATemporaryRootInsideTheGovernedRepositoryIsRefusedByBothVerifications(): void
+    {
+        $repository = dirname(__DIR__, 3);
+        $outside = ReleaseCommandRunner::makeTemporaryDirectory('maatify-tmpdir-');
+        $this->cleanup[] = $outside;
+        $before = scandir($repository) ?: [];
+        foreach (['verify-published-artifact.php' => $this->commandLineArguments(), 'verify-release-artifact.php' => ['--target=1.0.0-rc.1', '--sha=' . str_repeat('a', 40), '--evidence-dir=' . $outside . '/e']] as $script => $arguments) {
+            $result = ProcessRunner::run([PHP_BINARY, $repository . '/scripts/' . $script, ...$arguments], null, ['PATH' => (string) getenv('PATH'), 'HOME' => $outside, 'TMPDIR' => $repository]);
+            self::assertSame(1, $result['status'], $script . ': ' . $result['stderr']);
+            self::assertStringContainsString('inside the governed repository', $result['stderr']);
+        }
+        self::assertSame($before, scandir($repository) ?: [], 'no write into the governed checkout');
+    }
+
+    public function testTheCommandLineDoesNotClaimRetentionWhenTheResultCannotBeRetained(): void
+    {
+        $script = (string) file_get_contents(dirname(__DIR__, 3) . '/scripts/verify-published-artifact.php');
+        self::assertMatchesRegularExpression("/\\\$retained \\? 'Evidence retained in '/", $script);
+        self::assertStringContainsString('NOT retained', $script);
+    }
+
+    /** @return array<string, array{Closure(array<string, mixed>): array<string, mixed>}> */
+    public static function unprovenDirectReads(): array
+    {
+        return [
+            'a final status that is not 200' => [static fn(array $r): array => [...$r, 'finalStatus' => 302]],
+            'no final status' => [static function (array $r): array {
+                unset($r['finalStatus']);
+
+                return $r;
+            }],
+            'no archive hash' => [static fn(array $r): array => [...$r, 'archiveSha256' => '']],
+            'an archive hash that is not a hash' => [static fn(array $r): array => [...$r, 'archiveSha256' => 'zzz']],
+            'a file count that is not the fingerprinted count' => [static fn(array $r): array => [...$r, 'fileCount' => 99]],
+        ];
+    }
+
+    /** @param Closure(array<string, mixed>): array<string, mixed> $weaken */
+    #[DataProvider('unprovenDirectReads')]
+    public function testADirectReadWhoseResponseIdentityIsNotCompleteIsNeverProofOfAnImmutableFault(Closure $weaken): void
+    {
+        $altered = [...$this->qualifiedMap(), 'README.md' => str_repeat('0', 64)];
+        $result = $this->verify(
+            tamper: static fn(string $path) => file_put_contents($path . '/README.md', "altered\n"),
+            published: fn(): array => ['files' => $altered, 'response' => $weaken(self::completeResponse(count($altered)))],
+        );
+
+        self::assertFailure($result, 'content', 'differs from the qualified representation: README.md');
+        $disposition = ReleaseArtifactPolicy::text($result['causeDisposition']);
+        self::assertStringStartsWith('undetermined', $disposition);
+        self::assertStringNotContainsString('new exact release is required', $disposition);
+        self::assertSame('unavailable', QualificationFixture::map($result['publishedContent'] ?? null)['observed'] ?? null);
+    }
+
+    public function testAProvenContentFaultRetainsTheDirectResponseIdentityAndEveryFileHash(): void
+    {
+        $altered = [...$this->qualifiedMap(), 'README.md' => str_repeat('0', 64)];
+        $result = $this->verify(
+            tamper: static fn(string $path) => file_put_contents($path . '/README.md', "altered\n"),
+            published: fn(): array => ['files' => $altered, 'response' => self::completeResponse(count($altered))],
+        );
+
+        $observed = QualificationFixture::map($result['publishedContent'] ?? null);
+        self::assertSame('differs', $observed['observed'] ?? null);
+        self::assertSame(200, QualificationFixture::map($observed['response'] ?? null)['finalStatus'] ?? null);
+        self::assertSame(str_repeat('d', 64), QualificationFixture::map($observed['response'] ?? null)['archiveSha256'] ?? null);
+        self::assertSame($altered, self::stringMap($observed['contentHashes'] ?? null));
+        self::assertStringStartsWith('content-fault (proven)', ReleaseArtifactPolicy::text($result['causeDisposition']));
+    }
+
+    /** @return array<string, array{string, bool}> */
+    public static function archiveOrigins(): array
+    {
+        $sha = str_repeat('a', 40);
+
+        return [
+            'the zipball endpoint of the exact commit' => ['https://api.github.com/repos/example/example-package/zipball/' . $sha, true],
+            'the zipball endpoint, any letter case of the repository' => ['https://api.github.com/repos/Example/Example-Package/zipball/' . $sha, true],
+            'the codeload archive of the repository and commit' => ['https://codeload.github.com/example/example-package/legacy.zip/' . $sha, true],
+            'the zipball of another commit' => ['https://api.github.com/repos/example/example-package/zipball/' . str_repeat('b', 40), false],
+            'the zipball of another repository' => ['https://api.github.com/repos/someone-else/example-package/zipball/' . $sha, false],
+            'a codeload archive of another repository' => ['https://codeload.github.com/someone-else/example-package/legacy.zip/' . $sha, false],
+            'a codeload archive of another commit' => ['https://codeload.github.com/example/example-package/legacy.zip/' . str_repeat('b', 40), false],
+            'another host' => ['https://mirror.invalid/example/example-package/legacy.zip/' . $sha, false],
+            'plain http' => ['http://api.github.com/repos/example/example-package/zipball/' . $sha, false],
+            'credentials in the URL' => ['https://user:pass@api.github.com/repos/example/example-package/zipball/' . $sha, false],
+            'a port' => ['https://api.github.com:8443/repos/example/example-package/zipball/' . $sha, false],
+            'a query' => ['https://api.github.com/repos/example/example-package/zipball/' . $sha . '?redirect=https://evil.invalid', false],
+            'a look-alike host' => ['https://api.github.com.evil.invalid/repos/example/example-package/zipball/' . $sha, false],
+        ];
+    }
+
+    #[DataProvider('archiveOrigins')]
+    public function testOnlyTheApprovedGitHubArchiveOriginsOfTheExactRepositoryAndCommitAreAcceptedForTheDirectRead(string $url, bool $approved): void
+    {
+        $origin = PublishedChannelProfile::approved(QualificationFixture::policy())->archiveOrigin;
+        self::assertNotNull($origin);
+        self::assertSame($approved, $origin($url, str_repeat('a', 40)));
+    }
+
+    public function testTheApprovedChannelRefusesADistOutsideTheApprovedOriginsWithoutAnyNetworkAccess(): void
+    {
+        $channel = new PublishedArtifactChannel(PublishedChannelProfile::approved(QualificationFixture::policy()));
+        $work = ReleaseCommandRunner::makeTemporaryDirectory('maatify-direct-');
+        $this->cleanup[] = $work;
+
+        foreach (['https://mirror.invalid/archive.zip', 'http://api.github.com/repos/example/example-package/zipball/' . str_repeat('a', 40), 'file:///etc/hosts'] as $url) {
+            try {
+                $channel->fetchPublishedContent(['url' => $url, 'type' => 'zip', 'reference' => str_repeat('a', 40)], $work);
+                self::fail('A dist outside the approved origins must be refused: ' . $url);
+            } catch (PublishedChannelFault $fault) {
+                self::assertMatchesRegularExpression('/not (served from an origin approved|readable by the approved channel)/', $fault->getMessage());
+            }
+        }
+    }
+
+    /**
+     * A local HTTP server (127.0.0.1) that answers with the given redirects, statuses and archive: it exercises the real
+     * redirect, status and fingerprint contract of the direct read without any network.
+     *
+     * @return array{port: int, process: resource}
+     */
+    private function httpServer(string $directory): array
+    {
+        $archive = new \PharData($directory . '/dist.tar');
+        $archive->addFromString('root/a.txt', "a\n");
+        $archive->addFromString('root/src/b.txt', "b\n");
+        unset($archive);
+        file_put_contents($directory . '/router.php', <<<'PHP'
+            <?php
+            $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+            $dist = __DIR__ . '/dist.tar';
+            switch ($path) {
+                case '/ok': header('Content-Type: application/x-tar'); readfile($dist); break;
+                case '/redirect': header('Location: /ok', true, 302); break;
+                case '/redirect-twice': header('Location: /redirect', true, 301); break;
+                case '/redirect-away': header('Location: http://example.invalid/x', true, 302); break;
+                case '/redirect-loop': header('Location: /redirect-loop', true, 302); break;
+                case '/redirect-without-location': http_response_code(302); break;
+                case '/missing': http_response_code(404); echo 'not found'; break;
+                case '/error': http_response_code(503); echo 'unavailable'; break;
+                case '/accepted': http_response_code(202); readfile($dist); break;
+                case '/empty': header('Content-Type: application/x-tar'); break;
+                case '/garbage': echo 'this is not an archive'; break;
+                default: http_response_code(404);
+            }
+            PHP);
+        $probe = stream_socket_server('tcp://127.0.0.1:0', $code, $message);
+        self::assertNotFalse($probe);
+        $port = (int) substr((string) stream_socket_get_name($probe, false), strrpos((string) stream_socket_get_name($probe, false), ':') + 1);
+        fclose($probe);
+        $process = proc_open([PHP_BINARY, '-S', '127.0.0.1:' . $port, $directory . '/router.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+        self::assertIsResource($process);
+        for ($attempt = 0; $attempt < 50; ++$attempt) {
+            $connection = @fsockopen('127.0.0.1', $port, $errno, $error, 0.2);
+            if ($connection !== false) {
+                fclose($connection);
+
+                return ['port' => $port, 'process' => $process];
+            }
+            usleep(100_000);
+        }
+        proc_terminate($process);
+        self::fail('The local test server did not start.');
+    }
+
+    /** @return array<string, array{string, string}> a path of the local server and the fragment of the fault it must raise ('' = accepted) */
+    public static function directReads(): array
+    {
+        return [
+            'a plain 200' => ['/ok', ''],
+            'a legitimate redirect to the approved archive' => ['/redirect', ''],
+            'two redirects' => ['/redirect-twice', ''],
+            'a redirect to an unapproved endpoint' => ['/redirect-away', 'not served from an origin approved'],
+            'a redirect loop' => ['/redirect-loop', 'redirected more than three times'],
+            'a redirect with no location' => ['/redirect-without-location', 'did not answer exactly HTTP 200 (answered 302)'],
+            'a 404' => ['/missing', 'did not answer exactly HTTP 200 (answered 404)'],
+            'a 503' => ['/error', 'did not answer exactly HTTP 200 (answered 503)'],
+            'a 202 that carries a body' => ['/accepted', 'did not answer exactly HTTP 200 (answered 202)'],
+            'a 200 with no body' => ['/empty', 'no content'],
+            'a 200 that is not an archive' => ['/garbage', 'cannot be extracted'],
+        ];
+    }
+
+    #[DataProvider('directReads')]
+    public function testTheDirectReadAcceptsOnlyAPositivelyEstablishedApprovedResponseAndRetainsItsIdentity(string $path, string $fault): void
+    {
+        $directory = ReleaseCommandRunner::makeTemporaryDirectory('maatify-http-');
+        $this->cleanup[] = $directory;
+        $server = $this->httpServer($directory);
+        try {
+            $base = 'http://127.0.0.1:' . $server['port'];
+            $profile = new PublishedChannelProfile('local-fixture-channel', 'file://' . $directory, 'tar', static fn(): string => $base . '/ok', null, true, static fn(string $url): bool => str_starts_with($url, $base . '/'));
+            $work = ReleaseCommandRunner::makeTemporaryDirectory('maatify-direct-');
+            $this->cleanup[] = $work;
+            try {
+                $read = (new PublishedArtifactChannel($profile))->fetchPublishedContent(['url' => $base . $path, 'type' => 'tar', 'reference' => str_repeat('a', 40)], $work);
+                self::assertSame('', $fault, 'the read was accepted');
+                self::assertSame(['a.txt', 'src/b.txt'], array_keys($read['files']), 'the single archive root is removed');
+                self::assertSame(200, $read['response']['finalStatus']);
+                self::assertSame($base . '/ok', $read['response']['finalUrl']);
+                self::assertSame(64, strlen(ReleaseArtifactPolicy::text($read['response']['archiveSha256'])));
+                self::assertSame(2, $read['response']['fileCount']);
+            } catch (PublishedChannelFault $exception) {
+                self::assertNotSame('', $fault, 'the read was refused: ' . $exception->getMessage());
+                self::assertStringContainsString($fault, $exception->getMessage());
+            }
+        } finally {
+            proc_terminate($server['process']);
+            proc_close($server['process']);
+        }
+    }
+
+    public function testAnArchiveThatHoldsNoFileAndOneThatCannotBeFingerprintedAreFaultsNotAnEmptyMap(): void
+    {
+        $directory = ReleaseCommandRunner::makeTemporaryDirectory('maatify-empty-');
+        $this->cleanup[] = $directory;
+        $empty = new \PharData($directory . '/empty.tar');
+        $empty->addEmptyDir('root');
+        unset($empty);
+        $profile = new PublishedChannelProfile('local-fixture-channel', 'file://' . $directory, 'tar', static fn(): string => 'file://' . $directory . '/empty.tar', null, true);
+        $work = ReleaseCommandRunner::makeTemporaryDirectory('maatify-direct-');
+        $this->cleanup[] = $work;
+
+        $this->expectException(PublishedChannelFault::class);
+        $this->expectExceptionMessage('holds no file');
+        (new PublishedArtifactChannel($profile))->fetchPublishedContent(['url' => 'file://' . $directory . '/empty.tar', 'type' => 'tar', 'reference' => str_repeat('a', 40)], $work);
+    }
+
     /** @return array<string, array{string}> */
     public static function missingAcceptanceReferences(): array
     {
@@ -1027,7 +1487,7 @@ final class PublishedArtifactVerificationTest extends TestCase
     /**
      * @param (Closure(): list<array<string, mixed>>)|null $metadata
      * @param (Closure(string, string, string): array{composerVersion: string, effectiveConfig: string, commands: list<array{command: string, status: int}>, installedPackage: array<string, mixed>, packagePath: string})|null $installer
-     * @param (Closure(array<array-key, mixed>, string): array<string, string>)|null $published
+     * @param (Closure(array<array-key, mixed>, string): array<string, mixed>)|null $published
      * @param array<string, mixed> $package overrides of the installed package record
      * @param (Closure(string): mixed)|null $tamper alters the installed files before they are compared
      */
@@ -1038,7 +1498,15 @@ final class PublishedArtifactVerificationTest extends TestCase
             $this->profile(),
             $metadata ?? fn(): array => [$this->entry('v1.2.3-beta.2', '1.2.3.0-beta2', str_repeat('9', 40)), $this->entry()],
             $installer ?? fn(string $work, string $name, string $version): array => $this->fakeInstall($work, $name, $package, $tamper),
-            $published ?? fn(): array => $this->qualifiedMap(),
+            function (array $dist, string $work) use ($published): array {
+                $read = $published === null ? $this->qualifiedMap() : $published($dist, $work);
+
+                if (array_key_exists('response', $read) && is_array($read['files'] ?? null)) {
+                    return ['files' => self::stringMap($read['files']), 'response' => self::arrayOf($read['response'])];
+                }
+
+                return ['files' => self::stringMap($read), 'response' => self::completeResponse(count($read))];
+            },
         );
     }
 
@@ -1046,7 +1514,7 @@ final class PublishedArtifactVerificationTest extends TestCase
      * @param (Closure(array<string, mixed>): array<string, mixed>)|null $evidenceMutator
      * @param (Closure(): list<array<string, mixed>>)|null $metadata
      * @param (Closure(string, string, string): array{composerVersion: string, effectiveConfig: string, commands: list<array{command: string, status: int}>, installedPackage: array<string, mixed>, packagePath: string})|null $installer
-     * @param (Closure(array<array-key, mixed>, string): array<string, string>)|null $published
+     * @param (Closure(array<array-key, mixed>, string): array<string, mixed>)|null $published
      * @param array<string, mixed> $package overrides of the installed package record
      * @param (Closure(string): mixed)|null $tamper alters the installed files before they are compared
      * @param string|null $digest the evidence digest the recorded acceptance names (default: that of the evidence verified)
@@ -1248,6 +1716,23 @@ final class PublishedArtifactVerificationTest extends TestCase
         }
 
         return $typed;
+    }
+
+    /** @return array<string, string> */
+    private static function stringMap(mixed $value): array
+    {
+        $map = [];
+        foreach (is_array($value) ? $value : [] as $key => $item) {
+            $map[(string) $key] = ReleaseArtifactPolicy::text($item);
+        }
+
+        return $map;
+    }
+
+    /** @return array<string, mixed> a positively established direct read of the approved archive */
+    private static function completeResponse(int $files): array
+    {
+        return ['requestedUrl' => 'https://api.github.com/repos/example/example-package/zipball/' . str_repeat('a', 40), 'finalUrl' => 'https://codeload.github.com/example/example-package/legacy.zip/' . str_repeat('a', 40), 'finalStatus' => 200, 'hops' => [['url' => 'u', 'status' => 302], ['url' => 'v', 'status' => 200]], 'archiveType' => 'zip', 'archiveBytes' => 1000, 'archiveSha256' => str_repeat('d', 64), 'fileCount' => $files];
     }
 
     /** @return list<string> */
