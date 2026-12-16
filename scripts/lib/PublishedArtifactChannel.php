@@ -57,11 +57,11 @@ final class PublishedChannelProfile
             static fn(string $sha): string => 'https://api.github.com/repos/' . $repository . '/zipball/' . $sha,
             static fn(): string => 'https://github.com/' . $repository . '.git',
             false,
-            // The GitHub zipball endpoint of the exact commit, and the codeload archive of that repository and commit it
-            // legitimately redirects to; nothing else is an approved origin of the published archive.
+            // The GitHub zipball endpoint of the exact commit, and the codeload archive of that repository and exactly that commit it
+            // legitimately redirects to; nothing else (no tag or branch) is an approved origin of the published archive.
             static function (string $url, string $sha) use ($repository): bool {
                 $parts = parse_url($url);
-                if (!is_array($parts) || ($parts['scheme'] ?? '') !== 'https' || isset($parts['user']) || isset($parts['port']) || isset($parts['query']) || isset($parts['fragment'])) {
+                if (preg_match('/^[0-9a-f]{40}$/', $sha) !== 1 || !is_array($parts) || ($parts['scheme'] ?? '') !== 'https' || isset($parts['user']) || isset($parts['port']) || isset($parts['query']) || isset($parts['fragment'])) {
                     return false;
                 }
                 $host = strtolower($parts['host'] ?? '');
@@ -70,8 +70,8 @@ final class PublishedChannelProfile
                     return strcasecmp($path, '/repos/' . $repository . '/zipball/' . $sha) === 0;
                 }
                 if ($host === 'codeload.github.com') {
-                    return preg_match('#^/' . preg_quote($repository, '#') . '/(legacy\\.zip|zip)/(refs/tags/[^/]+|' . preg_quote($sha, '#') . ')$#i', $path) === 1
-                        && (str_contains(strtolower($path), strtolower($sha)) || str_contains(strtolower($path), 'refs/tags/'));
+                    // Only the archive of the exact qualified commit: no tag, branch or other ref names it immutably.
+                    return preg_match('#^/' . preg_quote($repository, '#') . '/(legacy\\.zip|zip)/' . preg_quote($sha, '#') . '$#i', $path) === 1;
                 }
 
                 return false;

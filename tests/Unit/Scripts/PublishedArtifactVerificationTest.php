@@ -525,6 +525,29 @@ final class PublishedArtifactVerificationTest extends TestCase
         self::assertSame('unavailable', QualificationFixture::map($result['publishedContent'] ?? null)['observed'] ?? null);
     }
 
+    public function testARedirectToAnUnboundTagArchiveNeverBecomesAProvenContentFault(): void
+    {
+        $origin = PublishedChannelProfile::approved(QualificationFixture::policy())->archiveOrigin;
+        self::assertNotNull($origin);
+        $tag = 'https://codeload.github.com/example/example-package/zip/refs/tags/v9.9.9';
+        $result = $this->verify(
+            tamper: static fn(string $path) => file_put_contents($path . '/README.md', "altered\n"),
+            published: static function () use ($origin, $tag): array {
+                // The direct read follows the production origin rule: a hop that does not name the qualified commit is a fault.
+                if (!$origin($tag, self::$sha)) {
+                    throw new PublishedChannelFault('The published dist is not served from an origin approved for this repository and commit: ' . $tag);
+                }
+
+                return ['files' => ['README.md' => str_repeat('0', 64)], 'response' => self::completeResponse(1)];
+            },
+        );
+
+        $disposition = ReleaseArtifactPolicy::text($result['causeDisposition']);
+        self::assertStringStartsWith('undetermined', $disposition);
+        self::assertStringNotContainsString('new exact release is required', $disposition);
+        self::assertSame('unavailable', QualificationFixture::map($result['publishedContent'] ?? null)['observed'] ?? null);
+    }
+
     public function testAProvenContentFaultRetainsTheDirectResponseIdentityAndEveryFileHash(): void
     {
         $altered = [...$this->qualifiedMap(), 'README.md' => str_repeat('0', 64)];
@@ -550,6 +573,13 @@ final class PublishedArtifactVerificationTest extends TestCase
             'the zipball endpoint of the exact commit' => ['https://api.github.com/repos/example/example-package/zipball/' . $sha, true],
             'the zipball endpoint, any letter case of the repository' => ['https://api.github.com/repos/Example/Example-Package/zipball/' . $sha, true],
             'the codeload archive of the repository and commit' => ['https://codeload.github.com/example/example-package/legacy.zip/' . $sha, true],
+            'the zip codeload path of the exact commit' => ['https://codeload.github.com/example/example-package/zip/' . $sha, true],
+            'a same-repository tag path (the target tag)' => ['https://codeload.github.com/example/example-package/zip/refs/tags/v1.2.3-rc.1', false],
+            'a same-repository tag path (an unrelated tag)' => ['https://codeload.github.com/example/example-package/zip/refs/tags/v9.9.9', false],
+            'a same-repository legacy tag path (an unrelated tag)' => ['https://codeload.github.com/example/example-package/legacy.zip/refs/tags/v9.9.9', false],
+            'a same-repository legacy tag path (the target tag)' => ['https://codeload.github.com/example/example-package/legacy.zip/refs/tags/v1.2.3-rc.1', false],
+            'a same-repository branch path' => ['https://codeload.github.com/example/example-package/zip/refs/heads/main', false],
+            'a tar codeload path of the exact commit' => ['https://codeload.github.com/example/example-package/legacy.tar.gz/' . $sha, false],
             'the zipball of another commit' => ['https://api.github.com/repos/example/example-package/zipball/' . str_repeat('b', 40), false],
             'the zipball of another repository' => ['https://api.github.com/repos/someone-else/example-package/zipball/' . $sha, false],
             'a codeload archive of another repository' => ['https://codeload.github.com/someone-else/example-package/legacy.zip/' . $sha, false],
@@ -1732,7 +1762,7 @@ final class PublishedArtifactVerificationTest extends TestCase
     /** @return array<string, mixed> a positively established direct read of the approved archive */
     private static function completeResponse(int $files): array
     {
-        return ['requestedUrl' => 'https://api.github.com/repos/example/example-package/zipball/' . str_repeat('a', 40), 'finalUrl' => 'https://codeload.github.com/example/example-package/legacy.zip/' . str_repeat('a', 40), 'finalStatus' => 200, 'hops' => [['url' => 'u', 'status' => 302], ['url' => 'v', 'status' => 200]], 'archiveType' => 'zip', 'archiveBytes' => 1000, 'archiveSha256' => str_repeat('d', 64), 'fileCount' => $files];
+        return ['requestedUrl' => 'https://api.github.com/repos/example/example-package/zipball/' . str_repeat('a', 40), 'finalUrl' => 'https://codeload.github.com/example/example-package/legacy.zip/' . str_repeat('a', 40), 'finalStatus' => 200, 'hops' => [['url' => 'https://api.github.com/repos/example/example-package/zipball/' . str_repeat('a', 40), 'status' => 302], ['url' => 'https://codeload.github.com/example/example-package/legacy.zip/' . str_repeat('a', 40), 'status' => 200]], 'archiveType' => 'zip', 'archiveBytes' => 1000, 'archiveSha256' => str_repeat('d', 64), 'fileCount' => $files];
     }
 
     /** @return list<string> */
