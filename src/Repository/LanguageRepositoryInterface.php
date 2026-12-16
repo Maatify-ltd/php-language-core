@@ -18,17 +18,15 @@ use Maatify\LanguageCore\DTO\LanguageDTO;
 /**
  * Persistence of language identity (table `maa_language_core_languages`).
  *
- * Failures are raised, never returned. With the connection in `ERRMODE_EXCEPTION` a database error is the connection's
- * own `PDOException`, unchanged; in `ERRMODE_SILENT` or `ERRMODE_WARNING` a failed statement raises
- * `LanguageStorageException` with a diagnostic `PDOException` from the fresh `errorInfo` as its previous (or no
- * previous when the driver reports nothing usable); in `ERRMODE_WARNING` a Host error handler that throws for the
- * `E_WARNING` supplies the throwable itself. A verified duplicate-key failure on `create` or `updateCode` raises
- * `LanguageAlreadyExistsException` instead. The matched updates (`setActive`, `updateName`,
- * `updateCode`, `clearFallbackLanguage`, the fallback write) keep the genuine first failure and decide from the
- * persistence evidence instead: a library-detected or driver-returned failure propagates as the
- * `maatify/php-persistence` execution exception directly (no package wrapper; no driver `PDOException` is invented),
- * an external or unattributed Throwable escapes unchanged. A stored row that cannot be read as a language raises
- * `LanguageStorageException` in every mode. Exact table: the Package Reference, Failure Handling.
+ * Failures are raised, never returned. For ordinary statements and reads: a thrown native or Host throwable
+ * propagates unchanged; a returned failure raises `LanguageStorageException` with a diagnostic previous from fresh
+ * `errorInfo` only when usable (or no previous). A stored row that cannot be read as a language raises
+ * `LanguageStorageException`. A verified duplicate-key failure on `create` or `updateCode` raises
+ * `LanguageAlreadyExistsException` instead. The matched updates (`setActive`, `updateName`, `updateCode`,
+ * `clearFallbackLanguage`, the fallback write) keep the genuine first failure and decide from the persistence
+ * evidence instead: a library-detected or driver-returned failure propagates as the `maatify/php-persistence`
+ * execution exception directly (no package wrapper; no driver `PDOException` is invented), an external or
+ * unattributed Throwable escapes unchanged. Exact table: the Package Reference, Failure Handling.
  *
  * The four settled matched mutations (`setActive`, `updateName`, `updateCode`, `clearFallbackLanguage`) report whether
  * a target row matched: `true` when the language exists, also when the values did not change; `false` when no language
@@ -109,7 +107,7 @@ interface LanguageRepositoryInterface
      * Refuses a fallback id outside unsigned INT (0..4294967295) with `LanguageCoreInvalidArgumentException` before
      * any SQL or lock acquisition, even for a missing target. Zero remains a storable value; target ids used only
      * in WHERE keep their existing absence semantics. For valid stored ids,
-     * sets the fallback link unless it would close a cycle, deciding and writing as one operation that runs one fallback change at a time (the PDO implementation takes a connection-scoped named lock and reads the chain with locking reads, so two concurrent changes cannot both pass; see the Package Reference). `null`: the link would close a cycle, nothing is written. `false`: no such language. `true`: linked. A write failure is the connection's database error; an in-range fallback id that does not exist is rejected by the foreign key. A natural result is returned only after the release of the lock it acquired is proven (a scalar `1` or `'1'` and a successful cursor close). The lock is held in a `maatify/php-persistence` resource scope (subordinate inside the Host's root); acquisition, the locking reads and the release are trusted Host work, and the update is a matched mutation. After a failed update the release runs once, only if the persistence library proves the cleanup qualified (the update's own first failure with a confirmed rollback and idle end in Basic use, or a confirmed local undo inside the Host's root), and the connection is retired afterwards; after a failure of the trusted work (a lock wait timeout, for example) or an unqualified failure no release, rollback or retry follows: the lock's state is claimed only as proven (a failure before a proven acquisition promises no ownership, a release that could not be confirmed leaves it unknown, and a lock proven held stays held until the Host disposes of its session), and the connection must not be reused (`LanguageCoreMatchedMutations`: `isRetired()`, the historical `lastFailureEvidence()` and the root's own `settlement()`). A refused lock acquisition raises `LanguageStorageException`.
+     * sets the fallback link unless it would close a cycle, deciding and writing as one operation that runs one fallback change at a time (the PDO implementation takes a connection-scoped named lock and reads the chain with locking reads, so two concurrent changes cannot both pass; see the Package Reference). `null`: the link would close a cycle, nothing is written. `false`: no such language. `true`: linked. An in-range fallback id that does not exist is rejected by the foreign key: a thrown native or Host throwable propagates unchanged; the `maatify/php-persistence` first failure on the matched update propagates directly as the execution exception, no package wrapper. A natural result is returned only after the release of the lock it acquired is proven (a scalar `1` or `'1'` and a successful cursor close). The lock is held in a `maatify/php-persistence` resource scope (subordinate inside the Host's root); acquisition, the locking reads and the release are trusted Host work, and the update is a matched mutation. After a failed update the release runs once, only if the persistence library proves the cleanup qualified (the update's own first failure with a confirmed rollback and idle end in Basic use, or a confirmed local undo inside the Host's root), and retirement and reuse authority follow from the current owner/root settlement and the owner's current state, not from the historical receipt; after a failure of the trusted work (a lock wait timeout, for example) or an unqualified failure no release, rollback or retry follows: the lock's state is claimed only as proven (a failure before a proven acquisition promises no ownership, a release that could not be confirmed leaves it unknown, and a lock proven held stays held until the Host disposes of its session), and the connection must not be reused (`LanguageCoreMatchedMutations`: `isRetired()`, the historical `lastFailureEvidence()` and the root's own `settlement()`). A refused lock acquisition raises `LanguageStorageException`.
      */
     public function linkFallbackUnlessCycle(int $id, int $fallbackLanguageId): ?bool;
 

@@ -51,8 +51,9 @@ interface LanguageSettingsRepositoryInterface
      * stores `NULL`, an empty string stores an empty string (no mapping). An icon over 255 characters or not valid
      * UTF-8 raises `LanguageCoreInvalidArgumentException` before any statement, in every `sql_mode`. The stored
      * language id must fit unsigned INT (0..4294967295); otherwise `LanguageCoreInvalidArgumentException` is raised
-     * before SQL. Zero adds no positivity policy here. An unknown id inside that range is rejected by the foreign key
-     * (a database error: the `PDOException` in `ERRMODE_EXCEPTION`, a `LanguageStorageException` otherwise). The PDO
+     * before SQL. Zero adds no positivity policy here. An unknown id inside that range is rejected by the foreign key: a thrown native or Host throwable propagates
+     * unchanged; a returned statement failure raises `LanguageStorageException` with a diagnostic previous only when
+     * usable. The PDO
      * implementation returns `true` on success (including a no-op) or throws — it never returns `false`; an alternate
      * implementation that returns `false` causes `LanguageUpdateFailedException` in the management service. This method
      * does not open, commit or roll back a transaction; it runs a single upsert statement.
