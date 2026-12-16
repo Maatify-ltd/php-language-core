@@ -74,10 +74,13 @@
         "verify:examples": "scripts/with-integration-db.sh php scripts/run-examples.php",
         "verify:package-boundary": "@php scripts/verify-package-boundary.php",
         "verify:php-constraint": "@php scripts/verify-php-constraint.php",
-        "verify:php-floor": "@php scripts/verify-php-floor.php"
+        "verify:php-floor": "@php scripts/verify-php-floor.php",
+        "verify:published-artifact": "@php scripts/verify-published-artifact.php",
+        "verify:release-artifact": "@php scripts/verify-release-artifact.php"
     },
     "config": {
         "optimize-autoloader": true,
+        "process-timeout": 1200,
         "sort-packages": true,
         "platform": {
             "php": "8.4.0"

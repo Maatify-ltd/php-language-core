@@ -43,15 +43,27 @@ final class ComposerScriptsContractTest extends TestCase
     {
         $scripts = $this->scripts();
 
-        foreach (['analyse', 'check:static', 'check:whitespace', 'format', 'format:check', 'lint:php', 'lint:workflows', 'test', 'test:integration', 'test:unit', 'verify:composer-capability', 'verify:consumer', 'verify:examples', 'verify:package-boundary', 'verify:php-constraint', 'verify:php-floor'] as $name) {
+        foreach (['analyse', 'check:static', 'check:whitespace', 'format', 'format:check', 'lint:php', 'lint:workflows', 'test', 'test:integration', 'test:unit', 'verify:composer-capability', 'verify:consumer', 'verify:examples', 'verify:package-boundary', 'verify:php-constraint', 'verify:php-floor', 'verify:published-artifact', 'verify:release-artifact'] as $name) {
             self::assertArrayHasKey($name, $scripts, $name);
         }
         self::assertSame('scripts/with-integration-db.sh scripts/integration-suite.sh', $scripts['test:integration']);
         self::assertSame('scripts/with-integration-db.sh scripts/verify-consumer.sh', $scripts['verify:consumer']);
         self::assertSame('scripts/with-integration-db.sh php scripts/run-examples.php', $scripts['verify:examples']);
+        self::assertSame('@php scripts/verify-release-artifact.php', $scripts['verify:release-artifact']);
+        self::assertSame('@php scripts/verify-published-artifact.php', $scripts['verify:published-artifact']);
         self::assertSame('phpunit --testsuite Unit', $scripts['test:unit']);
         self::assertSame('php-cs-fixer fix', $scripts['format']);
         self::assertSame('php-cs-fixer fix --dry-run --diff', $scripts['format:check'], 'the non-mutating dry run of the same php-cs-fixer configuration as `format`');
+    }
+
+    public function testTheReleaseVerificationEntryPointsAreNotPartOfTheStaticOrTestSuitesBecauseTheyNeedAnExactCommitAndAnEvidenceDirectory(): void
+    {
+        $scripts = $this->scripts();
+
+        self::assertNotContains('@verify:release-artifact', (array) $scripts['check:static']);
+        self::assertNotContains('@verify:release-artifact', (array) $scripts['test']);
+        self::assertNotContains('@verify:published-artifact', (array) $scripts['check:static']);
+        self::assertNotContains('@verify:published-artifact', (array) $scripts['test']);
     }
 
     public function testCompleteSuiteIncludesEveryDeclaredPhpunitSuite(): void

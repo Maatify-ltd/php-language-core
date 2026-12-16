@@ -1,0 +1,8 @@
+# Repository-development files are not part of the distributed package: they are removed from both the
+# `git archive` (the GitHub dist) and the `composer archive`. `composer verify:release-artifact` proves the
+# resulting archives still carry every required file and that no distributed document links into an excluded path.
+/.agents/ export-ignore
+/.claude/ export-ignore
+/docs/php-engineering-standards/ export-ignore
+/AGENTS.md export-ignore
+/.gitattributes export-ignore
