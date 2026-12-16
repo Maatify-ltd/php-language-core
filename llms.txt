@@ -1,6 +1,6 @@
 # LanguageCore (maatify/php-language-core)
 
-> Framework-agnostic PHP library for the language registry: which languages exist, their presentation settings (direction, icon, sort position), an active flag and fallback links, stored in MySQL/MariaDB through PDO, with a Management service and Operational Read lookups. It stores no translations. This artifact is for the exact release candidate target `1.0.0-rc.1`; Publication State at qualification: unpublished (a time-scoped statement, not a claim about any later state).
+> Framework-agnostic PHP library for the language registry: which languages exist, their presentation settings (direction, icon, sort position), an active flag and fallback links, stored in MySQL/MariaDB through PDO, with a Management service and Operational Read lookups. It stores no translations. The published release is the exact pre-release `1.0.0-rc.1` (see the [GitHub release](https://github.com/Maatify-ltd/php-language-core/releases/tag/v1.0.0-rc.1) and the [Security Policy](SECURITY.md)); no Stable release line exists yet.
 
 Use only the documented public contract linked below. Visible in repository != supported consumer contract: do not rely on `src/` internals, undocumented classes or methods, tests, fixtures, or contributor files. If the documentation does not support a claim, do not infer it from implementation details.
 

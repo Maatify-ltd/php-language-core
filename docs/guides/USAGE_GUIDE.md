@@ -1,6 +1,6 @@
 # Usage Guide
 
-How to use `maatify/php-language-core` from an application. The stable contract is the [Package Reference](../../LANGUAGE_CORE_PACKAGE_REFERENCE.md); this guide shows the workflows. This guide belongs to the artifact for the release candidate target `1.0.0-rc.1` (Publication State at qualification: unpublished).
+How to use `maatify/php-language-core` from an application. The stable contract is the [Package Reference](../../LANGUAGE_CORE_PACKAGE_REFERENCE.md); this guide shows the workflows. The published release is the pre-release `1.0.0-rc.1` (see the [Changelog](../../CHANGELOG.md) and the [Security Policy](../../SECURITY.md)); no Stable release line exists yet.
 
 ## When to use this package
 

@@ -57,7 +57,7 @@ final class CiWorkflowContractTest extends TestCase
     {
         $jobs = $this->jobs();
 
-        self::assertSame(['quality', 'workflow-lint', 'tests', 'consumer', 'examples', 'release-artifact', 'gate'], array_keys($jobs));
+        self::assertSame(['quality', 'workflow-lint', 'tests', 'consumer', 'examples', 'historical-release-artifact', 'gate'], array_keys($jobs));
         foreach ($jobs as $name => $body) {
             self::assertMatchesRegularExpression('/^    timeout-minutes: \d+$/m', $body, $name . ' needs a timeout');
         }
@@ -71,8 +71,8 @@ final class CiWorkflowContractTest extends TestCase
 
         self::assertStringContainsString('name: Package CI gate', $gate);
         self::assertMatchesRegularExpression('/^    if: always\(\)$/m', $gate);
-        self::assertStringContainsString('needs: [quality, workflow-lint, tests, consumer, examples, release-artifact]', $gate);
-        self::assertSame(['quality', 'workflow-lint', 'tests', 'consumer', 'examples', 'release-artifact'], array_values(array_diff(array_keys($jobs), ['gate'])));
+        self::assertStringContainsString('needs: [quality, workflow-lint, tests, consumer, examples, historical-release-artifact]', $gate);
+        self::assertSame(['quality', 'workflow-lint', 'tests', 'consumer', 'examples', 'historical-release-artifact'], array_values(array_diff(array_keys($jobs), ['gate'])));
         self::assertStringContainsString('join(needs.*.result', $gate);
         self::assertStringContainsString('!= "success"', $gate, 'only success passes: a skipped or cancelled job fails the gate');
     }
@@ -150,7 +150,7 @@ final class CiWorkflowContractTest extends TestCase
         self::assertStringContainsString('run: composer verify:examples', $examples);
         self::assertStringContainsString('LANGUAGE_CORE_INTEGRATION_DB_IMAGE: ${{ matrix.database }}', $examples);
         self::assertStringContainsString('composer check-platform-reqs', $examples);
-        self::assertStringContainsString('needs: [quality, workflow-lint, tests, consumer, examples, release-artifact]', $this->jobs()['gate']);
+        self::assertStringContainsString('needs: [quality, workflow-lint, tests, consumer, examples, historical-release-artifact]', $this->jobs()['gate']);
     }
 
     public function testTheLowestDependenciesLegAlsoRunsTheStaticChecksBeforeTheSuites(): void
@@ -187,41 +187,57 @@ final class CiWorkflowContractTest extends TestCase
         self::assertStringContainsString('composer show maatify/php-persistence', $jobs['tests']);
     }
 
-    public function testTheReleaseArtifactJobVerifiesTheExactTestedShaAndTargetFromACleanCheckoutAndRetainsTheEvidence(): void
+    public function testTheHistoricalReleaseArtifactJobChecksOutTheTagSeparatelyAndPinsTheRecordedReferenceIndependentlyOfIntegration(): void
     {
-        $job = $this->jobs()['release-artifact'];
+        $job = $this->jobs()['historical-release-artifact'];
 
-        self::assertStringContainsString('composer verify:release-artifact --', $job);
-        self::assertStringContainsString('--sha="${GITHUB_SHA}"', $job, 'the exact tested SHA: the integration SHA of a pull request, the main SHA of a push');
-        self::assertStringContainsString('--target="${RELEASE_ARTIFACT_TARGET}"', $job);
-        self::assertStringContainsString('--evidence-dir="${RUNNER_TEMP}/release-artifact-evidence"', $job, 'evidence outside the checkout');
-        self::assertStringContainsString('scripts/install-composer.sh', $job);
+        self::assertStringContainsString('name: Historical Release Artifact Verification (1.0.0-rc.1, qualified 6c1017db)', $job, 'the job is labelled historical');
+        self::assertStringContainsString('HISTORICAL_TARGET: "1.0.0-rc.1"', $job);
+        self::assertStringContainsString('HISTORICAL_REF: "refs/tags/v1.0.0-rc.1"', $job);
+        self::assertStringContainsString('HISTORICAL_SHA: "6c1017db754591b8f5f7e274ceefcf08ed81e151"', $job, 'the independently recorded qualification SHA');
+        self::assertStringContainsString("ref: \${{ env.HISTORICAL_REF }}\n          path: historical-release", $job, 'the tag is checked out separately from the integration commit');
+        self::assertSame(2, substr_count($job, 'actions/checkout@'), 'the integration commit (guard script) and the tag checkout');
+        self::assertStringContainsString('bash scripts/verify-historical-release-artifact.sh', $job);
+        foreach (['"${GITHUB_WORKSPACE}/historical-release"', '"${HISTORICAL_REF}"', '"${HISTORICAL_SHA}"', '"${HISTORICAL_TARGET}"', '"${RUNNER_TEMP}/historical-release-artifact-evidence"'] as $argument) {
+            self::assertStringContainsString($argument, $job);
+        }
+        foreach (['github.sha', 'GITHUB_SHA', 'RELEASE_ARTIFACT_TARGET', 'CHANGELOG', 'composer verify:release-artifact'] as $forbidden) {
+            self::assertStringNotContainsString($forbidden, $job, 'the historical job takes nothing from the integration commit or the current CHANGELOG (' . $forbidden . ')');
+        }
+        self::assertStringContainsString('name: historical-release-artifact-evidence-6c1017db754591b8f5f7e274ceefcf08ed81e151', $job, 'the evidence is named by the historical SHA, not the integration SHA');
         self::assertStringContainsString("if: always()\n        uses: actions/upload-artifact@", $job, 'the evidence is retained for a failing run too');
-        self::assertStringContainsString('name: release-artifact-evidence-${{ github.sha }}', $job, 'the evidence is named by the verified SHA');
         self::assertStringContainsString('retention-days: 90', $job);
         self::assertStringContainsString('if-no-files-found: error', $job, 'a missing evidence bundle fails the job instead of passing with a warning');
+        self::assertStringContainsString('scripts/install-composer.sh', $job);
         $floor = strpos($job, 'php scripts/verify-php-floor.php');
         $setup = strpos($job, 'shivammathur/setup-php@');
-        $verify = strpos($job, 'composer verify:release-artifact --');
+        $verify = strpos($job, 'bash scripts/verify-historical-release-artifact.sh');
         self::assertNotFalse($floor, 'CI Workflow Standard §7.1: the installed interpreter patch is verified in this qualifying lane');
         self::assertNotFalse($setup);
         self::assertNotFalse($verify);
         self::assertTrue($setup < $floor && $floor < $verify, 'the floor is verified after PHP setup and before any package check');
         self::assertTrue($floor < (int) strpos($job, 'install-composer.sh'), 'the floor gate precedes every other step that executes package tooling');
         foreach (['composer update', 'composer install', 'composer config', 'platform'] as $forbidden) {
-            self::assertStringNotContainsString($forbidden, $job, 'the artifact is built from the unchanged commit: no resolution, no platform change (' . $forbidden . ')');
+            self::assertStringNotContainsString($forbidden, $job, 'the tagged commit is verified unchanged: no resolution, no platform change (' . $forbidden . ')');
         }
         self::assertStringNotContainsString('continue-on-error', $job);
     }
 
-    public function testTheWorkflowTargetEqualsTheChangelogTargetSoADriftFails(): void
+    public function testTheIntegrationJobsAreNotBoundToTheHistoricalReferenceAndTheGateStillFailsOnAnyFailedJob(): void
     {
-        preg_match('/RELEASE_ARTIFACT_TARGET: "([^"]+)"/', $this->workflow, $target);
-        $changelog = (string) file_get_contents(dirname(__DIR__, 3) . '/CHANGELOG.md');
-        preg_match_all('/^## \[(?!Unreleased)([^\]]+)\]/m', $changelog, $headings);
+        foreach (['quality', 'tests', 'consumer', 'examples'] as $name) {
+            self::assertStringNotContainsString('HISTORICAL_', $this->jobs()[$name], $name . ' runs on the actual integration or push SHA');
+        }
+        $gate = $this->jobs()['gate'];
+        self::assertStringContainsString('if: always()', $gate);
+        self::assertStringContainsString('if [ "$result" != "success" ]; then', $gate);
+    }
 
-        self::assertNotSame([], $target);
-        self::assertSame($headings[1][0] ?? null, $target[1] ?? null, 'the verified target is the newest CHANGELOG release section');
+    public function testTheWorkflowNoLongerRunsTheUndatedTargetVerifierOnTheLiveTree(): void
+    {
+        self::assertStringNotContainsString('RELEASE_ARTIFACT_TARGET', $this->workflow);
+        self::assertSame(1, substr_count($this->workflow, 'verify-historical-release-artifact.sh'));
+        self::assertStringNotContainsString('composer verify:release-artifact', $this->workflow, 'the verifier is reached only through the guard script, inside the tag checkout');
     }
 
     public function testEveryScriptTheWorkflowCallsExistsAndIsExecutable(): void
